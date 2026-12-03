@@ -110,6 +110,12 @@ export function useTerminalZmodem(opts: TerminalZmodemOptions) {
       window.clearTimeout(noConfirmTimer)
       noConfirmTimer = null
     }
+    if (inZmodem) {
+      // 起始帧尾的 CR/LF 被协议解析吞掉,远端 rz/sz 结束时默认也不回显
+      // 换行(lrzsz Verbose 默认 0),shell 提示符会顶在 "waiting to
+      // receive." 行尾;退出时补一个换行让提示符另起一行
+      opts.writeToTerm("\r\n")
+    }
     inZmodem = false
     busy.value = false
     confirmed.value = false
