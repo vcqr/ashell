@@ -7,6 +7,7 @@ import {
   RiCheckLine,
   RiCloseCircleLine,
   RiCloseLine,
+  RiArrowGoForwardLine,
   RiDeleteBinLine,
   RiErrorWarningLine,
   RiExternalLinkLine,
@@ -1487,17 +1488,31 @@ function handleNewChat() {
 // 历史注入能力，前端无法安全地截断重答（会与 sidecar 自持的上下文失同步）。
 // 因此语义为：保留历史，把最后一条真实用户提问原样重发一遍，让模型重新作答。
 
+/** 噪声消息：空内容或裸 y/n 审批答复，不算真实发言 */
+function isNoiseMsg(m: ChatMessage) {
+  const c = m.content.trim();
+  return !c || c === "y" || c === "n";
+}
+
+function realMessages() {
+  return messages.value.filter((m) => !m.isProcess && !isNoiseMsg(m));
+}
+
 const canRegenerate = computed(() => {
   if (isTyping.value || isApprovalActive.value) return false;
   if (currentSession.value?.sidecarPid === null || currentSession.value?.sidecarPid === undefined)
     return false;
-  const isNoise = (m: ChatMessage) => {
-    const c = m.content.trim();
-    return !c || c === "y" || c === "n";
-  };
-  const msgs = messages.value.filter((m) => !m.isProcess && !isNoise(m));
+  const msgs = realMessages();
   if (msgs.length < 2) return false;
   return msgs[msgs.length - 1]?.role === "assistant";
+});
+
+/** 重新生成的目标消息 id：末条 assistant 正文（仅 canRegenerate 时非空），用于把按钮挂在对应气泡上 */
+const regenTargetId = computed(() => {
+  if (!canRegenerate.value) return null;
+  const msgs = realMessages();
+  const last = msgs[msgs.length - 1];
+  return last?.role === "assistant" ? last.id : null;
 });
 
 async function handleRegenerate() {
@@ -2057,6 +2072,15 @@ defineExpose({
                       >
                         <NIcon :size="11"><RiFileCopyLine /></NIcon>
                       </button>
+                      <!-- 重新生成：仅挂在本条为末条 assistant 正文时，常驻显示（不随悬浮隐藏） -->
+                      <button
+                        v-if="seg.msg.content && seg.msg.id === regenTargetId"
+                        class="fav-btn regen-btn"
+                        :title="t('ai.regenerate')"
+                        @click="handleRegenerate"
+                      >
+                        <NIcon :size="11"><RiArrowGoForwardLine /></NIcon>
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -2088,15 +2112,6 @@ defineExpose({
         </div>
 
         <div class="composer-bar">
-          <NButton
-            v-if="canRegenerate"
-            size="tiny"
-            quaternary
-            :title="t('ai.regenerate')"
-            @click="handleRegenerate"
-          >
-            <NIcon :size="13"><RiRefreshLine /></NIcon>
-          </NButton>
           <NDropdown
             trigger="click"
             placement="top-start"
@@ -2935,6 +2950,11 @@ defineExpose({
   opacity: 1;
 }
 
+/* 重新生成按钮常驻显示：作用对象是本条回答，不随悬浮隐藏 */
+.msg.assistant .fav-btn.regen-btn {
+  opacity: 1;
+}
+
 .fav-btn:hover {
   background: rgba(255, 255, 255, 0.15);
   color: #fff;
@@ -3579,7 +3599,7 @@ defineExpose({
   flex-shrink: 0;
 }
 
-/* composer 工具栏 tiny 按钮（再生成/模型/常用语）：全局 8px 圆角
+/* composer 工具栏 tiny 按钮（模型/常用语）：全局 8px 圆角
    落在近方形小按钮上呈椭圆感，统一收窄为 4px 的方正观感 */
 .composer-bar :deep(.n-button--tiny-type) {
   border-radius: 4px;
