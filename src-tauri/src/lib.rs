@@ -414,7 +414,15 @@ pub fn run() {
             if let Some(win) = app.get_webview_window("main") {
                 // WebView 背景强制全透明：transparent 窗口下 WebView 默认底色
                 // 仍可能不透明，圆角外四角会露出色块。注意透明色是
-                // Color(0, 0, 0, 0)，不是 (255, 255, 255, 0)
+                // Color(0, 0, 0, 0)，不是 (255, 255, 255, 0)。
+                // 仅 Windows/Linux 调用：macOS 上 wry 会同时把
+                // underPageBackgroundColor 设为全透明，而 WebKit (macOS 12+)
+                // 不接受透明色，会用系统派生的不透明底色（浅色模式=白色）替代，
+                // 把窗口透明与原生毛玻璃（NSVisualEffectView）整个盖死——
+                // 表现为窗口透明度只是 DOM 内部混色，背后内容从不透出。
+                // macOS 的 transparent: true 配置在 webview 创建时已将
+                // WKWebViewConfiguration.drawsBackground 置 false，无需此调用。
+                #[cfg(not(target_os = "macos"))]
                 let _ = win.set_background_color(Some(tauri::webview::Color(0, 0, 0, 0)));
                 // 关闭 WebView2 浏览器快捷键（仅 Windows 生效，其它平台无此机制）
                 #[cfg(windows)]

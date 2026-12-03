@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { NSlider, NSwitch, NButton, useMessage } from "naive-ui";
+import { NSlider, NSwitch, NButton, NRadioGroup, NRadioButton, useMessage } from "naive-ui";
 import { useI18n } from "vue-i18n";
 import { pickImageFile } from "@/utils/fileInterop";
 import { isTauri } from "@/utils/platform";
-import { useTerminalStore } from "@/stores/terminal";
+import { useTerminalStore, type WindowBlurStyle } from "@/stores/terminal";
 
 const { t } = useI18n();
 const termStore = useTerminalStore();
@@ -66,6 +66,21 @@ async function removeWallpaper() {
             :value="termStore.windowBlur"
             @update:value="(v: boolean) => termStore.setWindowBlur(v)"
           />
+        </div>
+      </div>
+      <div v-if="termStore.windowBlur" class="setting-row">
+        <div class="setting-row-main">
+          <div class="setting-row-label">{{ t("settings.window.blurStyle") }}</div>
+        </div>
+        <div class="setting-row-control">
+          <NRadioGroup
+            size="small"
+            :value="termStore.windowBlurStyle"
+            @update:value="(v: WindowBlurStyle) => termStore.setWindowBlurStyle(v)"
+          >
+            <NRadioButton value="rich">{{ t("settings.window.blurStyleRich") }}</NRadioButton>
+            <NRadioButton value="light">{{ t("settings.window.blurStyleLight") }}</NRadioButton>
+          </NRadioGroup>
         </div>
       </div>
       <div v-if="termStore.windowBlur" class="setting-row">

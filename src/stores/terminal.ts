@@ -2,7 +2,7 @@ import { defineStore } from "pinia"
 import { reactive, ref, watch } from "vue"
 import type { ITheme } from "@xterm/xterm"
 import { getStoredToken, request } from "@/api/client"
-import { isTauri } from "@/utils/platform"
+import { detectMac, detectWindows, isTauri } from "@/utils/platform"
 import {
   defaultTerminalTheme,
   mergeTerminalTheme,
@@ -16,6 +16,9 @@ export type CursorStyle = "block" | "underline" | "bar"
 export type RightClickAction = "paste" | "smart" | "contextMenu" | "none"
 export type LeftClickAction = "copyOnSelect" | "copyAndMiddlePaste" | "middlePasteOnly" | "none"
 export type DisconnectAction = "keep" | "closeTab" | "closeWindow"
+
+/** 毛玻璃风格（macOS）。light = 轻盈 NSVisualEffectView；rich = 浓郁 Liquid Glass（macOS 26+，旧系统自动降级）。 */
+export type WindowBlurStyle = "light" | "rich"
 
 export interface TerminalConfig {
   fontSize: number
@@ -271,11 +274,15 @@ export const useTerminalStore = defineStore("terminal", () => {
   const WINDOW_OPACITY_KEY = "ashell:window-opacity"
   const windowOpacity = ref<number>(loadWindowOpacity())
 
-  /** 毛玻璃模糊开关。true = Acrylic 亚克力，false = 纯透明无模糊。 */
+  /** 毛玻璃模糊开关。true = 原生模糊（Windows Acrylic / macOS Liquid Glass 或 NSVisualEffectView），false = 纯透明无模糊。 */
   const WINDOW_BLUR_KEY = "ashell:window-blur"
   const windowBlur = ref<boolean>(loadWindowBlur())
 
-  /** 亚克力色罩浓度 (0 – 1)。0 = 纯模糊无色罩，1 = 色罩完全不透明（模糊被盖死）。 */
+  /** 毛玻璃风格（仅 macOS 生效）。默认浓郁（Liquid Glass），模糊观感明显；轻盈档为传统 NSVisualEffectView 磨砂。 */
+  const WINDOW_BLUR_STYLE_KEY = "ashell:window-blur-style"
+  const windowBlurStyle = ref<WindowBlurStyle>(loadWindowBlurStyle())
+
+  /** 毛玻璃色罩浓度 (0 – 1)。0 = 纯模糊无色罩，1 = 色罩完全不透明（模糊被盖死）。 */
   const ACRYLIC_TINT_KEY = "ashell:acrylic-tint"
   const acrylicTint = ref<number>(loadAcrylicTint())
 
@@ -294,6 +301,11 @@ export const useTerminalStore = defineStore("terminal", () => {
   function loadWindowBlur(): boolean {
     if (typeof localStorage === "undefined") return true
     return localStorage.getItem(WINDOW_BLUR_KEY) !== "false"
+  }
+
+  function loadWindowBlurStyle(): WindowBlurStyle {
+    if (typeof localStorage === "undefined") return "rich"
+    return localStorage.getItem(WINDOW_BLUR_STYLE_KEY) === "light" ? "light" : "rich"
   }
 
   function loadAcrylicTint(): number {
@@ -338,6 +350,16 @@ export const useTerminalStore = defineStore("terminal", () => {
     applyWindowEffect()
   }
 
+  function setWindowBlurStyle(v: WindowBlurStyle) {
+    windowBlurStyle.value = v
+    try {
+      localStorage.setItem(WINDOW_BLUR_STYLE_KEY, v)
+    } catch {
+      // ignore
+    }
+    applyWindowEffect()
+  }
+
   function setAcrylicTint(v: number) {
     const clamped = Math.min(1, Math.max(0, v))
     acrylicTint.value = clamped
@@ -367,29 +389,55 @@ export const useTerminalStore = defineStore("terminal", () => {
    * 根据当前 blur + opacity 配置应用原生窗口效果。
    *
    * - blur === false：清除效果（纯透明，无模糊）
-   * - blur === true：Acrylic 亚克力，色罩固定为半透明
+   * - blur === true：按平台启用原生毛玻璃
+   *   - Windows：Acrylic（DWM 系统背景路径）
+   *   - macOS：按毛玻璃风格选择材质——浓郁 = Liquid Glass（macOS 26+，
+   *     模糊观感最强；旧系统由 tauri 自动降级到同数组的
+   *     UnderWindowBackground），轻盈 = UnderWindowBackground
+   *     （NSVisualEffectView behind-window 混合模式）。state 跟随窗口
+   *     激活态（失焦自动降饱和变暗，与系统原生应用一致）
+   *   - Linux：无原生模糊支持，清除效果退化为纯透明
    *
    * 色罩 alpha 不能跟随窗口透明度（1.0 → 255 会让色罩完全不透明，把亚克力
-   * 模糊背景整个盖死，表现为"开启毛玻璃后窗口透明失效"）。模糊的浓淡由该
-   * 固定色罩决定；内容层的透明度仍由 --ashell-bg-alpha 控制。
+   * 模糊背景整个盖死，表现为"开启毛玻璃后窗口透明失效"）。模糊的浓淡由
+   * App.vue 的 .acrylic-tint-layer DOM 色罩层控制；内容层的透明度仍由
+   * --ashell-bg-alpha 控制。
    */
   async function applyWindowEffect() {
     if (!isTauri) return
     try {
-      const { getCurrentWindow } = await import("@tauri-apps/api/window")
+      const { getCurrentWindow, Effect, EffectState } = await import(
+        "@tauri-apps/api/window"
+      )
       const win = getCurrentWindow()
       if (!windowBlur.value) {
         await win.clearEffects()
         return
       }
-      // 只传 effects 不传 color：Windows 11 的 DWM 系统背景路径（window-vibrancy
-      // 的 DWMSBT_TRANSIENTWINDOW）完全忽略 color，色罩浓度由 App.vue 的
-      // .acrylic-tint-layer DOM 色罩层控制（各 Windows 版本行为一致）。
-      await win.setEffects({
-        effects: ["acrylic" as never],
-      })
+      if (detectWindows()) {
+        // 只传 effects 不传 color：Windows 11 的 DWM 系统背景路径
+        // （window-vibrancy 的 DWMSBT_TRANSIENTWINDOW）完全忽略 color，
+        // 各 Windows 版本行为一致。
+        await win.setEffects({ effects: [Effect.Acrylic] })
+      } else if (detectMac()) {
+        // acrylic 是 Windows 独有效果，macOS 传它会被 tao 静默过滤，
+        // 表现为"只有透明没有模糊"的假毛玻璃。
+        // 浓郁档同时声明 Liquid Glass 与 UnderWindowBackground：
+        // macOS 26+ 应用前者，15 及以下自动降级为后者。
+        const effects =
+          windowBlurStyle.value === "rich"
+            ? [Effect.LiquidGlassRegular, Effect.UnderWindowBackground]
+            : [Effect.UnderWindowBackground]
+        await win.setEffects({
+          effects,
+          state: EffectState.FollowsWindowActiveState,
+        })
+      } else {
+        // Linux / 其他平台无原生模糊支持，退化为纯透明
+        await win.clearEffects()
+      }
     } catch {
-      // 非 Windows 或不支持 — 静默忽略，CSS 透明仍生效
+      // 效果调用失败 — 静默忽略，CSS 透明仍生效
     }
   }
 
@@ -712,6 +760,8 @@ export const useTerminalStore = defineStore("terminal", () => {
     setWindowOpacity,
     windowBlur,
     setWindowBlur,
+    windowBlurStyle,
+    setWindowBlurStyle,
     acrylicTint,
     setAcrylicTint,
     wallpaperOpacity,

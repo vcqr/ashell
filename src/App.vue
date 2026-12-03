@@ -642,10 +642,10 @@ if (!isTauri) {
             <AiWindow v-else-if="soloAi" />
             <HostInfoWindow v-else-if="soloHostInfo" />
             <div v-else class="app-root">
-              <!-- 毛玻璃浓度色罩：亚克力原生效果在 Windows 11 走 DWM 系统背景路径，
-                   不接受自定义色罩（window-vibrancy 忽略 color），浓度改由这层 DOM
-                   色罩控制（透明度 = 磨砂浓度滑杆）。置于壁纸层之下：设壁纸时壁纸
-                   作为底层背景盖住色罩，与历史行为一致。 -->
+              <!-- 毛玻璃浓度色罩：原生毛玻璃（Windows 的 Acrylic 走 DWM 系统背景
+                   路径不接受自定义色罩，macOS 的 UnderWindowBackground 同样无浓度
+                   参数），浓度统一由这层 DOM 色罩控制（透明度 = 磨砂浓度滑杆）。
+                   置于壁纸层之下：设壁纸时壁纸作为底层背景盖住色罩，与历史行为一致。 -->
               <div
                 v-if="terminalStore.windowBlur"
                 class="acrylic-tint-layer"
