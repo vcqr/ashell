@@ -26,6 +26,7 @@ import { config as loadDotenv } from "dotenv";
 import { existsSync } from "fs";
 import { resolve } from "path";
 import { createEngine } from "./engines/factory";
+import { IMPORT_HISTORY_TAG } from "./engines/importHistory";
 import type { EngineAdapter, EngineContext } from "./engines/types";
 import {
   END_OF_RESPONSE,
@@ -249,6 +250,17 @@ export class DaemonCore {
         if (session.closing || !trimmed || trimmed === QUIT_LINE) break;
         const adapter = session.adapter;
         if (!adapter) break;
+
+        // 导入历史帧：静默注入上下文，不产生模型输出，不补发 END_OF_RESPONSE
+        if (trimmed.startsWith(IMPORT_HISTORY_TAG)) {
+          try {
+            await adapter.handleImportedHistory?.(trimmed.slice(IMPORT_HISTORY_TAG.length));
+          } catch (error) {
+            console.error(`[DAEMON sid=${sid}] import history failed:`, error);
+            emitSystemError(sid, error instanceof Error ? error.message : String(error));
+          }
+          continue;
+        }
 
         try {
           await adapter.handle(trimmed);

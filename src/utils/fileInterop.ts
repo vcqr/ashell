@@ -80,6 +80,16 @@ export async function readPasteboardSessionFile(): Promise<string | null> {
   return invoke<string | null>("read_pasteboard_session_file")
 }
 
+/**
+ * 把导入历史内容写入 ~/.ashell/ai/imports/（桌面端），返回文件绝对路径。
+ * Web 端无此能力返回 null（导入历史仅回看，不入上下文）。
+ */
+export async function writeImportHistory(ssid: string, content: string): Promise<string | null> {
+  if (!isTauri) return null
+  const { invoke } = await import("@tauri-apps/api/core")
+  return invoke<string | null>("write_import_history", { ssid, content })
+}
+
 /** 选择一张图片，返回 File（仅 Web；桌面端选路径后走 setWallpaper(path)） */
 export async function pickImageFile(): Promise<File | null> {
   if (isTauri) return null

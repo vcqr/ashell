@@ -376,6 +376,8 @@ export interface ChatMessage {
   usage?: AiUsageStats
   /** 消息来源标记（"weixin" = 微信远程答复注入，[AI_USER_MSG] 帧携带） */
   source?: string
+  /** 导入历史文件名：导入勾选"纳入 AI 上下文"后渲染为文件 chip（内容为空，不参与噪声过滤） */
+  importFile?: string
 }
 
 /* ---------- 主机图标资源（/api/icons） ---------- */

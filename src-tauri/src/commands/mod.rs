@@ -2,5 +2,6 @@
 // fonts / wallpaper 为纯 Rust 实现，桌面命令与 Web HTTP 路由共用。
 #[cfg(feature = "desktop")]
 pub mod dialog;
+pub mod ai_import;
 pub mod fonts;
 pub mod wallpaper;

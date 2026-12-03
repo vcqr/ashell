@@ -477,6 +477,7 @@ pub fn run() {
             commands::dialog::pick_transfer_files,
             commands::dialog::pick_transfer_dir,
             commands::dialog::read_pasteboard_session_file,
+            commands::ai_import::write_import_history,
             commands::wallpaper::set_wallpaper,
             commands::wallpaper::get_wallpaper,
             commands::wallpaper::clear_wallpaper,

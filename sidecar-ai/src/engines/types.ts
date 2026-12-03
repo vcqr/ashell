@@ -21,6 +21,12 @@ export interface EngineAdapter {
   readonly name: string;
   /** 处理一条用户消息（一轮完整对话）。出错时 throw，由主循环统一上报。 */
   handle(userPrompt: string): Promise<void>;
+  /**
+   * 处理导入历史入上下文（[AI_IMPORT_HISTORY] 数据行）。
+   * 与 handle 不同：不产生任何模型输出，主循环不补发 [END_OF_RESPONSE]。
+   * 未实现的引擎由 daemon 忽略（历史仅前端回看）。
+   */
+  handleImportedHistory?(payload: string): Promise<void>;
   /** 中断当前轮次（__STOP__ 触发）；无进行中的轮次时为无害操作 */
   stop(): void;
   /** 当前轮是否被用户中断（handle 开始时复位；主循环据此发 [STOPPED]） */

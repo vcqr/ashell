@@ -29,6 +29,7 @@ import { displayTodoProgress, type TodoItem } from "../../progress";
 import { createCmdExecTool } from "./cmdExecTool";
 import { createAskUserQuestionTool } from "./askUserQuestionTool";
 import { createTodoWriteTool } from "./todoWriteTool";
+import { loadImportedHistory, type ImportedHistory } from "../importHistory";
 import type { EngineAdapter, EngineContext } from "../types";
 
 const AGENT_TOOLS = [
@@ -205,6 +206,8 @@ export async function createPiEngine(ctx: EngineContext): Promise<EngineAdapter>
   // ── Session 状态 ──
   let session: CreateAgentSessionResult | null = null;
   let stopped = false;
+  /** 会话尚未创建（首条 prompt 前到达）时暂存的导入历史，handle() 里随 session 建立注入 */
+  let pendingImported: ImportedHistory | null = null;
   // 本轮（一次 prompt 内所有 LLM 调用）的用量累加，prompt 结束时上报
   let turnUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
   // 本 turn 已经实时上报过结果工具的 toolCallId（turn_end 兜底时去重）
@@ -339,6 +342,31 @@ export async function createPiEngine(ctx: EngineContext): Promise<EngineAdapter>
     }
   }
 
+  /**
+   * 把导入历史静默注入会话上下文：sendCustomMessage(triggerTurn:false) 只入
+   * session/状态，不触发 LLM 轮次；custom 消息在转 LLM 时映射为 user 角色，
+   * 模型下一轮即可"记得"历史，且不产生任何确认回复。
+   * 会话未创建时暂存，handle() 里随 session 建立注入。
+   */
+  function injectImported(history: ImportedHistory): void {
+    if (!session) {
+      pendingImported = history;
+      return;
+    }
+    session.session.sendCustomMessage(
+      {
+        customType: "imported_history",
+        content: history.transcript,
+        display: false,
+        details: { path: history.path, count: history.count },
+      },
+      { triggerTurn: false },
+    ).catch((error) => {
+      console.error("[PI] inject imported history failed:", error);
+      emitSystemError(ctx.ssid, error instanceof Error ? error.message : String(error));
+    });
+  }
+
   async function handle(userPrompt: string): Promise<void> {
     console.log(`[HANDLE] Handling user message: "${userPrompt}"`);
     stopped = false;
@@ -385,6 +413,13 @@ export async function createPiEngine(ctx: EngineContext): Promise<EngineAdapter>
       }
     }
 
+    // 首条 prompt 前到达的导入历史随 session 建立补注入（triggerTurn:false，不影响本轮提问）
+    if (pendingImported) {
+      const history = pendingImported;
+      pendingImported = null;
+      injectImported(history);
+    }
+
     // 订阅事件，prompt() 执行期间实时输出；结束后取消订阅避免重复
     const unsubscribe = session.session.subscribe((event: AgentSessionEvent) => {
       handleSessionEvent(event);
@@ -421,6 +456,9 @@ export async function createPiEngine(ctx: EngineContext): Promise<EngineAdapter>
       session?.session.abort().catch(() => {});
     },
     handle,
+    handleImportedHistory: async (payload: string) => {
+      injectImported(loadImportedHistory(payload));
+    },
     dispose() {
       session?.session.dispose();
     },

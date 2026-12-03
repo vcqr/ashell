@@ -21,6 +21,7 @@ import {
 } from "../../protocol";
 import { displayTodoProgress, type TodoItem } from "../../progress";
 import { createCmdExecMcpServer } from "./cmdMcpTool";
+import { loadImportedHistory, type ImportedHistory } from "../importHistory";
 import type { EngineAdapter, EngineContext } from "../types";
 
 /**
@@ -72,6 +73,12 @@ export function createClaudeEngine(ctx: EngineContext): EngineAdapter {
   let toolUseNames = new Map<string, string>();
   let currentQuery: ReturnType<typeof query> | null = null;
   let stopped = false;
+  /**
+   * 待注入的导入历史。claude-agent-sdk 无"只入上下文不触发轮次"的 API，
+   * 采用惰性注入：导入帧只解析暂存文件路径，不产生任何输出；下一条真实
+   * 提问的 prompt 前拼上说明，让模型用自带 Read 工具读文件获得历史上下文。
+   */
+  let pendingImported: ImportedHistory | null = null;
   // total_cost_usd 是跨 resume 的累计值，本轮成本需差分（新会话从 0 起算）
   let lastCumulativeCost = 0;
   // 上下文控制（.env 的 AI_*，两引擎通用）：输出上限经 env 下发给 CLI 子进程，
@@ -480,7 +487,14 @@ export function createClaudeEngine(ctx: EngineContext): EngineAdapter {
     }
     if (stopped) return; // 压缩期间被中断，不再继续本轮提问
     roundCount += 1;
-    await runQuery(userPrompt);
+    // 惰性注入：把导入历史文件路径拼进本轮 prompt，模型用 Read 工具读取后作答
+    let effectivePrompt = userPrompt;
+    if (pendingImported) {
+      const history = pendingImported;
+      pendingImported = null;
+      effectivePrompt = `（背景：用户导入了此前的一段对话历史，已保存为文件 ${history.path}。请先用 Read 工具读取该文件了解上下文，再回答下面的问题。）\n\n${userPrompt}`;
+    }
+    await runQuery(effectivePrompt);
   }
 
   return {
@@ -490,5 +504,10 @@ export function createClaudeEngine(ctx: EngineContext): EngineAdapter {
     },
     stop: requestStop,
     handle,
+    handleImportedHistory: async (payload: string) => {
+      // 仅解析暂存路径：文件在下一轮真实提问时由模型经 Read 工具读取
+      pendingImported = loadImportedHistory(payload);
+      console.log(`[CLAUDE] imported history staged: ${pendingImported.path}`);
+    },
   };
 }

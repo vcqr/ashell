@@ -14,6 +14,7 @@ import {
   RiErrorWarningLine,
   RiExternalLinkLine,
   RiFileCopyLine,
+  RiFileTextLine,
   RiKeyboardLine,
   RiBrainLine,
   RiChatNewLine,
@@ -35,7 +36,7 @@ import type { UnlistenFn } from "@/utils/eventBus";
 import { busListen } from "@/utils/eventBus";
 import { request } from "@/api/client";
 import { openExternal, isTauri } from "@/utils/platform";
-import { saveTextFile, openTextFile, readPasteboardSessionFile } from "@/utils/fileInterop";
+import { saveTextFile, openTextFile, readPasteboardSessionFile, writeImportHistory } from "@/utils/fileInterop";
 import { marked, type Token, type Tokens } from "marked";
 // hljs 用 lib/core + 按需注册：全量入口打包约 190 种语言体积过大，
 // 只注册 AI 对话常见语言；未注册语言由调用方回退 plaintext
@@ -95,6 +96,7 @@ import {
   NIcon,
   NScrollbar,
   NSpace,
+  NCheckbox,
   NDropdown,
   NModal,
   NCard,
@@ -1645,12 +1647,15 @@ function parseSessionExport(text: string): ChatMessage[] | null {
 }
 
 const showImportConfirm = ref(false);
+/** 导入确认框：是否同时把历史写入 sidecar 纳入模型上下文（伪用户消息灌注） */
+const importWithContext = ref(false);
 let pendingImport: ChatMessage[] | null = null;
 const pendingImportCount = computed(() => pendingImport?.length ?? 0);
 
 function requestImport(parsed: ChatMessage[]) {
   if (parsed.length === 0) return;
   pendingImport = parsed;
+  importWithContext.value = false;
   showImportConfirm.value = true;
 }
 
@@ -1666,9 +1671,54 @@ function confirmImport() {
     pendingImport = null;
     return;
   }
-  const count = aiStore.importMessages(ssid, pendingImport);
+  const msgs = pendingImport;
+  const withContext = importWithContext.value;
   pendingImport = null;
+  importWithContext.value = false;
+  const count = aiStore.importMessages(ssid, msgs);
   message.success(t("ai.importSuccess", { count }));
+  if (withContext) void pushHistoryFile(ssid, msgs);
+  scrollToBottom();
+}
+
+/**
+ * 勾选"纳入 AI 上下文"后的注入链路：历史落盘为文件（write_import_history）
+ * → 发 [AI_IMPORT_HISTORY] 帧 → sidecar 读取注入引擎上下文（pi 静默入会话 /
+ * claude 下轮由模型 Read）→ 前端仅显示一个文件 chip，不再产生超长伪消息。
+ */
+async function pushHistoryFile(ssid: string, msgs: ChatMessage[]) {
+  const session = aiStore.get(ssid);
+  if (!session || session.sidecarPid == null) {
+    message.info(t("ai.importContextUnavailable"));
+    return;
+  }
+  const payload = JSON.stringify({
+    app: SESSION_EXPORT_APP,
+    version: SESSION_EXPORT_VERSION,
+    exportedAt: new Date().toISOString(),
+    messages: msgs,
+  });
+  const path = await writeImportHistory(ssid, payload);
+  if (!path) {
+    // Web 端无落盘能力：仅回看
+    message.info(t("ai.importContextUnavailable"));
+    return;
+  }
+  const name = path.split(/[\\/]/).pop() ?? "import.json";
+  aiStore.pushMessage(ssid, {
+    role: "user",
+    content: "",
+    time: nowStr(),
+    importFile: name,
+  });
+  await aiStore.writeTo(
+    ssid,
+    `[AI_IMPORT_HISTORY]${JSON.stringify({
+      type: "import_history",
+      payload: { path, name, count: msgs.length },
+    })}\n`,
+  );
+  message.success(t("ai.importContextDone"));
   scrollToBottom();
 }
 
@@ -2036,7 +2086,15 @@ defineExpose({
               <template v-for="seg in chatSegments" :key="seg.kind === 'activity' ? `act-${seg.id}` : `m-${seg.msg.id}`">
                 <!-- 用户消息：右侧气泡 -->
                 <div v-if="seg.kind === 'user'" class="msg user">
-                  <div class="bubble" :class="{ streaming: seg.msg.isStreaming }">
+                  <!-- 导入历史文件 chip：勾选"纳入 AI 上下文"后产生的标记消息 -->
+                  <div v-if="seg.msg.importFile" class="import-file-chip">
+                    <NIcon :size="16" class="chip-icon"><RiFileTextLine /></NIcon>
+                    <span class="chip-texts">
+                      <span class="chip-name">{{ seg.msg.importFile }}</span>
+                      <span class="chip-sub">{{ t("ai.importFileContext") }}</span>
+                    </span>
+                  </div>
+                  <div v-else class="bubble" :class="{ streaming: seg.msg.isStreaming }">
                     <span v-if="seg.msg.source === 'weixin'" class="bubble-source">{{ t("ai.fromWeixin") }}</span>
                     <div class="bubble-content">{{ seg.msg.content }}</div>
                     <div class="bubble-footer">
@@ -2543,6 +2601,9 @@ defineExpose({
           aria-modal="true"
         >
           <p>{{ t("ai.importConfirmContent", { count: pendingImportCount }) }}</p>
+          <NCheckbox v-model:checked="importWithContext" size="small">
+            {{ t("ai.importWithContext") }}
+          </NCheckbox>
           <template #footer>
             <NSpace justify="end">
               <NButton @click="cancelImport">{{ t("ai.importDialog.cancel") }}</NButton>
@@ -2868,6 +2929,42 @@ defineExpose({
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.18);
   color: rgba(255, 255, 255, 0.85);
+}
+
+/* 导入历史文件 chip：勾选"纳入 AI 上下文"后，代替超长伪消息的呈现 */
+.import-file-chip {
+  max-width: 85%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(99, 144, 255, 0.12);
+  border: 1px solid rgba(99, 144, 255, 0.3);
+}
+
+.import-file-chip .chip-icon {
+  flex-shrink: 0;
+  color: #9db8ff;
+}
+
+.import-file-chip .chip-texts {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.import-file-chip .chip-name {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.9);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.import-file-chip .chip-sub {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.5);
 }
 
 .bubble-footer {
