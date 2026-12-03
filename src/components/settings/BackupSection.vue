@@ -745,7 +745,7 @@ function formatTime(timestamp: string): string {
 
 .pwd-hint {
   margin: 0 0 12px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted, #98a2b3);
   line-height: 1.5;
 }

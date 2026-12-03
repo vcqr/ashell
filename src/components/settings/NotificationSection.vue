@@ -286,7 +286,7 @@ onMounted(loadConfig);
 }
 
 .template-input :deep(textarea) {
-  font-family: "SF Mono", Menlo, Consolas, monospace;
-  font-size: 12px;
+  font-family: var(--ashell-mono);
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
 }
 </style>

@@ -1573,7 +1573,7 @@ onMounted(() => {
 }
 
 .pane-label {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-muted);
   letter-spacing: 0.5px;
@@ -1646,7 +1646,7 @@ onMounted(() => {
   border-radius: 4px;
   background: var(--ashell-input-bg, transparent);
   font-family: var(--n-font-family-mono);
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-strong);
   white-space: nowrap;
   overflow: hidden;
@@ -1661,7 +1661,7 @@ onMounted(() => {
 }
 
 .address-display:focus {
-  border-color: rgba(109, 90, 232, 0.6);
+  border-color: color-mix(in srgb, var(--ashell-primary) 60%, transparent);
 }
 
 .address-input {
@@ -1693,7 +1693,7 @@ onMounted(() => {
 
 .load-error-title {
   margin: 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-danger);
 }
@@ -1701,7 +1701,7 @@ onMounted(() => {
 .load-error-detail {
   margin: 0;
   max-width: 90%;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted, #98a2b3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1746,9 +1746,9 @@ onMounted(() => {
   pointer-events: none;
   padding: 4px 10px;
   border-radius: 4px;
-  background: var(--ashell-accent, #6d5ae8);
+  background: var(--ashell-accent, #80b5ff);
   color: #fff;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   transform: translate(12px, 12px);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
   white-space: nowrap;

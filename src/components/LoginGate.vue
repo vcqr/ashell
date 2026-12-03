@@ -181,14 +181,14 @@ onMounted(() => {
 
 .login-title {
   margin: 0;
-  font-size: 20px;
+  font-size: calc(20px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-strong);
 }
 
 .login-sub {
   margin: 6px 0 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
 }
 
@@ -203,13 +203,13 @@ onMounted(() => {
 }
 
 .login-error {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-danger);
 }
 
 .login-hint {
   margin: 14px 0 0;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   line-height: 1.6;
   color: var(--ashell-text-muted);
   text-align: center;

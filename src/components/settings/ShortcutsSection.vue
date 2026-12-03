@@ -241,7 +241,7 @@ onBeforeUnmount(() => {
 
 .shortcut-label {
   flex: 1;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text);
   min-width: 0;
 }
@@ -261,14 +261,14 @@ onBeforeUnmount(() => {
 }
 
 .recording-hint {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted, #98a2b3);
   font-style: italic;
   animation: pulse 1.5s ease infinite;
 }
 
 .shortcut-unset {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   /* 之前 muted 上再叠 opacity 0.5，有效对比仅 ~2.3:1；直接用 subtle 档过 AA */
   color: var(--ashell-text-subtle, #98a2b3);
 }

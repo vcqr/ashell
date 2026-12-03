@@ -3005,7 +3005,7 @@ defineExpose({
 
 .resize-handle:hover,
 .ai-panel.resizing .resize-handle {
-  background: rgba(109, 90, 232, 0.45);
+  background: color-mix(in srgb, var(--ashell-primary) 45%, transparent);
 }
 
 /* ── Header ── */
@@ -3033,18 +3033,18 @@ defineExpose({
   align-items: center;
   justify-content: center;
   color: #fff;
-  box-shadow: 0 4px 12px rgba(109, 90, 232, 0.4);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--ashell-primary) 40%, transparent);
 }
 
 .title {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-strong);
   line-height: 1.2;
 }
 
 .subtitle {
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   line-height: 1.2;
   color: var(--ashell-text-subtle);
 }
@@ -3116,7 +3116,7 @@ defineExpose({
 
 .empty {
   color: var(--ashell-text-subtle);
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   text-align: center;
   margin-top: 24px;
 }
@@ -3148,14 +3148,14 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-strong);
 }
 
 .setup-desc {
   margin: 6px 0 2px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   line-height: 1.5;
   color: var(--ashell-text-muted, #98a2b3);
 }
@@ -3168,12 +3168,12 @@ defineExpose({
 }
 
 .setup-item-label {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text);
 }
 
 .setup-item-hint {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   line-height: 1.5;
   color: var(--ashell-text-muted, #98a2b3);
 }
@@ -3198,7 +3198,7 @@ defineExpose({
   background: var(--ashell-panel-bg-soft);
   border-radius: 12px;
   padding: 10px 12px;
-  font-size: 13.5px;
+  font-size: calc(13.5px * var(--ashell-ui-font-scale, 1));
   line-height: 1.55;
   white-space: normal;
   word-break: break-word;
@@ -3206,8 +3206,12 @@ defineExpose({
 }
 
 .msg.user .bubble {
-  background: linear-gradient(135deg, #6d5ae8 0%, #5a47cf 100%);
-  color: #fff;
+  background: linear-gradient(
+    135deg,
+    var(--ashell-primary) 0%,
+    var(--ashell-primary-pressed) 100%
+  );
+  color: var(--ashell-primary-contrast, #fff);
   white-space: pre-wrap;
 }
 
@@ -3223,7 +3227,7 @@ defineExpose({
 /* 消息来源徽标（微信远程答复注入） */
 .bubble-source {
   display: inline-block;
-  font-size: 10px;
+  font-size: calc(10px * var(--ashell-ui-font-scale, 1));
   line-height: 1;
   padding: 3px 6px;
   margin-bottom: 4px;
@@ -3256,7 +3260,7 @@ defineExpose({
 }
 
 .import-file-chip .chip-name {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: rgba(255, 255, 255, 0.9);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3264,7 +3268,7 @@ defineExpose({
 }
 
 .import-file-chip .chip-sub {
-  font-size: 10px;
+  font-size: calc(10px * var(--ashell-ui-font-scale, 1));
   color: rgba(255, 255, 255, 0.5);
 }
 
@@ -3276,7 +3280,7 @@ defineExpose({
 .history-hint {
   padding: 24px 0;
   text-align: center;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
 }
 
@@ -3339,7 +3343,7 @@ defineExpose({
 }
 
 .history-item .hi-del-text {
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   white-space: nowrap;
 }
 
@@ -3348,7 +3352,7 @@ defineExpose({
   justify-content: space-between;
   align-items: center;
   width: 100%;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
 }
 
@@ -3363,7 +3367,7 @@ defineExpose({
 }
 
 .history-item .hi-title {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   line-height: 1.4;
   color: var(--ashell-text);
   display: -webkit-box;
@@ -3374,7 +3378,7 @@ defineExpose({
 
 /* 最后一条提问：与首条同显用于区分相似会话 */
 .history-item .hi-last {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   line-height: 1.4;
   color: var(--ashell-text-muted);
   display: -webkit-box;
@@ -3392,7 +3396,7 @@ defineExpose({
 }
 
 .history-item .hi-ssid {
-  font-size: 10px;
+  font-size: calc(10px * var(--ashell-ui-font-scale, 1));
   font-family: var(--ashell-font-mono, monospace);
   padding: 2px 6px;
   border-radius: 4px;
@@ -3405,7 +3409,7 @@ defineExpose({
 }
 
 .history-item .hi-count {
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   margin-left: auto;
 }
@@ -3416,7 +3420,7 @@ defineExpose({
   align-items: center;
   gap: 10px;
   margin-bottom: 12px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
 }
 
@@ -3449,19 +3453,19 @@ defineExpose({
 .preview-msg .pm-role {
   display: block;
   margin-bottom: 4px;
-  font-size: 10px;
+  font-size: calc(10px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
 }
 
 .preview-msg .pm-plain {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
 }
 
 .preview-details {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
 }
 
@@ -3482,7 +3486,7 @@ defineExpose({
   border-radius: 8px;
   background: rgba(99, 144, 255, 0.12);
   border: 1px solid rgba(99, 144, 255, 0.3);
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: #9db8ff;
 }
 
@@ -3495,14 +3499,14 @@ defineExpose({
 }
 
 .bubble-time {
-  font-size: 10px;
+  font-size: calc(10px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle);
   text-align: right;
 }
 
 /* 消息用量小字：时间与用量间留出间隔，弱化视觉权重 */
 .bubble-usage {
-  font-size: 10px;
+  font-size: calc(10px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle);
   margin-left: auto;
   margin-right: 4px;
@@ -3512,7 +3516,7 @@ defineExpose({
 
 .usage-tooltip {
   white-space: pre-line;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
 }
 
 /* ── ZCode 式活动组：思考/工具过程折叠流水 ── */
@@ -3529,7 +3533,7 @@ defineExpose({
   background: none;
   border: none;
   color: var(--ashell-text-subtle);
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   padding: 4px 6px;
   cursor: pointer;
   border-radius: 6px;
@@ -3578,7 +3582,7 @@ defineExpose({
   background: none;
   border: none;
   color: var(--ashell-text-subtle);
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   padding: 3px 6px;
   cursor: pointer;
   text-align: left;
@@ -3636,7 +3640,7 @@ defineExpose({
 }
 
 .activity-row-body {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle);
   padding: 2px 8px 6px 10px;
   margin-left: 10px;
@@ -3656,7 +3660,7 @@ defineExpose({
   top: 0;
   right: 4px;
   padding: 1px 6px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   line-height: 1;
   border-radius: 4px;
   color: var(--ashell-text-subtle);
@@ -3688,7 +3692,7 @@ defineExpose({
   /* 终端底色变量两主题各自有值：黑 alpha 在浅色主题下会变成深底深字 */
   background: var(--ashell-terminal-bg);
   border-radius: 6px;
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--ashell-ui-font-scale, 1));
   line-height: 1.5;
   color: var(--ashell-text);
   /* 长命令/长输出自动折行，不出现横向滚动条 */
@@ -3713,7 +3717,7 @@ defineExpose({
   white-space: pre-wrap;
   word-break: break-word;
   color: var(--ashell-text);
-  font-size: 13.5px;
+  font-size: calc(13.5px * var(--ashell-ui-font-scale, 1));
   line-height: 1.55;
 }
 
@@ -3756,7 +3760,7 @@ defineExpose({
   align-items: center;
   gap: 6px;
   margin-left: 8px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   white-space: nowrap;
   cursor: default;
@@ -3864,7 +3868,7 @@ defineExpose({
   padding: 6px 10px;
   cursor: pointer;
   user-select: none;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   list-style: none;
   transition: background 0.15s ease, color 0.15s ease;
@@ -3893,7 +3897,7 @@ defineExpose({
 
 .process-count {
   flex-shrink: 0;
-  font-size: 10px;
+  font-size: calc(10px * var(--ashell-ui-font-scale, 1));
   padding: 1px 6px;
   border-radius: 8px;
   background: color-mix(in srgb, var(--ashell-primary) 22%, transparent);
@@ -3910,7 +3914,7 @@ defineExpose({
 }
 
 .process-step {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   line-height: 1.5;
   padding: 6px 8px;
   border-radius: 4px;
@@ -3942,7 +3946,7 @@ defineExpose({
   border-left: 2px solid var(--ashell-primary);
   background: color-mix(in srgb, var(--ashell-primary) 18%, transparent);
   border-radius: 0 3px 3px 0;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text);
   display: inline-block;
 }
@@ -3962,7 +3966,7 @@ defineExpose({
   border-radius: 4px;
   background: var(--ashell-terminal-bg);
   border: 1px solid var(--ashell-border-soft);
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
 }
 
 /* 同消息气泡：命令过长时折行而不是横向滚动 */
@@ -3973,8 +3977,8 @@ defineExpose({
 }
 
 .process-step :deep(code) {
-  font-family: var(--ashell-mono, "Fira Code", "JetBrains Mono", Menlo, Consolas, monospace);
-  font-size: 11px;
+  font-family: var(--ashell-mono);
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
 }
 
 .process-step :deep(:not(pre) > code) {
@@ -3985,13 +3989,13 @@ defineExpose({
 
 .process-step :deep(details) {
   margin: 2px 0;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
 }
 
 .process-step :deep(summary) {
   cursor: pointer;
   color: var(--ashell-text-subtle);
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   padding: 2px 0;
 }
 
@@ -4015,7 +4019,7 @@ defineExpose({
   padding: 5px 10px;
   cursor: pointer;
   user-select: none;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   list-style: none;
   transition: background 0.15s ease, color 0.15s ease;
@@ -4027,7 +4031,7 @@ defineExpose({
 
 .thinking-summary::before {
   content: "▶";
-  font-size: 9px;
+  font-size: calc(9px * var(--ashell-ui-font-scale, 1));
   transition: transform 0.15s ease;
 }
 
@@ -4043,7 +4047,7 @@ defineExpose({
 .thinking-content {
   padding: 8px 10px;
   border-top: 1px solid var(--ashell-border-soft);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   line-height: 1.6;
 }
@@ -4063,7 +4067,7 @@ defineExpose({
   background: var(--ashell-terminal-bg);
   border: 1px solid var(--ashell-border-soft);
   overflow-x: auto;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
 }
 
 .msg.user .bubble-time {
@@ -4135,7 +4139,7 @@ defineExpose({
 }
 
 .askuser-title {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-strong);
 }
@@ -4156,7 +4160,7 @@ defineExpose({
   border-radius: 6px;
   background: var(--ashell-panel-bg);
   cursor: pointer;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--ashell-ui-font-scale, 1));
   line-height: 1.4;
   color: var(--ashell-text);
   text-align: left;
@@ -4187,7 +4191,7 @@ defineExpose({
 
 .askuser-tips {
   margin-top: 8px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   line-height: 1.4;
   color: var(--ashell-text-subtle);
 }
@@ -4200,8 +4204,8 @@ defineExpose({
   border: none;
   border-radius: 6px;
   background: var(--ashell-primary);
-  color: #fff;
-  font-size: 12px;
+  color: var(--ashell-primary-contrast, #fff);
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   cursor: pointer;
   transition: opacity 0.15s ease, filter 0.15s ease;
@@ -4237,7 +4241,7 @@ defineExpose({
 }
 
 .approval-title {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-strong);
 }
@@ -4267,8 +4271,8 @@ defineExpose({
   padding: 8px;
   border-radius: 6px;
   background: var(--ashell-terminal-bg);
-  font-family: var(--ashell-mono, "Fira Code", "JetBrains Mono", Menlo, Consolas, monospace);
-  font-size: 12px;
+  font-family: var(--ashell-mono);
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -4280,7 +4284,7 @@ defineExpose({
   align-items: flex-start;
   gap: 5px;
   margin-bottom: 10px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   line-height: 1.45;
   color: var(--ashell-warning);
 }
@@ -4305,7 +4309,7 @@ defineExpose({
   align-items: center;
   gap: 4px;
   margin-left: auto;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   line-height: 1;
 }
 
@@ -4346,19 +4350,19 @@ defineExpose({
 }
 
 .markdown-body :deep(code) {
-  font-family: var(--ashell-mono, "Fira Code", "JetBrains Mono", Menlo, Consolas, monospace);
-  font-size: 12px;
+  font-family: var(--ashell-mono);
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
 }
 
 .markdown-body :deep(:not(pre) > code) {
   padding: 1px 4px;
   border-radius: 3px;
-  background: rgba(109, 90, 232, 0.15);
-  font-size: 12px;
+  background: color-mix(in srgb, var(--ashell-primary) 15%, transparent);
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
 }
 
 .markdown-body :deep(.code-lang) {
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle);
   margin-bottom: 4px;
 }
@@ -4373,7 +4377,7 @@ defineExpose({
   top: 22px;
   right: 6px;
   padding: 2px 6px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   line-height: 1;
   border-radius: 4px;
   color: var(--ashell-text-subtle);
@@ -4437,7 +4441,7 @@ defineExpose({
 .markdown-body :deep(summary) {
   cursor: pointer;
   color: var(--ashell-text-subtle);
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
 }
 
 .markdown-body :deep(hr) {
@@ -4455,7 +4459,7 @@ defineExpose({
 .markdown-body :deep(td) {
   border: 1px solid var(--ashell-border);
   padding: 4px 8px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
 }
 
 /* ── Composer ── */
@@ -4512,7 +4516,7 @@ defineExpose({
 .settings-hint {
   padding: 8px 12px;
   margin-top: 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle, rgba(255, 255, 255, 0.55));
   background: var(--ashell-border-soft, rgba(255, 255, 255, 0.06));
   border-radius: 6px;
@@ -4525,7 +4529,7 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
 }
 
@@ -4545,7 +4549,7 @@ defineExpose({
   border-radius: 6px;
   background: transparent;
   cursor: pointer;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text);
   text-align: left;
 }
@@ -4574,7 +4578,7 @@ defineExpose({
 }
 
 .phrases-title {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-strong);
 }
@@ -4583,7 +4587,7 @@ defineExpose({
   border: none;
   background: transparent;
   cursor: pointer;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle);
   padding: 2px 6px;
   border-radius: 4px;
@@ -4602,7 +4606,7 @@ defineExpose({
 
 .phrases-empty {
   text-align: center;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle);
   padding: 16px 0;
 }
@@ -4628,7 +4632,7 @@ defineExpose({
 
 .phrase-text {
   flex: 1;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--ashell-ui-font-scale, 1));
   line-height: 1.4;
   color: var(--ashell-text);
   cursor: pointer;

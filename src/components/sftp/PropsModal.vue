@@ -220,7 +220,7 @@ async function apply() {
 .info-row {
   display: flex;
   gap: 8px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   min-width: 0;
 }
 
@@ -238,14 +238,14 @@ async function apply() {
 
 .info-row .v.mono {
   font-family: var(--n-font-family-mono);
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .section-title {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-muted);
   margin-bottom: 8px;
@@ -261,13 +261,13 @@ async function apply() {
 }
 
 .perm-grid .grid-head {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle);
 }
 
 .perm-grid .row-head {
   justify-self: start;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-strong);
 }
 
@@ -276,7 +276,7 @@ async function apply() {
 }
 
 .octal-label {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
 }
 
@@ -298,12 +298,12 @@ async function apply() {
 }
 
 .owner-field .k {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
 }
 
 .hint {
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle);
 }
 </style>

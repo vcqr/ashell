@@ -17,7 +17,7 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   height: 96,
-  rxColor: "#6d5ae8",
+  rxColor: "var(--ashell-primary, #6d5ae8)",
   txColor: "#4a8cff",
 })
 
@@ -173,7 +173,7 @@ const txArea = computed(() => buildArea(props.txSeries))
   position: absolute;
   right: 6px;
   transform: translateY(-50%);
-  font-size: 10px;
+  font-size: calc(10px * var(--ashell-ui-font-scale, 1));
   line-height: 1;
   color: var(--ashell-text-subtle, rgba(120, 120, 120, 0.7));
   font-family: var(--n-font-family-mono);

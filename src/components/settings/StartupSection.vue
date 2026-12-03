@@ -86,7 +86,7 @@ const renderProfileIconOption = (option: SelectOption) => {
     },
     [
       renderIconThumb(name),
-      h("span", { style: { fontSize: "13px" } }, option.label as string),
+      h("span", { style: { fontSize: "calc(13px * var(--ashell-ui-font-scale, 1))" } }, option.label as string),
     ],
   );
 };
@@ -427,7 +427,7 @@ function fillDefaultCommand() {
   border-radius: 6px;
   background: transparent;
   color: var(--ashell-text);
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   text-align: left;
   cursor: pointer;
 }

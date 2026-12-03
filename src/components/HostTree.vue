@@ -293,7 +293,7 @@ function renderPrefix({ option }: { option: TreeOption }) {
     )
   }
   const iconUrl = node.icon ? iconStore.urlOf(node.icon) : null
-  const color = node.color ?? "#6d5ae8"
+  const color = node.color ?? "var(--ashell-primary, #6d5ae8)"
   const iconEl = iconUrl
     ? h("img", {
         src: iconUrl,
@@ -338,7 +338,7 @@ function renderSuffix({ option }: { option: TreeOption }) {
     pinned
       ? h(
           NIcon,
-          { class: "node-pin", size: 12, color: "#6d5ae8" },
+          { class: "node-pin", size: 12, color: "var(--ashell-primary, #6d5ae8)" },
           { default: () => h(RiPushpinFill) },
         )
       : null,
@@ -1517,7 +1517,7 @@ async function onRefresh() {
         class="drag-ghost"
         :style="{ left: dragGhost.x + 12 + 'px', top: dragGhost.y + 12 + 'px' }"
       >
-        <NIcon :size="14" color="#6d5ae8"><RiTerminalBoxLine /></NIcon>
+        <NIcon :size="14" color="var(--ashell-primary, #6d5ae8)"><RiTerminalBoxLine /></NIcon>
         <span>{{ dragGhost.label }}</span>
       </div>
     </Teleport>
@@ -1669,7 +1669,7 @@ async function onRefresh() {
 }
 
 .batch-count {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted, #98a2b3);
   white-space: nowrap;
 }
@@ -1692,7 +1692,7 @@ async function onRefresh() {
 .tree-title {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-subtle);
   white-space: nowrap;
@@ -1726,8 +1726,8 @@ async function onRefresh() {
 }
 
 .tree-body.drop-on-root {
-  background: rgba(109, 90, 232, 0.06);
-  box-shadow: inset 0 0 0 1px rgba(109, 90, 232, 0.45);
+  background: color-mix(in srgb, var(--ashell-primary) 6%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ashell-primary) 45%, transparent);
 }
 
 .tree-spin {
@@ -1743,12 +1743,12 @@ async function onRefresh() {
 }
 
 :deep(.n-tree-node-content) {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   border-radius: 6px;
 }
 
 :deep(.n-tree-node--selected .n-tree-node-content) {
-  background: rgba(109, 90, 232, 0.15) !important;
+  background: color-mix(in srgb, var(--ashell-primary) 15%, transparent) !important;
 }
 
 /* 悬停节点行末元信息：grid 0fr→1fr 做宽度动画，悬停时名字被平滑推开而非跳变；
@@ -1763,7 +1763,7 @@ async function onRefresh() {
   grid-template-columns: 0fr;
   margin-left: 0;
   opacity: 0;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   transition:
     grid-template-columns 0.18s ease,
     opacity 0.18s ease,
@@ -1820,7 +1820,7 @@ async function onRefresh() {
 /* drop target 高亮（穿透 scoped，因为 data-node-key 是动态加在内部节点上） */
 .host-tree .tree-body [data-node-key].drop-target,
 .host-tree .tree-body [data-node-key][data-drop-active="true"] {
-  outline: 2px solid rgba(109, 90, 232, 0.55);
+  outline: 2px solid color-mix(in srgb, var(--ashell-primary) 55%, transparent);
   outline-offset: -2px;
   border-radius: 6px;
 }
@@ -1835,9 +1835,9 @@ async function onRefresh() {
   padding: 4px 10px;
   background: var(--ashell-panel-bg, #1f1f24);
   color: var(--ashell-text, #e5e5ea);
-  border: 1px solid rgba(109, 90, 232, 0.5);
+  border: 1px solid color-mix(in srgb, var(--ashell-primary) 50%, transparent);
   border-radius: 6px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
   user-select: none;
   white-space: nowrap;
@@ -1846,7 +1846,7 @@ async function onRefresh() {
 /* 节点 tooltip（NTooltip 挂到 body，样式须全局） */
 /* 搜索命中子串（renderLabel 动态创建、挂在 NTree 子树，scoped 属性够不到，样式须全局） */
 .node-label-hit {
-  color: #6d5ae8;
+  color: var(--ashell-primary, #6d5ae8);
   font-weight: 600;
 }
 

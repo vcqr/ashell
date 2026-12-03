@@ -483,7 +483,7 @@ onMounted(() => {
   color: var(--ashell-text-muted);
   cursor: pointer;
   font: inherit;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   padding: 8px 10px;
   text-align: left;
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
@@ -590,7 +590,7 @@ onMounted(() => {
 }
 
 .model-count {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   white-space: nowrap;
 }
@@ -608,7 +608,7 @@ onMounted(() => {
   justify-content: space-between;
   gap: 8px;
   padding: 4px 10px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
 }
 
 .model-item + .model-item {
@@ -651,7 +651,7 @@ onMounted(() => {
 
 .model-list-empty {
   padding: 14px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   text-align: center;
 }

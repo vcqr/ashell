@@ -353,12 +353,12 @@ function close() {
   padding: 28px 16px;
   text-align: center;
   color: var(--ashell-text-muted);
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
 }
 
 .qc-section {
   padding: 8px 10px 4px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle);
   user-select: none;
 }
@@ -390,7 +390,7 @@ function close() {
 }
 
 .qc-name {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-strong);
   white-space: nowrap;
   overflow: hidden;
@@ -399,7 +399,7 @@ function close() {
 
 .qc-proto {
   margin-left: 6px;
-  font-size: 10px;
+  font-size: calc(10px * var(--ashell-ui-font-scale, 1));
   padding: 1px 5px;
   border-radius: 4px;
   border: 1px solid var(--ashell-border);
@@ -410,7 +410,7 @@ function close() {
 
 .qc-sub {
   margin-top: 2px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle);
   white-space: nowrap;
   overflow: hidden;
@@ -419,9 +419,9 @@ function close() {
 
 .qc-addr {
   flex: 0 0 auto;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--ashell-mono);
   max-width: 45%;
   white-space: nowrap;
   overflow: hidden;
@@ -439,7 +439,7 @@ function close() {
   gap: 16px;
   padding: 8px 12px;
   border-top: 1px solid var(--ashell-border-soft);
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   user-select: none;
 }
@@ -453,7 +453,7 @@ function close() {
 
 .qc-footer kbd {
   font-family: inherit;
-  font-size: 10px;
+  font-size: calc(10px * var(--ashell-ui-font-scale, 1));
   padding: 1px 5px;
   border-radius: 4px;
   border: 1px solid var(--ashell-border);

@@ -748,7 +748,7 @@ onBeforeUnmount(() => {
             <NIcon
               v-else
               :size="16"
-              :color="tab.color ?? '#6d5ae8'"
+              :color="tab.color ?? 'var(--ashell-primary, #6d5ae8)'"
               class="tab-icon-default"
             >
               <RiTerminalBoxLine />
@@ -884,7 +884,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   padding: 0 12px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   font-weight: 500;
   color: var(--ashell-text-muted);
   cursor: pointer;
@@ -1037,7 +1037,7 @@ onBeforeUnmount(() => {
 }
 
 .tab-rename-input :deep(.n-input__input-el) {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   height: 22px;
 }
 
@@ -1173,11 +1173,11 @@ onBeforeUnmount(() => {
   align-items: center;
   padding: 0 12px;
   border-radius: 8px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   font-weight: 500;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
     sans-serif;
-  background: var(--tab-color-bg, var(--ashell-active, rgba(109, 90, 232, 0.18)));
+  background: var(--tab-color-bg, var(--ashell-active, color-mix(in srgb, var(--ashell-primary) 18%, transparent)));
   color: var(--ashell-text-strong, #fff);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32),
     0 0 0 1px var(--tab-color, var(--ashell-primary, #6d5ae8));

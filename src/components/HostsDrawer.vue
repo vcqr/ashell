@@ -228,6 +228,6 @@ function onClose() {
 
 .resize-handle:hover,
 .hosts-panel.resizing .resize-handle {
-  background: rgba(109, 90, 232, 0.45);
+  background: color-mix(in srgb, var(--ashell-primary) 45%, transparent);
 }
 </style>

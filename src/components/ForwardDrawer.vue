@@ -501,7 +501,7 @@ function onClose() {
 
 .resize-handle:hover,
 .forward-panel.resizing .resize-handle {
-  background: rgba(109, 90, 232, 0.18);
+  background: color-mix(in srgb, var(--ashell-primary) 18%, transparent);
 }
 
 .panel-header {
@@ -515,7 +515,7 @@ function onClose() {
 }
 
 .drawer-title {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-strong);
   overflow: hidden;
@@ -533,7 +533,7 @@ function onClose() {
 
 .hint {
   margin-top: 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle);
   line-height: 1.5;
 }

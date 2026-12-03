@@ -473,7 +473,7 @@ async function exportCurrent() {
    .settings-hint 保留本地覆盖：主题页 hint 用更弱的 subtle 色、无上边距 */
 .settings-hint {
   color: var(--ashell-text-subtle);
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
 }
 
 /* 页标题下第一张卡片（外观模式）与标题的间距，对齐其他分区 */
@@ -487,7 +487,6 @@ async function exportCurrent() {
   gap: 6px;
 }
 
-/* 卡片内的非行式内容（配色网格 / 预设网格）：纵向留白 */
 .block-body {
   padding: 12px 0 10px;
   display: flex;
@@ -555,8 +554,8 @@ async function exportCurrent() {
 }
 
 .preset-swatch-text {
-  font-family: "Fira Code", "JetBrains Mono", Menlo, Consolas, monospace;
-  font-size: 11px;
+  font-family: var(--ashell-mono);
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   line-height: 1;
   white-space: nowrap;
   overflow: hidden;
@@ -580,7 +579,7 @@ async function exportCurrent() {
   align-items: center;
   gap: 6px;
   padding: 6px 9px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   line-height: 1.2;
   color: var(--ashell-text-muted);
   min-width: 0;
@@ -595,7 +594,7 @@ async function exportCurrent() {
 
 .preset-variant {
   flex-shrink: 0;
-  font-size: 10px;
+  font-size: calc(10px * var(--ashell-ui-font-scale, 1));
   padding: 1px 5px;
   border-radius: 4px;
   background: var(--ashell-hover, rgba(128, 128, 128, 0.15));
@@ -634,7 +633,7 @@ async function exportCurrent() {
 }
 
 .theme-color-label {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   line-height: 1.2;
   color: var(--ashell-text-muted);
   white-space: nowrap;
@@ -647,7 +646,7 @@ async function exportCurrent() {
 }
 
 .import-content-input :deep(textarea) {
-  font-family: "Fira Code", "JetBrains Mono", Menlo, Consolas, monospace;
-  font-size: 12px;
+  font-family: var(--ashell-mono);
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
 }
 </style>

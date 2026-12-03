@@ -451,14 +451,14 @@ onBeforeUnmount(() => {
 }
 
 .login-link-label {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted, #98a2b3);
   flex-shrink: 0;
   line-height: 20px;
 }
 
 .login-link {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted, #98a2b3);
   word-break: break-all;
   line-height: 20px;
@@ -480,7 +480,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
 }
 
 .status-label {

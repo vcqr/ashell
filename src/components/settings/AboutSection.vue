@@ -235,7 +235,7 @@ function handleReleaseNotesClick(e: MouseEvent) {
 
 .intro {
   margin: 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   line-height: 1.7;
   color: var(--ashell-text);
 }
@@ -257,11 +257,11 @@ function handleReleaseNotesClick(e: MouseEvent) {
 .settings-section :deep(.n-descriptions),
 .settings-section :deep(.n-descriptions .n-descriptions-table-header),
 .settings-section :deep(.n-descriptions .n-descriptions-table-content) {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
 }
 
 .settings-section :deep(.n-descriptions .n-button) {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
 }
 
 .update-area {
@@ -272,7 +272,7 @@ function handleReleaseNotesClick(e: MouseEvent) {
 }
 
 .update-version {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
 }
 
 .update-progress {
@@ -288,14 +288,14 @@ function handleReleaseNotesClick(e: MouseEvent) {
 }
 
 .release-notes-title {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-muted);
   margin-bottom: 8px;
 }
 
 .release-notes-body {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   line-height: 1.6;
   color: var(--ashell-text);
 }
@@ -303,7 +303,7 @@ function handleReleaseNotesClick(e: MouseEvent) {
 .release-notes-body :deep(h1),
 .release-notes-body :deep(h2),
 .release-notes-body :deep(h3) {
-  font-size: 14px;
+  font-size: calc(14px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   margin: 10px 0 6px;
 }
@@ -320,7 +320,7 @@ function handleReleaseNotesClick(e: MouseEvent) {
 
 .release-notes-body :deep(code) {
   font-family: var(--ashell-mono-font, monospace);
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   background: var(--ashell-hover);
   padding: 1px 4px;
   border-radius: 3px;

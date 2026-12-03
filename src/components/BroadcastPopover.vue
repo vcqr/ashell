@@ -272,7 +272,7 @@ function tabIcon(kind: string) {
 <style scoped>
 .broadcast-popover {
   width: 320px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
 }
 
 .bp-header {
@@ -321,7 +321,7 @@ function tabIcon(kind: string) {
 
 .bp-counter {
   color: var(--ashell-text-secondary, #98a2b3);
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
 }
 
 .bp-targets {
@@ -350,7 +350,7 @@ function tabIcon(kind: string) {
 
 .bp-win-tag {
   flex-shrink: 0;
-  font-size: 10px;
+  font-size: calc(10px * var(--ashell-ui-font-scale, 1));
   opacity: 0.7;
 }
 
@@ -405,7 +405,7 @@ function tabIcon(kind: string) {
   gap: 2px;
   padding: 0 6px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   background: var(--ashell-accent-soft, rgba(128, 181, 255, 0.18));
   color: var(--ashell-accent, #80b5ff);
 }
@@ -417,7 +417,7 @@ function tabIcon(kind: string) {
 .bp-hint,
 .bp-disabled-hint {
   margin-top: 10px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-secondary, #98a2b3);
   line-height: 1.5;
 }

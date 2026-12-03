@@ -379,7 +379,7 @@ onBeforeUnmount(() => {
 
 .resize-handle:hover,
 .local-files-panel.resizing .resize-handle {
-  background: rgba(109, 90, 232, 0.45);
+  background: color-mix(in srgb, var(--ashell-primary) 45%, transparent);
 }
 
 .panel-header {
@@ -408,14 +408,14 @@ onBeforeUnmount(() => {
 }
 
 .drawer-title {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-strong);
   white-space: nowrap;
 }
 
 .drawer-subtitle {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -447,7 +447,7 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--ashell-primary) 12%, var(--ashell-panel-bg));
   border: 1px dashed var(--ashell-primary);
   color: var(--ashell-primary);
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   pointer-events: none;
 }
 

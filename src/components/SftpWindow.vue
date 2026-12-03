@@ -121,7 +121,7 @@ async function toggleMaximize() {
 
 .brand-name {
   font-weight: 600;
-  font-size: 14px;
+  font-size: calc(14px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-strong);
   letter-spacing: 0.5px;
   overflow: hidden;

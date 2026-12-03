@@ -190,7 +190,7 @@ async function removeWallpaper() {
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
 }
 
 .wallpaper-opacity-label {

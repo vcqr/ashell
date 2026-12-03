@@ -206,14 +206,14 @@ function trust() {
 
 <style scoped>
 .hostkey-desc {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   line-height: 1.6;
   color: var(--ashell-text);
   margin-bottom: 12px;
 }
 
 .hostkey-warning {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   line-height: 1.6;
   color: var(--ashell-danger);
   background: color-mix(in srgb, var(--ashell-danger) 8%, transparent);
@@ -227,7 +227,7 @@ function trust() {
   display: flex;
   gap: 10px;
   align-items: baseline;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   margin-bottom: 8px;
 }
 
@@ -253,7 +253,7 @@ function trust() {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
 }
 
 .hostkey-fp-label {
@@ -277,7 +277,7 @@ function trust() {
 
 .fp-group {
   font-family: var(--ashell-mono, monospace);
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   line-height: 18px;
   padding: 1px 3px;
   border-radius: 3px;

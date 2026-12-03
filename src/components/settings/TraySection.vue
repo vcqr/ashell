@@ -324,14 +324,14 @@ onBeforeUnmount(() => {
 
 .hotkey-unset,
 .hotkey-recording-hint {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted, #98a2b3);
 }
 
 .tray-menu-hint {
   display: block;
   margin-top: 8px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   line-height: 1.6;
 }
 </style>

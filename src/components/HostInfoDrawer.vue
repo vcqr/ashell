@@ -564,9 +564,9 @@ const panelStyle = computed(() => {
                 bordered
                 :label-style="{
                   color: 'var(--ashell-text-muted)',
-                  fontSize: '13px',
+                  fontSize: 'calc(13px * var(--ashell-ui-font-scale, 1))',
                 }"
-                :content-style="{ fontSize: '13px' }"
+                :content-style="{ fontSize: 'calc(13px * var(--ashell-ui-font-scale, 1))' }"
                 class="basic-desc"
               >
                 <NDescriptionsItem :label="t('hostInfo.labels.connIp')">
@@ -625,7 +625,7 @@ const panelStyle = computed(() => {
                     :show-indicator="false"
                     :height="8"
                     :border-radius="4"
-                    :color="gaugeColor(cpuPercent, '#6d5ae8')"
+                    :color="gaugeColor(cpuPercent, 'var(--ashell-primary, #6d5ae8)')"
                     rail-color="var(--ashell-hover)"
                   />
                 </div>
@@ -794,7 +794,7 @@ const panelStyle = computed(() => {
                       :percentage="clamp(g.util_percent)"
                       :show-indicator="false"
                       :height="6"
-                      :color="gaugeColor(g.util_percent, '#6d5ae8')"
+                      :color="gaugeColor(g.util_percent, 'var(--ashell-primary, #6d5ae8)')"
                       rail-color="var(--ashell-hover)"
                     />
                   </div>
@@ -1000,7 +1000,7 @@ const panelStyle = computed(() => {
 
 .resize-handle:hover,
 .hostinfo-panel.resizing .resize-handle {
-  background: rgba(109, 90, 232, 0.45);
+  background: color-mix(in srgb, var(--ashell-primary) 45%, transparent);
 }
 
 .panel-header {
@@ -1036,7 +1036,7 @@ const panelStyle = computed(() => {
 .drawer-title {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-strong);
   overflow: hidden;
@@ -1107,7 +1107,7 @@ const panelStyle = computed(() => {
 
 .error-alert-hint {
   margin-top: 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   opacity: 0.75;
   line-height: 1.5;
 }
@@ -1123,14 +1123,14 @@ const panelStyle = computed(() => {
 }
 
 .card-title {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-strong);
 }
 
 /* 基本信息字段统一字号 */
 .info-value {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text);
   word-break: break-all;
 }
@@ -1172,7 +1172,7 @@ const panelStyle = computed(() => {
 }
 
 .metric-row-label {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   font-weight: 500;
   color: var(--ashell-text);
   flex-shrink: 0;
@@ -1188,14 +1188,14 @@ const panelStyle = computed(() => {
 }
 
 .metric-row-pct {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-strong);
   font-variant-numeric: tabular-nums;
 }
 
 .metric-row-detail {
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -1219,7 +1219,7 @@ const panelStyle = computed(() => {
   max-width: 100%;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   line-height: 1.6;
   border: 1px solid var(--ashell-border-soft);
   color: var(--ashell-text-muted);
@@ -1278,7 +1278,7 @@ const panelStyle = computed(() => {
 }
 
 .gpu-name {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-strong);
   overflow: hidden;
@@ -1293,7 +1293,7 @@ const panelStyle = computed(() => {
   border-radius: 4px;
   background: var(--ashell-hover);
   color: var(--ashell-text-muted);
-  font-size: 10px;
+  font-size: calc(10px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   line-height: 1.6;
   vertical-align: 1px;
@@ -1301,7 +1301,7 @@ const panelStyle = computed(() => {
 
 .gpu-temp {
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   padding: 1px 7px;
@@ -1330,7 +1330,7 @@ const panelStyle = computed(() => {
 
 /* 昇腾健康态徽标：仅 Warning / Error 时出现 */
 .gpu-health {
-  font-size: 10px;
+  font-size: calc(10px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   padding: 1px 7px;
   border-radius: 999px;
@@ -1349,7 +1349,7 @@ const panelStyle = computed(() => {
 /* 头部属性徽章：性能状态 / PCIe 链路等非计量文本 */
 .gpu-chip {
   flex-shrink: 0;
-  font-size: 10px;
+  font-size: calc(10px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   background: var(--ashell-hover);
   padding: 1px 6px;
@@ -1365,7 +1365,7 @@ const panelStyle = computed(() => {
 }
 
 .gpu-row-label {
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   flex-shrink: 0;
 }
@@ -1375,7 +1375,7 @@ const panelStyle = computed(() => {
 }
 
 .gpu-row-value {
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text);
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -1385,7 +1385,7 @@ const panelStyle = computed(() => {
 }
 
 .other-disks :deep(.n-collapse-item__header-main) {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
 }
 
@@ -1405,7 +1405,7 @@ const panelStyle = computed(() => {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
 }
 
 .disk-mount {
@@ -1441,7 +1441,7 @@ const panelStyle = computed(() => {
 .net-stats {
   display: flex;
   gap: 12px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text);
 }
 
@@ -1458,14 +1458,14 @@ const panelStyle = computed(() => {
   display: inline-block;
 }
 .net-dot.rx {
-  background: #6d5ae8;
+  background: var(--ashell-primary, #6d5ae8);
 }
 .net-dot.tx {
   background: #4a8cff;
 }
 
 .net-hint {
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle);
   text-align: center;
   margin-top: 4px;
@@ -1498,7 +1498,7 @@ const panelStyle = computed(() => {
   --n-tab-padding: 0 10px !important;
   padding: 2px 10px !important;
   min-height: 22px !important;
-  font-size: 12px !important;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1)) !important;
 }
 
 .proc-tabs :deep(.n-tabs-rail) {
@@ -1524,13 +1524,13 @@ const panelStyle = computed(() => {
   gap: 8px;
   align-items: center;
   padding: 5px 6px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   line-height: 1.5;
   border-radius: 3px;
 }
 
 .proc-row.proc-row-head {
-  font-size: 10px;
+  font-size: calc(10px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   font-weight: 500;
   letter-spacing: 0.04em;
@@ -1564,7 +1564,7 @@ const panelStyle = computed(() => {
 .proc-empty {
   padding: 8px 0;
   text-align: center;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle);
 }
 

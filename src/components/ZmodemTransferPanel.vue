@@ -164,7 +164,7 @@ function barColor(it: ZmodemTransferItem): string | undefined {
 }
 
 .panel-title {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-strong);
 }
@@ -209,7 +209,7 @@ function barColor(it: ZmodemTransferItem): string | undefined {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-strong);
   font-family: var(--n-font-family-mono, monospace);
 }
@@ -219,7 +219,7 @@ function barColor(it: ZmodemTransferItem): string | undefined {
   align-items: center;
   justify-content: space-between;
   margin-top: 4px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle);
   font-variant-numeric: tabular-nums;
 }
@@ -236,7 +236,7 @@ function barColor(it: ZmodemTransferItem): string | undefined {
 .err {
   margin-top: 4px;
   color: var(--ashell-danger);
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   word-break: break-all;
 }
 

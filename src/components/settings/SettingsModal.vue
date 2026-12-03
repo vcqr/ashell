@@ -406,7 +406,10 @@ watch(
 
         <div class="settings-content">
           <div class="settings-content-inner">
-            <GeneralSection v-if="activeTab === 'general'" />
+            <GeneralSection
+              v-if="activeTab === 'general'"
+              :resolved-theme="resolvedTheme"
+            />
             <ThemeSection
               v-else-if="activeTab === 'theme'"
               :theme-mode="themeMode"
@@ -454,7 +457,7 @@ watch(
 }
 
 .settings-group-label {
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   letter-spacing: 0.5px;
   color: var(--ashell-text-subtle);
@@ -473,7 +476,7 @@ watch(
   color: var(--ashell-text-muted);
   cursor: pointer;
   font: inherit;
-  font-size: 14px;
+  font-size: calc(14px * var(--ashell-ui-font-scale, 1));
   padding: 8px 12px;
   text-align: left;
   display: flex;
@@ -492,7 +495,7 @@ watch(
 
 .settings-search-empty {
   padding: 12px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   text-align: center;
 }
@@ -512,7 +515,7 @@ watch(
 }
 
 .settings-tab-snippets {
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   line-height: 1.4;
   color: var(--ashell-text-muted);
   overflow: hidden;
@@ -585,10 +588,10 @@ watch(
 
 /* 设置面板命中高亮：CSS Custom Highlight API 的命名高亮是文档级的，
    与 Range 配套使用（见 script 内 rebuildPanelHighlight），不改 DOM。
-   同样必须留在非 scoped 块。直接用品牌紫实底 + 白字：双主题对白字都过 AA
-   （暗 #6d5ae8 ≈4.9:1 / 亮 #5f4fd9 ≈5.5:1），命中块醒目且免调参 */
+   同样必须留在非 scoped 块。强调色实底 + 对比字（默认紫下为白字，
+   双主题均过 AA；选亮色强调时 useTheme 会内联换成深字），免调参 */
 ::highlight(settings-search-hit) {
   background-color: var(--ashell-primary);
-  color: #fff;
+  color: var(--ashell-primary-contrast, #fff);
 }
 </style>

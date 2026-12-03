@@ -2701,14 +2701,14 @@ onBeforeUnmount(() => {
 
 .search-counter {
   min-width: 56px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-secondary, #98a2b3);
   text-align: center;
   user-select: none;
 }
 
 .auth-prompt-desc {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   line-height: 1.6;
   color: var(--ashell-text-secondary, #98a2b3);
   margin-bottom: 12px;
@@ -2716,7 +2716,7 @@ onBeforeUnmount(() => {
 }
 
 .auth-prompt-retry {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-danger);
   margin-bottom: 8px;
 }
@@ -2748,7 +2748,7 @@ onBeforeUnmount(() => {
   border: 1px solid transparent;
   border-radius: 4px;
   color: var(--ashell-text-secondary, #98a2b3);
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   font-family: inherit;
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
@@ -2761,9 +2761,9 @@ onBeforeUnmount(() => {
 }
 
 .search-toggle.active {
-  background: var(--ashell-accent-soft, rgba(128, 181, 255, 0.18));
-  border-color: var(--ashell-accent, #80b5ff);
-  color: var(--ashell-accent, #80b5ff);
+  background: color-mix(in srgb, var(--ashell-primary) 18%, transparent);
+  border-color: var(--ashell-primary, #80b5ff);
+  color: var(--ashell-primary, #80b5ff);
 }
 
 .search-fade-enter-active,
@@ -2795,11 +2795,11 @@ onBeforeUnmount(() => {
   width: 0;
   /* 进度数值的过渡：让 25 → 50 这种步进看起来平滑，不抖 */
   transition: width 180ms ease-out, background-color 180ms ease;
-  background: var(--ashell-accent, #80b5ff);
+  background: var(--ashell-primary, #80b5ff);
 }
 
 .terminal-progress.state-1 .terminal-progress-fill {
-  background: var(--ashell-accent, #80b5ff);
+  background: var(--ashell-primary, #80b5ff);
 }
 .terminal-progress.state-2 .terminal-progress-fill {
   background: var(--ashell-danger);
@@ -2814,7 +2814,7 @@ onBeforeUnmount(() => {
   background: linear-gradient(
     90deg,
     transparent,
-    var(--ashell-accent, #80b5ff),
+    var(--ashell-primary, #80b5ff),
     transparent
   );
   /* 关掉宽度过渡，避免和 keyframes 打架 */
@@ -2844,15 +2844,15 @@ onBeforeUnmount(() => {
   background: var(--ashell-bg-elevated, #2c2f36);
   border: 1px solid var(--ashell-border, #3a3f4b);
   border-radius: 6px;
-  color: var(--ashell-accent, #80b5ff);
+  color: var(--ashell-primary, #80b5ff);
   cursor: pointer;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
   transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
 .ai-send-btn:hover {
-  background: var(--ashell-accent-soft, rgba(128, 181, 255, 0.18));
-  border-color: var(--ashell-accent, #80b5ff);
+  background: color-mix(in srgb, var(--ashell-primary) 18%, transparent);
+  border-color: var(--ashell-primary, #80b5ff);
 }
 
 .ai-btn-fade-enter-active,
@@ -2900,16 +2900,16 @@ onBeforeUnmount(() => {
   background: var(--ashell-bg-elevated, #2c2f36);
   border: 1px solid var(--ashell-border, #3a3f4b);
   border-radius: 6px;
-  color: var(--ashell-accent, #80b5ff);
-  font-size: 13px;
+  color: var(--ashell-primary, #80b5ff);
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   cursor: pointer;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
   transition: background 120ms ease, border-color 120ms ease;
 }
 
 .reconnect-btn:hover {
-  background: var(--ashell-accent-soft, rgba(128, 181, 255, 0.18));
-  border-color: var(--ashell-accent, #80b5ff);
+  background: color-mix(in srgb, var(--ashell-primary) 18%, transparent);
+  border-color: var(--ashell-primary, #80b5ff);
 }
 
 .reconnect-fade-enter-active,
@@ -2934,10 +2934,10 @@ onBeforeUnmount(() => {
   gap: 6px;
   padding: 6px 16px;
   background: var(--ashell-bg-elevated, #2c2f36);
-  border: 1px solid var(--ashell-accent, #80b5ff);
+  border: 1px solid var(--ashell-primary, #80b5ff);
   border-radius: 6px;
-  color: var(--ashell-accent, #80b5ff);
-  font-size: 13px;
+  color: var(--ashell-primary, #80b5ff);
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   white-space: nowrap;
   /* 提示条即确认入口：可点击 */
   pointer-events: auto;
@@ -2971,7 +2971,7 @@ onBeforeUnmount(() => {
   box-shadow: 0 4px 14px var(--ashell-shadow, rgba(0, 0, 0, 0.35));
   overflow: hidden;
   padding: 4px 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   user-select: none;
 }
 
@@ -2991,7 +2991,7 @@ onBeforeUnmount(() => {
 }
 
 .cmd-suggest-icon.history {
-  color: var(--ashell-accent, #80b5ff);
+  color: var(--ashell-primary, #80b5ff);
 }
 
 .cmd-suggest-icon.dict {
@@ -3011,7 +3011,7 @@ onBeforeUnmount(() => {
 }
 
 .cmd-suggest-item.active {
-  background: var(--ashell-accent-soft, rgba(128, 181, 255, 0.18));
+  background: color-mix(in srgb, var(--ashell-primary) 18%, transparent);
 }
 
 .cmd-suggest-cmd {
@@ -3019,16 +3019,16 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   flex-shrink: 0;
   min-width: 60px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
 }
 
 .cmd-suggest-item.active .cmd-suggest-cmd {
-  color: var(--ashell-accent, #80b5ff);
+  color: var(--ashell-primary, #80b5ff);
 }
 
 .cmd-suggest-desc {
   color: var(--ashell-text-muted, rgba(255, 255, 255, 0.55));
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3054,7 +3054,7 @@ onBeforeUnmount(() => {
   border: none;
   border-radius: 4px;
   color: var(--ashell-text-muted, rgba(255, 255, 255, 0.55));
-  font-size: 15px;
+  font-size: calc(15px * var(--ashell-ui-font-scale, 1));
   line-height: 1;
   cursor: pointer;
   opacity: 0.85;
@@ -3076,7 +3076,7 @@ onBeforeUnmount(() => {
   justify-content: flex-end;
   padding: 2px 12px 0;
   margin-top: 2px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle, rgba(255, 255, 255, 0.4));
   border-top: 1px solid var(--ashell-border-soft, rgba(255, 255, 255, 0.06));
 }
@@ -3120,8 +3120,8 @@ onBeforeUnmount(() => {
   inset: 0;
   border-radius: 50%;
   border: 2px solid transparent;
-  border-top-color: var(--ashell-accent, #80b5ff);
-  border-right-color: var(--ashell-accent, #80b5ff);
+  border-top-color: var(--ashell-primary, #80b5ff);
+  border-right-color: var(--ashell-primary, #80b5ff);
   animation: connecting-spin 0.9s linear infinite;
 }
 
@@ -3129,7 +3129,7 @@ onBeforeUnmount(() => {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: var(--ashell-accent, #80b5ff);
+  background: var(--ashell-primary, #80b5ff);
   opacity: 0.35;
   animation: connecting-pulse 1.8s ease-in-out infinite;
 }
@@ -3159,22 +3159,21 @@ onBeforeUnmount(() => {
 }
 
 .connecting-label {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted, rgba(255, 255, 255, 0.55));
   letter-spacing: 0.4px;
 }
 
 .connecting-elapsed {
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted, rgba(255, 255, 255, 0.55));
   opacity: 0.7;
   font-variant-numeric: tabular-nums;
 }
 
 .connecting-target {
-  font-size: 14px;
-  font-family: "SF Mono", "Cascadia Code", "Fira Code", "JetBrains Mono",
-    "Menlo", monospace;
+  font-size: calc(14px * var(--ashell-ui-font-scale, 1));
+  font-family: var(--ashell-mono);
   color: var(--ashell-text-strong, #e6e6e6);
   font-weight: 500;
 }
@@ -3190,7 +3189,7 @@ onBeforeUnmount(() => {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--ashell-accent, #80b5ff);
+  background: var(--ashell-primary, #80b5ff);
   animation: connecting-wave 1.4s ease-in-out infinite;
 }
 
@@ -3222,16 +3221,16 @@ onBeforeUnmount(() => {
   border: 1px solid var(--ashell-border, rgba(255, 255, 255, 0.12));
   border-radius: 6px;
   color: var(--ashell-text-muted, rgba(255, 255, 255, 0.55));
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease,
     color 120ms ease;
 }
 
 .connecting-cancel:hover {
-  border-color: var(--ashell-accent, #80b5ff);
-  color: var(--ashell-accent, #80b5ff);
-  background: var(--ashell-accent-soft, rgba(128, 181, 255, 0.1));
+  border-color: var(--ashell-primary, #80b5ff);
+  color: var(--ashell-primary, #80b5ff);
+  background: color-mix(in srgb, var(--ashell-primary) 10%, transparent);
 }
 
 .connecting-fade-enter-active,

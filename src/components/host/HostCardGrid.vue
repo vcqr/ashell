@@ -37,7 +37,7 @@ const { t } = useI18n()
 const hostStore = useHostStore()
 const iconStore = useIconStore()
 
-const DEFAULT_COLOR = "#6d5ae8"
+const DEFAULT_COLOR = "var(--ashell-primary, #6d5ae8)"
 
 const nodes = computed(() => props.hosts)
 
@@ -151,7 +151,7 @@ function onMousedown(e: MouseEvent) {
         <span v-if="node.protocol && node.protocol !== 'ssh'" class="host-proto">
           {{ node.protocol }}
         </span>
-        <NIcon v-if="isPinned(node) && !batchMode" :size="12" color="#6d5ae8">
+        <NIcon v-if="isPinned(node) && !batchMode" :size="12" color="var(--ashell-primary, #6d5ae8)">
           <RiPushpinFill />
         </NIcon>
         <NCheckbox
@@ -362,7 +362,7 @@ function onMousedown(e: MouseEvent) {
 }
 
 .host-name {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   font-weight: 500;
   color: var(--ashell-text-strong);
   white-space: nowrap;
@@ -375,7 +375,7 @@ function onMousedown(e: MouseEvent) {
   align-items: center;
   gap: 4px;
   min-width: 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
 }
 
@@ -398,7 +398,7 @@ function onMousedown(e: MouseEvent) {
 
 .host-proto {
   flex-shrink: 0;
-  font-size: 10px;
+  font-size: calc(10px * var(--ashell-ui-font-scale, 1));
   line-height: 1;
   padding: 2px 4px;
   border-radius: 4px;

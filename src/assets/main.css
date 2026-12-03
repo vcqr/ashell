@@ -54,8 +54,11 @@ body.window-rounded::after {
      subtle 0.5→5.0:1，低档灰字不再发虚 */
   --ashell-text-muted: rgba(255, 255, 255, 0.6);
   --ashell-text-subtle: rgba(255, 255, 255, 0.5);
-  --ashell-hover: rgba(255, 255, 255, 0.06);
-  --ashell-active: rgba(255, 255, 255, 0.08);
+  /* 悬停/选中/行悬停均染强调色淡色调（color-mix 跟随 --ashell-primary）；
+     暗底需要更高 alpha 才能达到与亮色主题相近的可感知强度 */
+  --ashell-hover: color-mix(in srgb, var(--ashell-primary) 12%, transparent);
+  --ashell-active: color-mix(in srgb, var(--ashell-primary) 16%, transparent);
+  --ashell-row-hover: color-mix(in srgb, var(--ashell-primary) 10%, transparent);
   --ashell-shadow: rgba(0, 0, 0, 0.35);
   --ashell-terminal-text: #e6e6e6;
   --ashell-terminal-output: #d4d4d4;
@@ -63,11 +66,18 @@ body.window-rounded::after {
   --ashell-primary: #6d5ae8;
   --ashell-primary-hover: #8272f0;
   --ashell-primary-pressed: #5a47cf;
+  /* 实心主色底上的文字色：默认紫够深用白字；选亮色强调（金/青/绿）时由
+     useTheme 按 WCAG 亮度内联覆盖为深字 */
+  --ashell-primary-contrast: #ffffff;
+  /* 界面等宽字体默认栈（代码/diff/文件预览/AI 代码块；useUiFont 可内联覆盖） */
+  --ashell-mono: 'Fira Code', 'JetBrains Mono', Menlo, Consolas, monospace;
   --ashell-bg-elevated: #222329;
-  --ashell-accent: #80b5ff;
-  --ashell-accent-soft: rgba(128, 181, 255, 0.18);
+  /* 强调蓝令牌：历史上是独立的信息蓝，现与主题强调色同源（链接/焦点环/
+     连接态等全部跟随主题色）；-soft 档强度与 --ashell-hover 对齐 */
+  --ashell-accent: var(--ashell-primary);
+  --ashell-accent-soft: color-mix(in srgb, var(--ashell-primary) 18%, transparent);
   /* 语义色四档（成功/警告/危险/信息），两主题取值各自按 WCAG AA 文字档
-     （对最差面板背景 ≥4.5:1）核验；info 与 accent 同源，不另起一套蓝。
+     （对最差面板背景 ≥4.5:1）核验；info 沿用 accent（即主题色）。
      注意 naive-ui 语义色保持官方默认（其白字实心按钮依赖自家色阶），两套并存 */
   --ashell-success: #4ade80;
   --ashell-warning: #f59e0b;
@@ -89,8 +99,9 @@ body.window-rounded::after {
   /* 同暗色 AA 提档：muted 0.7→6.6:1、subtle 0.6→4.5:1（对最差的白卡背景） */
   --ashell-text-muted: rgba(20, 24, 33, 0.7);
   --ashell-text-subtle: rgba(20, 24, 33, 0.6);
-  --ashell-hover: rgba(20, 24, 33, 0.08);
-  --ashell-active: rgba(95, 79, 217, 0.1);
+  --ashell-hover: color-mix(in srgb, var(--ashell-primary) 8%, transparent);
+  --ashell-active: color-mix(in srgb, var(--ashell-primary) 10%, transparent);
+  --ashell-row-hover: color-mix(in srgb, var(--ashell-primary) 8%, transparent);
   --ashell-shadow: rgba(20, 24, 33, 0.14);
   --ashell-terminal-text: #1f2937;
   --ashell-terminal-output: #374151;
@@ -99,8 +110,8 @@ body.window-rounded::after {
   --ashell-primary-hover: #6d5ae8;
   --ashell-primary-pressed: #5342c2;
   --ashell-bg-elevated: #ffffff;
-  --ashell-accent: #3b82f6;
-  --ashell-accent-soft: rgba(59, 130, 246, 0.12);
+  --ashell-accent: var(--ashell-primary);
+  --ashell-accent-soft: color-mix(in srgb, var(--ashell-primary) 12%, transparent);
   /* 同暗色的语义色四档；亮底下半透明亮色值全部换深档（参照 --ashell-prompt 先例） */
   --ashell-success: #15803d;
   --ashell-warning: #b45309;
@@ -111,8 +122,9 @@ body.window-rounded::after {
 }
 
 body {
+  /* 首段为用户自定义界面字体（useUiFont 内联 --ashell-ui-font，留空回退 Inter） */
   font-family:
-    'Inter',
+    var(--ashell-ui-font, 'Inter'),
     -apple-system,
     BlinkMacSystemFont,
     'Segoe UI',
@@ -195,14 +207,14 @@ textarea:focus-visible {
 }
 
 .settings-section-title {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-strong);
 }
 
 .settings-subgroup {
   margin-top: 18px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   font-weight: 500;
   color: var(--ashell-text-subtle);
 }
@@ -215,7 +227,7 @@ textarea:focus-visible {
 
 .settings-hint {
   margin: 8px 0 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   line-height: 1.6;
 }
@@ -251,14 +263,14 @@ textarea:focus-visible {
 }
 
 .setting-row-label {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text);
   line-height: 1.5;
 }
 
 .setting-row-desc {
   margin-top: 2px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   line-height: 1.5;
 }

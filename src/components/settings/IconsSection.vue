@@ -115,7 +115,7 @@ async function refresh() {
   background: var(--ashell-hover);
   padding: 1px 5px;
   border-radius: 4px;
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--ashell-ui-font-scale, 1));
 }
 
 /* 卡片内非行式子块的留白容器：.settings-block 只给 4px 上下内边距 */
@@ -155,7 +155,7 @@ async function refresh() {
 }
 
 .icon-name {
-  font-size: 11.5px;
+  font-size: calc(11.5px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   max-width: 100%;
   white-space: nowrap;

@@ -477,7 +477,7 @@ const modalStyle = computed(() =>
 
 .preview-error-text {
   color: var(--ashell-text-strong, #e0e0e0);
-  font-size: 14px;
+  font-size: calc(14px * var(--ashell-ui-font-scale, 1));
   text-align: center;
   word-break: break-word;
 }
@@ -492,7 +492,7 @@ const modalStyle = computed(() =>
   flex-shrink: 0;
   border-top: 1px solid var(--ashell-border-soft);
   background: var(--ashell-panel-bg-soft);
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   user-select: none;
 }

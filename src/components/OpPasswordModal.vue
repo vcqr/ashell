@@ -181,7 +181,7 @@ async function submit() {
       aria-modal="true"
     >
       <NForm label-placement="top" @submit.prevent="submit">
-        <NText v-if="description" depth="3" style="display: block; margin-bottom: 12px; font-size: 13px">
+        <NText v-if="description" depth="3" style="display: block; margin-bottom: 12px; font-size: calc(13px * var(--ashell-ui-font-scale, 1))">
           {{ description }}
         </NText>
 

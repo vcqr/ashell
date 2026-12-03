@@ -94,7 +94,7 @@ function onSubmit() {
 .hint {
   margin-bottom: 10px;
   color: var(--ashell-text-subtle);
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   word-break: break-all;
 }
 </style>

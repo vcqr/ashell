@@ -616,7 +616,7 @@ function promptSftpServerPath(
               class: "sudo-pwd-err",
               style: {
                 margin: "0 0 8px",
-                fontSize: "12px",
+                fontSize: "calc(12px * var(--ashell-ui-font-scale, 1))",
                 color: "var(--ashell-text-3, #999)",
                 wordBreak: "break-all",
               },
@@ -664,7 +664,7 @@ function promptSudoPassword(errMsg: string): Promise<string | null> {
               class: "sudo-pwd-err",
               style: {
                 margin: "0 0 8px",
-                fontSize: "12px",
+                fontSize: "calc(12px * var(--ashell-ui-font-scale, 1))",
                 color: "var(--ashell-text-3, #999)",
                 wordBreak: "break-all",
               },
@@ -4039,7 +4039,7 @@ function openInStandaloneWindow() {
 
 .resize-handle:hover,
 .sftp-panel.resizing .resize-handle {
-  background: rgba(109, 90, 232, 0.45);
+  background: color-mix(in srgb, var(--ashell-primary) 45%, transparent);
 }
 
 .drop-overlay {
@@ -4049,8 +4049,8 @@ function openInStandaloneWindow() {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(109, 90, 232, 0.08);
-  border: 2px dashed rgba(109, 90, 232, 0.7);
+  background: color-mix(in srgb, var(--ashell-primary) 8%, transparent);
+  border: 2px dashed color-mix(in srgb, var(--ashell-primary) 70%, transparent);
   pointer-events: none;
 }
 
@@ -4063,7 +4063,7 @@ function openInStandaloneWindow() {
   border-radius: 8px;
   background: var(--ashell-panel-bg);
   color: var(--ashell-text-strong);
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   box-shadow: 0 4px 16px var(--ashell-shadow);
 }
 
@@ -4100,7 +4100,7 @@ function openInStandaloneWindow() {
 .drawer-title {
   flex: 0 1 auto;
   min-width: 0;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-strong);
   overflow: hidden;
@@ -4205,9 +4205,9 @@ function openInStandaloneWindow() {
   pointer-events: none;
   padding: 4px 10px;
   border-radius: 4px;
-  background: var(--ashell-accent, #6d5ae8);
+  background: var(--ashell-accent, #80b5ff);
   color: #fff;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   transform: translate(12px, 12px);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
   white-space: nowrap;
@@ -4233,7 +4233,7 @@ function openInStandaloneWindow() {
 
 /* 与 LocalPane 的 pane-label 同款式（双栏时两栏对称标识） */
 .pane-label {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-muted);
   letter-spacing: 0.5px;
@@ -4262,7 +4262,7 @@ function openInStandaloneWindow() {
   border-radius: 4px;
   background: var(--ashell-input-bg, transparent);
   font-family: var(--n-font-family-mono);
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-strong);
   white-space: nowrap;
   overflow: hidden;
@@ -4277,7 +4277,7 @@ function openInStandaloneWindow() {
 }
 
 .address-display:focus {
-  border-color: rgba(109, 90, 232, 0.6);
+  border-color: color-mix(in srgb, var(--ashell-primary) 60%, transparent);
 }
 
 /* 面包屑变体：左对齐；宽度不足时前面的段按比例压缩成 …，
@@ -4308,7 +4308,7 @@ function openInStandaloneWindow() {
 
 .crumb:hover {
   background: var(--ashell-row-hover, rgba(255, 255, 255, 0.06));
-  color: var(--ashell-accent, #6d5ae8);
+  color: var(--ashell-accent, #80b5ff);
 }
 
 .crumb.active {
@@ -4330,7 +4330,7 @@ function openInStandaloneWindow() {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   letter-spacing: 0.5px;
   color: var(--ashell-text-muted);
@@ -4343,7 +4343,7 @@ function openInStandaloneWindow() {
 
 .bm-section-icon {
   display: inline-flex;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
 }
 
 .bm-item {
@@ -4364,18 +4364,18 @@ function openInStandaloneWindow() {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--n-font-family-mono);
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-strong);
   cursor: pointer;
   padding: 4px 2px 4px 6px;
 }
 
 .bm-path:hover {
-  color: var(--ashell-accent, #6d5ae8);
+  color: var(--ashell-accent, #80b5ff);
 }
 
 .bm-empty {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle);
   padding: 4px 6px;
 }
@@ -4387,14 +4387,14 @@ function openInStandaloneWindow() {
   gap: 6px;
   padding: 4px 6px;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-strong);
   cursor: pointer;
 }
 
 .bm-add:hover {
   background: var(--ashell-row-hover, rgba(255, 255, 255, 0.06));
-  color: var(--ashell-accent, #6d5ae8);
+  color: var(--ashell-accent, #80b5ff);
 }
 
 .filter-input {
@@ -4408,7 +4408,7 @@ function openInStandaloneWindow() {
 
 .address-input :deep(.n-input__input-el) {
   font-family: var(--n-font-family-mono);
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
 }
 
 .toolbar {
@@ -4478,7 +4478,7 @@ function openInStandaloneWindow() {
 .load-error-text {
   flex: 1;
   min-width: 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-danger);
   white-space: nowrap;
   overflow: hidden;

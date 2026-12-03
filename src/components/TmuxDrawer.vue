@@ -313,7 +313,7 @@ const panelStyle = computed(() => ({
 
 .resize-handle:hover,
 .tmux-panel.resizing .resize-handle {
-  background: rgba(109, 90, 232, 0.18);
+  background: color-mix(in srgb, var(--ashell-primary) 18%, transparent);
 }
 
 .panel-header {
@@ -327,7 +327,7 @@ const panelStyle = computed(() => ({
 }
 
 .drawer-title {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-strong);
   overflow: hidden;

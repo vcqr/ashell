@@ -631,7 +631,7 @@ const canSave = computed(
 
 .editor-host :deep(.cm-content),
 .editor-host :deep(.cm-gutters) {
-  font-family: "Fira Code", Consolas, "Courier New", monospace;
+  font-family: var(--ashell-mono);
 }
 
 /* 查找替换面板 */
@@ -646,7 +646,7 @@ const canSave = computed(
 
 .editor-host :deep(.cm-panel.cm-search) {
   padding: 6px 30px 6px 10px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   line-height: 1.9;
 }
 
@@ -662,7 +662,7 @@ const canSave = computed(
   border: 1px solid var(--ashell-border);
   border-radius: 4px;
   padding: 3px 8px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   font-family: inherit;
   outline: none;
   min-width: 180px;
@@ -670,7 +670,7 @@ const canSave = computed(
 
 .editor-host :deep(.cm-panel.cm-search input.cm-textfield:focus) {
   border-color: var(--ashell-primary);
-  box-shadow: 0 0 0 2px rgba(109, 90, 232, 0.18);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ashell-primary) 18%, transparent);
 }
 
 .editor-host :deep(.cm-panel.cm-search button.cm-button) {
@@ -680,7 +680,7 @@ const canSave = computed(
   border: 1px solid var(--ashell-border);
   border-radius: 4px;
   padding: 3px 8px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   font-family: inherit;
   cursor: pointer;
 }
@@ -693,7 +693,7 @@ const canSave = computed(
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   white-space: nowrap;
   cursor: pointer;
@@ -708,7 +708,7 @@ const canSave = computed(
   top: 4px;
   right: 8px;
   color: var(--ashell-text-muted);
-  font-size: 15px;
+  font-size: calc(15px * var(--ashell-ui-font-scale, 1));
   line-height: 1;
   padding: 2px 4px;
   border-radius: 4px;
@@ -722,8 +722,8 @@ const canSave = computed(
 
 /* 搜索/选中匹配高亮 */
 .editor-host :deep(.cm-editor .cm-searchMatch) {
-  background: rgba(109, 90, 232, 0.28);
-  outline: 1px solid rgba(109, 90, 232, 0.35);
+  background: color-mix(in srgb, var(--ashell-primary) 28%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--ashell-primary) 35%, transparent);
   border-radius: 2px;
 }
 
@@ -733,7 +733,7 @@ const canSave = computed(
 }
 
 .editor-host :deep(.cm-editor .cm-selectionMatch) {
-  background: rgba(109, 90, 232, 0.18);
+  background: color-mix(in srgb, var(--ashell-primary) 18%, transparent);
   border-radius: 2px;
 }
 
@@ -747,7 +747,7 @@ const canSave = computed(
   flex-shrink: 0;
   border-top: 1px solid var(--ashell-border-soft);
   background: var(--ashell-panel-bg-soft);
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   user-select: none;
 }
@@ -803,7 +803,7 @@ const canSave = computed(
 
 .editor-error-text {
   color: var(--ashell-text-strong, #e0e0e0);
-  font-size: 14px;
+  font-size: calc(14px * var(--ashell-ui-font-scale, 1));
   text-align: center;
   word-break: break-word;
 }

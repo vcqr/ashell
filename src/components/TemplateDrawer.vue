@@ -353,7 +353,7 @@ async function onDelete(id: number) {
 }
 
 .drawer-title {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-strong);
 }
@@ -371,7 +371,7 @@ async function onDelete(id: number) {
 
 .empty-state {
   text-align: center;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle);
   padding: 32px 0;
 }
@@ -403,14 +403,14 @@ async function onDelete(id: number) {
 }
 
 .tpl-title {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-strong);
   margin-bottom: 2px;
 }
 
 .tpl-command {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -418,12 +418,12 @@ async function onDelete(id: number) {
 }
 
 .tpl-command code {
-  font-family: var(--ashell-mono, "Fira Code", "JetBrains Mono", Menlo, Consolas, monospace);
-  font-size: 12px;
+  font-family: var(--ashell-mono);
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
 }
 
 .tpl-desc {
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle);
   margin-top: 2px;
   overflow: hidden;
@@ -498,8 +498,8 @@ async function onDelete(id: number) {
 }
 
 .history-item code {
-  font-family: var(--ashell-mono, "Fira Code", "JetBrains Mono", Menlo, Consolas, monospace);
-  font-size: 12px;
+  font-family: var(--ashell-mono);
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text);
   display: block;
   overflow: hidden;
@@ -508,7 +508,7 @@ async function onDelete(id: number) {
 }
 
 .history-empty {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle);
   text-align: center;
   padding: 8px 0;

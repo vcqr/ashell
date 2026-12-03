@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useBroadcastStore } from "@/stores/broadcast";
 import { useTerminalStore } from "@/stores/terminal";
 import { detectMac, getWindowId, isTauri } from "@/utils/platform";
+import { applySavedUiZoom } from "@/composables/useUiFont";
 import type { TerminalViewExposed } from "./useTabs";
 
 /**
@@ -33,6 +34,8 @@ export function useWindowControls(
   // 初始化窗口透明度 CSS 变量 + Acrylic 效果（由 setWindowOpacity 内部驱动）
   terminalStore.setWindowOpacity(terminalStore.windowOpacity);
   terminalStore.setWallpaperOpacity(terminalStore.wallpaperOpacity);
+  // 界面字号缩放（原生 pageZoom）也在首帧 show 前应用，避免启动后再缩放闪跳
+  applySavedUiZoom();
   // 加载持久化的壁纸
   void terminalStore.loadWallpaper();
 

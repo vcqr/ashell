@@ -1059,7 +1059,7 @@ if (!isTauri) {
 
 .brand-name {
   font-weight: 600;
-  font-size: 14px;
+  font-size: calc(14px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-strong);
   letter-spacing: 0.5px;
 }
@@ -1110,7 +1110,7 @@ if (!isTauri) {
   margin: 2px;
   user-select: none;
   cursor: pointer;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
 }
 
 .pane-placeholder p {
@@ -1228,7 +1228,7 @@ if (!isTauri) {
 }
 
 .empty-title {
-  font-size: 20px;
+  font-size: calc(20px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-strong);
   letter-spacing: 0.3px;
@@ -1236,7 +1236,7 @@ if (!isTauri) {
 }
 
 .empty-tagline {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   margin-top: 5px;
   font-style: italic;
@@ -1254,7 +1254,7 @@ if (!isTauri) {
   display: flex;
   align-items: center;
   gap: 12px;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   font-weight: 500;
   color: var(--ashell-text-subtle);
   letter-spacing: 0.08em;
@@ -1278,7 +1278,7 @@ if (!isTauri) {
   border: none;
   background: transparent;
   border-radius: 8px;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   font-family: inherit;
   color: var(--ashell-text);
   text-align: left;
@@ -1310,7 +1310,7 @@ if (!isTauri) {
 
 .empty-row-keys {
   margin-left: auto;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   white-space: nowrap;
 }

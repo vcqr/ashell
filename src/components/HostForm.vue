@@ -207,7 +207,7 @@ function renderIconOption(option: SelectOption) {
     },
     [
       renderIconThumb(name),
-      h("span", { style: { fontSize: "13px" } }, option.label as string),
+      h("span", { style: { fontSize: "calc(13px * var(--ashell-ui-font-scale, 1))" } }, option.label as string),
     ],
   )
 }
@@ -812,7 +812,7 @@ function onOpPasswordDone() {
   padding-left: 16px;
 }
 .form-section-title {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   font-weight: 600;
   color: var(--ashell-text-strong);
   margin-bottom: 8px;
@@ -827,7 +827,7 @@ function onOpPasswordDone() {
 }
 .form-field-hint {
   margin: 0;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-3, #999);
   line-height: 1.5;
 }

@@ -243,7 +243,7 @@ async function doImport() {
 }
 
 .toolbar-label {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle, #999);
 }
 
@@ -265,7 +265,7 @@ async function doImport() {
 }
 
 .host-row:hover {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--ashell-row-hover);
 }
 
 .host-row.is-dup {
@@ -274,19 +274,19 @@ async function doImport() {
 }
 
 .host-name {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   font-weight: 500;
   min-width: 100px;
 }
 
 .host-detail {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle, #888);
   font-family: var(--ashell-mono, monospace);
 }
 
 .host-user {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle, #888);
   margin-left: auto;
 }

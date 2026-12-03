@@ -180,7 +180,7 @@ function statusLabel(s: TransferStatus): string {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-strong);
   font-family: var(--n-font-family-mono);
 }
@@ -190,7 +190,7 @@ function statusLabel(s: TransferStatus): string {
   align-items: center;
   justify-content: space-between;
   margin-top: 6px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle);
 }
 
@@ -199,7 +199,7 @@ function statusLabel(s: TransferStatus): string {
   align-items: center;
   justify-content: space-between;
   margin-top: 6px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -221,7 +221,7 @@ function statusLabel(s: TransferStatus): string {
 .err {
   margin-top: 0;
   color: var(--ashell-danger);
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   word-break: break-all;
   flex: 1 1 auto;
   min-width: 0;

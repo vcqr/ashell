@@ -176,7 +176,7 @@ function onDeleteKnownHost(item: KnownHost) {
 }
 
 .known-hosts-empty {
-  font-size: 12px;
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted, #98a2b3);
   padding: 4px 0;
 }
@@ -209,13 +209,13 @@ function onDeleteKnownHost(item: KnownHost) {
 }
 
 .known-host-addr {
-  font-size: 13px;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text);
 }
 
 .known-host-fp {
   flex: 1;
-  font-size: 11px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   font-family: var(--ashell-mono, monospace);
   color: var(--ashell-text-muted, #98a2b3);
   overflow: hidden;
