@@ -70,6 +70,8 @@ export interface AiCompactInfo {
   tokensBefore: number;
   /** 压缩后 token 估算 */
   tokensAfter?: number;
+  /** 压缩摘要正文（pi 引擎可提供；claude CLI 的 compact_boundary 无此内容） */
+  summary?: string;
 }
 
 export const END_OF_RESPONSE = "[END_OF_RESPONSE]";

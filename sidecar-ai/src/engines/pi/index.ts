@@ -281,7 +281,7 @@ export async function createPiEngine(ctx: EngineContext): Promise<EngineAdapter>
       }
 
       case "compaction_end": {
-        // 自动/手动压缩完成：上报压缩事件供前端提示
+        // 自动/手动压缩完成：上报压缩事件供前端提示（摘要正文随帧下发进归档）
         if (event.aborted) break;
         if (event.errorMessage) {
           emitSystemError(ctx.ssid, `上下文压缩失败: ${event.errorMessage}`);
@@ -290,6 +290,7 @@ export async function createPiEngine(ctx: EngineContext): Promise<EngineAdapter>
             trigger: event.reason === "manual" ? "manual" : "auto",
             tokensBefore: event.result.tokensBefore,
             tokensAfter: event.result.estimatedTokensAfter,
+            summary: event.result.summary,
           });
         }
         break;

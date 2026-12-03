@@ -330,6 +330,8 @@ export interface AiCompactInfo {
   trigger: 'manual' | 'auto'
   tokensBefore: number
   tokensAfter?: number
+  /** 压缩摘要正文（pi 引擎可提供；claude CLI 无） */
+  summary?: string
 }
 
 /** 审批请求的结构化载荷：[TOOL_CONFIRM] 生成，渲染为审批卡片并回写状态 */
@@ -381,6 +383,26 @@ export interface ChatMessage {
 }
 
 /* ---------- 主机图标资源（/api/icons） ---------- */
+
+/** AI 历史会话列表项（Rust list_ai_sessions 返回） */
+export interface AiSessionMeta {
+  /** 文件绝对路径（回放读取用） */
+  path: string
+  /** 归档时间（epoch ms） */
+  archived_at: number
+  /** 修改时间展示串（YYYY-MM-DD HH:mm） */
+  archived_at_text: string
+  /** 主机名（导出 JSON 的 host 字段） */
+  host: string
+  /** 终端会话 ssid（导出 JSON 的 ssid 字段） */
+  ssid: string
+  /** 首条用户提问摘要 */
+  title: string
+  /** 最后一条用户提问摘要（与首条相同时为空，用于区分相似会话） */
+  last: string
+  /** 消息条数 */
+  count: number
+}
 
 export interface IconItem {
   /** 文件名（含扩展名），即 host.icon 字段 */

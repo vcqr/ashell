@@ -90,6 +90,37 @@ export async function writeImportHistory(ssid: string, content: string): Promise
   return invoke<string | null>("write_import_history", { ssid, content })
 }
 
+/* ── AI 会话历史归档（~/.ashell/ai/sessions/） ── */
+
+/** 轮末自动归档：同一次会话化身固定一个文件名覆盖写；Web 端返回 null */
+export async function saveAiSession(filename: string, content: string): Promise<string | null> {
+  if (!isTauri) return null
+  const { invoke } = await import("@tauri-apps/api/core")
+  return invoke<string | null>("save_ai_session", { filename, content })
+}
+
+/** 历史会话列表（按修改时间倒序，Rust 侧已裁剪）；Web 端返回 null */
+export async function listAiSessions(): Promise<unknown | null> {
+  if (!isTauri) return null
+  const { invoke } = await import("@tauri-apps/api/core")
+  return invoke<unknown | null>("list_ai_sessions")
+}
+
+/** 读取一份历史会话 JSON 内容；Web 端返回 null */
+export async function readAiSession(path: string): Promise<string | null> {
+  if (!isTauri) return null
+  const { invoke } = await import("@tauri-apps/api/core")
+  return invoke<string | null>("read_ai_session", { path })
+}
+
+/** 删除一份历史会话文件（Rust 侧校验路径必须在 sessions 目录内） */
+export async function deleteAiSession(path: string): Promise<boolean> {
+  if (!isTauri) return false
+  const { invoke } = await import("@tauri-apps/api/core")
+  await invoke("delete_ai_session", { path })
+  return true
+}
+
 /** 选择一张图片，返回 File（仅 Web；桌面端选路径后走 setWallpaper(path)） */
 export async function pickImageFile(): Promise<File | null> {
   if (isTauri) return null

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { RiChatNewLine, RiDownloadLine } from "@remixicon/vue"
+import { RiChatNewLine, RiDownloadLine, RiHistoryLine } from "@remixicon/vue"
 import { isTauri } from "@/utils/platform"
 import { onTitlebarDblclick } from "@/utils/titlebar"
 import { computed, ref } from "vue"
@@ -100,6 +100,19 @@ async function toggleMaximize() {
           </template>
         </NButton>
       </NDropdown>
+      <NButton
+        v-if="ssid"
+        quaternary
+        circle
+        size="small"
+        data-tauri-drag-region="false"
+        :title="t('ai.history')"
+        @click="aiRef?.openHistory()"
+      >
+        <template #icon>
+          <NIcon><RiHistoryLine /></NIcon>
+        </template>
+      </NButton>
       <NButton
         v-if="ssid"
         quaternary

@@ -3,5 +3,6 @@
 #[cfg(feature = "desktop")]
 pub mod dialog;
 pub mod ai_import;
+pub mod ai_session;
 pub mod fonts;
 pub mod wallpaper;

@@ -15,6 +15,7 @@ import {
   RiExternalLinkLine,
   RiFileCopyLine,
   RiFileTextLine,
+  RiHistoryLine,
   RiKeyboardLine,
   RiBrainLine,
   RiChatNewLine,
@@ -36,7 +37,7 @@ import type { UnlistenFn } from "@/utils/eventBus";
 import { busListen } from "@/utils/eventBus";
 import { request } from "@/api/client";
 import { openExternal, isTauri } from "@/utils/platform";
-import { saveTextFile, openTextFile, readPasteboardSessionFile, writeImportHistory } from "@/utils/fileInterop";
+import { saveTextFile, openTextFile, readPasteboardSessionFile, writeImportHistory, saveAiSession, listAiSessions, readAiSession, deleteAiSession } from "@/utils/fileInterop";
 import { marked, type Token, type Tokens } from "marked";
 // hljs 用 lib/core + 按需注册：全量入口打包约 190 种语言体积过大，
 // 只注册 AI 对话常见语言；未注册语言由调用方回退 plaintext
@@ -97,6 +98,8 @@ import {
   NScrollbar,
   NSpace,
   NCheckbox,
+  NDrawer,
+  NDrawerContent,
   NDropdown,
   NModal,
   NCard,
@@ -112,6 +115,7 @@ import { useI18n } from "vue-i18n";
 import type {
   AiCompactInfo,
   AiUsageStats,
+  AiSessionMeta,
   ChatMessage,
   MessageApproval,
   MessageAskUser,
@@ -955,16 +959,20 @@ function handleSidecarOutput(ssid: string, line: string) {
   if (line.startsWith("[AI_COMPACT]")) {
     const msg = parseFrame(line.substring("[AI_COMPACT]".length));
     if (!msg) return;
-    const { trigger, tokensBefore, tokensAfter } = msg.payload as AiCompactInfo;
+    const { trigger, tokensBefore, tokensAfter, summary } = msg.payload as AiCompactInfo;
     // 压缩后旧占用值失效，清空待下轮 [AI_USAGE] 刷新
     aiStore.patch(ssid, { contextUsage: null });
     const detail =
       tokensAfter != null
         ? ` ${formatTokenCount(tokensBefore)} → ${formatTokenCount(tokensAfter)}`
         : ` ${formatTokenCount(tokensBefore)}`;
+    // 摘要正文以引用块并入消息正文：聊天可折叠查看，归档/导出也随之完整
+    const summaryText = summary?.trim()
+      ? `\n\n> **${t("ai.compactSummaryTitle")}**\n>\n> ${summary.trim().replaceAll("\n", "\n> ")}`
+      : "";
     pushAssistantMessage(
       ssid,
-      `${t("ai.compacted", { trigger: trigger === "auto" ? t("ai.compactAuto") : t("ai.compactManual") })}${detail}`,
+      `${t("ai.compacted", { trigger: trigger === "auto" ? t("ai.compactAuto") : t("ai.compactManual") })}${detail}${summaryText}`,
     );
     return;
   }
@@ -1554,6 +1562,10 @@ interface SessionExportFile {
   app: string;
   version: number;
   exportedAt: string;
+  /** 归档时附带的主机名（历史会话列表展示用） */
+  host?: string;
+  /** 归档时附带的终端会话 ssid（历史会话列表展示用） */
+  ssid?: string;
   messages: ChatMessage[];
 }
 
@@ -1600,11 +1612,13 @@ function buildSessionMarkdown(msgs: ChatMessage[]): string {
   return parts.join("\n");
 }
 
-function buildSessionJson(msgs: ChatMessage[]): string {
+function buildSessionJson(msgs: ChatMessage[], host?: string, ssid?: string): string {
   const payload: SessionExportFile = {
     app: SESSION_EXPORT_APP,
     version: SESSION_EXPORT_VERSION,
     exportedAt: new Date().toISOString(),
+    ...(host ? { host } : {}),
+    ...(ssid ? { ssid } : {}),
     messages: msgs,
   };
   return JSON.stringify(payload, null, 2);
@@ -1789,10 +1803,168 @@ async function confirmNewChat() {
 
   // 重新 spawn（ensureSidecarFor 会推送欢迎消息）
   await ensureSidecarFor(ssid);
+  // 新化身重置归档文件名：避免覆盖写掉本 ssid 当天的上一段对话
+  archiveFileName.value = null;
 }
 
 function cancelNewChat() {
   showConfirmDialog.value = false;
+}
+
+// ── 会话历史自动归档 ──
+
+/** 当前会话化身的归档文件名（null = 本化身尚未归档；新对话/切换会话时重置） */
+const archiveFileName = ref<string | null>(null);
+
+watch(currentSsid, () => {
+  archiveFileName.value = null;
+});
+
+/**
+ * 轮末自动归档：消息快照覆盖写入 ~/.ashell/ai/sessions/。
+ * 同一次会话化身（自新对话/切换 ssid 起）固定一个文件名，每轮覆盖为最新状态；
+ * 失败静默，不影响对话主流程。
+ */
+async function persistSessionSnapshot(ssid: string) {
+  try {
+    const msgs = aiStore.get(ssid)?.messages ?? [];
+    if (msgs.length === 0) return;
+    // 全是噪声（空/裸 y/n）的会话没有归档价值
+    if (!msgs.some((m) => m.role === "user" && !isNoiseMsg(m))) return;
+    if (!archiveFileName.value) {
+      const safe = ssid.replace(/[^A-Za-z0-9_-]/g, "_");
+      const ts = new Date()
+        .toISOString()
+        .replace(/[-:T]/g, "")
+        .replace(/\..+$/, "");
+      archiveFileName.value = `ashell-ai-session-${ts}-${safe}.json`;
+    }
+    await saveAiSession(
+      archiveFileName.value,
+      buildSessionJson(msgs, props.hostName ?? undefined, ssid),
+    );
+  } catch {
+    // 归档失败静默
+  }
+}
+
+// 归档时机：一轮彻底落定（流式段全部收尾 + 打字态退出）后归档一次。
+// 不能挂在 END_OF_RESPONSE 瞬间——那时打字机动画可能尚未把最后一段正文
+// 提交进 messages（收尾是延迟的），快照会丢最后一条 AI 消息。
+// 该迁移同时覆盖 [STOPPED]/[SESSION_STOP] 等所有轮末路径。
+watch(
+  () => {
+    const ssid = currentSsid.value;
+    const s = ssid ? aiStore.sessions[ssid] : undefined;
+    if (!s) return null;
+    if (s.streamSegs.text || s.streamSegs.thinking) return "streaming";
+    return s.isTyping ? "typing" : "idle";
+  },
+  (state, prev) => {
+    if (state === "idle" && prev && prev !== "idle") {
+      const ssid = currentSsid.value;
+      if (ssid) void persistSessionSnapshot(ssid);
+    }
+  },
+);
+
+// ── 历史会话列表 ──
+
+const showHistory = ref(false);
+const historyList = ref<AiSessionMeta[]>([]);
+const historyLoading = ref(false);
+/** 拖动宽度上限：窗口宽度的 80%（max-width 只接受 px 数字，打开时换算） */
+const historyMaxWidth = ref(1200);
+/** 主机过滤：__current__=当前终端主机（默认），__all__=全部，其余为主机名 */
+const historyHostFilter = ref("__current__");
+
+/** 筛选选项：当前主机 + 归档里出现过的其他主机 + 全部 */
+const historyHostOptions = computed(() => {
+  const hosts = [...new Set(historyList.value.map((h) => h.host).filter(Boolean))];
+  const current = props.hostName || "";
+  const currentLabel = current || t("ai.title");
+  return [
+    { label: t("ai.historyFilterCurrent", { host: currentLabel }), value: "__current__" },
+    ...hosts.filter((h) => h !== current).map((h) => ({ label: h, value: h })),
+    { label: t("ai.historyFilterAll"), value: "__all__" },
+  ];
+});
+
+/** 按主机过滤后的列表 */
+const filteredHistoryList = computed(() => {
+  if (historyHostFilter.value === "__all__") return historyList.value;
+  if (historyHostFilter.value === "__current__") {
+    return historyList.value.filter((h) => h.host === (props.hostName || ""));
+  }
+  return historyList.value.filter((h) => h.host === historyHostFilter.value);
+});
+
+async function openHistory() {
+  historyMaxWidth.value = Math.max(320, Math.floor(window.innerWidth * 0.8));
+  historyHostFilter.value = "__current__";
+  showHistory.value = true;
+  historyLoading.value = true;
+  try {
+    const list = await listAiSessions();
+    historyList.value = Array.isArray(list) ? (list as AiSessionMeta[]) : [];
+  } catch {
+    historyList.value = [];
+  } finally {
+    historyLoading.value = false;
+  }
+}
+
+const showPreview = ref(false);
+const previewMeta = ref<AiSessionMeta | null>(null);
+const previewMessages = ref<ChatMessage[]>([]);
+
+/** 点开一条历史会话：读取并预览（只读回放），导入动作在预览框里确认 */
+async function openHistoryItem(item: AiSessionMeta) {
+  const content = await readAiSession(item.path);
+  if (content == null) return;
+  const parsed = parseSessionExport(content);
+  if (!parsed) {
+    message.error(t("ai.importInvalid"));
+    return;
+  }
+  previewMeta.value = item;
+  previewMessages.value = parsed;
+  showPreview.value = true;
+}
+
+/** 预览框里的"导入"：关闭预览，走既有导入确认框（追加 / 可勾选纳入上下文） */
+function importPreview() {
+  showPreview.value = false;
+  const msgs = previewMessages.value;
+  previewMessages.value = [];
+  if (msgs.length === 0) return;
+  requestImport(msgs);
+}
+
+/** 历史条目删除：两步确认（与常用语清除同款交互），3 秒未确认自动复位 */
+const historyConfirmPath = ref<string | null>(null);
+let historyConfirmTimer: ReturnType<typeof setTimeout> | null = null;
+
+function onDeleteHistoryClick(item: AiSessionMeta) {
+  if (historyConfirmPath.value !== item.path) {
+    historyConfirmPath.value = item.path;
+    if (historyConfirmTimer) clearTimeout(historyConfirmTimer);
+    historyConfirmTimer = setTimeout(() => {
+      historyConfirmPath.value = null;
+    }, 3000);
+    return;
+  }
+  if (historyConfirmTimer) {
+    clearTimeout(historyConfirmTimer);
+    historyConfirmTimer = null;
+  }
+  historyConfirmPath.value = null;
+  void (async () => {
+    const ok = await deleteAiSession(item.path);
+    if (!ok) return;
+    historyList.value = historyList.value.filter((h) => h.path !== item.path);
+    message.success(t("ai.historyDeleted"));
+  })();
 }
 
 // ── External link handler ──
@@ -1921,6 +2093,8 @@ defineExpose({
   /** 独立窗口标题栏的导出按钮：md/json 两格式 */
   exportSessionMarkdown: () => exportSession("md"),
   exportSessionJson: () => exportSession("json"),
+  /** 独立窗口标题栏的历史会话按钮 */
+  openHistory,
   /** 测试钩子（dev harness 用）：向当前 ssid 注入一行 sidecar stdout 协议输出 */
   feedSidecarLine: (line: string) => {
     const ssid = currentSsid.value;
@@ -2001,6 +2175,18 @@ defineExpose({
               </template>
             </NButton>
           </NDropdown>
+          <NButton
+            quaternary
+            circle
+            size="small"
+            :disabled="!currentSsid"
+            :title="t('ai.history')"
+            @click="openHistory"
+          >
+            <template #icon>
+              <NIcon><RiHistoryLine /></NIcon>
+            </template>
+          </NButton>
           <NButton
             v-if="!props.standalone"
             quaternary
@@ -2592,8 +2778,7 @@ defineExpose({
       </NModal>
 
       <!-- Import session confirm：粘贴/选择文件检测到会话内容后确认追加 -->
-      <NModal v-model:show="showImportConfirm">
-        <NCard
+      <NModal v-model:show="showImportConfirm">        <NCard
           style="width: min(360px, 80vw)"
           :title="t('ai.importConfirmTitle')"
           :bordered="false"
@@ -2608,6 +2793,122 @@ defineExpose({
             <NSpace justify="end">
               <NButton @click="cancelImport">{{ t("ai.importDialog.cancel") }}</NButton>
               <NButton type="primary" @click="confirmImport">{{ t("ai.importDialog.confirm") }}</NButton>
+            </NSpace>
+          </template>
+        </NCard>
+      </NModal>
+
+      <!-- 历史会话列表：点击条目先预览（只读回放），确认后再导入；蒙板点击不关闭 -->
+      <NDrawer
+        v-model:show="showHistory"
+        default-width="80vw"
+        resizable
+        :min-width="280"
+        :max-width="historyMaxWidth"
+        :mask-closable="false"
+        placement="right"
+      >
+        <NDrawerContent :title="t('ai.history')" closable>
+          <NSelect
+            v-model:value="historyHostFilter"
+            size="small"
+            class="history-filter"
+            :options="historyHostOptions"
+            :consistent-menu-width="false"
+          />
+          <div v-if="historyLoading" class="history-hint">{{ t("ai.historyLoading") }}</div>
+          <div v-else-if="filteredHistoryList.length === 0" class="history-hint">{{ t("ai.historyEmpty") }}</div>
+          <div v-else class="history-list">
+            <div
+              v-for="item in filteredHistoryList"
+              :key="item.path"
+              class="history-item"
+              role="button"
+              tabindex="0"
+              @click="openHistoryItem(item)"
+              @keydown.enter="openHistoryItem(item)"
+            >
+              <span class="hi-meta">
+                <span class="hi-host">{{ item.host || t("ai.title") }}</span>
+                <span class="hi-right">
+                  <button
+                    class="hi-del"
+                    :class="{ confirming: historyConfirmPath === item.path }"
+                    :title="historyConfirmPath === item.path ? t('ai.historyDeleteConfirm') : t('ai.historyDelete')"
+                    @click.stop="onDeleteHistoryClick(item)"
+                    @keydown.enter.stop
+                  >
+                    <span v-if="historyConfirmPath === item.path" class="hi-del-text">{{ t("ai.historyDeleteConfirm") }}</span>
+                    <NIcon v-else :size="13"><RiDeleteBinLine /></NIcon>
+                  </button>
+                  <span class="hi-time">{{ item.archived_at_text }}</span>
+                </span>
+              </span>
+              <span class="hi-title">{{ item.title || t("ai.historyNoTitle") }}</span>
+              <span v-if="item.last" class="hi-last">{{ item.last }}</span>
+              <span class="hi-tags">
+                <span class="hi-ssid" :title="item.ssid">{{ item.ssid || "—" }}</span>
+                <span class="hi-count">{{ t("ai.historyMsgCount", { count: item.count }) }}</span>
+              </span>
+            </div>
+          </div>
+        </NDrawerContent>
+      </NDrawer>
+
+      <!-- 历史会话预览：只读回放消息正文，确认后进入导入流程；蒙板点击不关闭 -->
+      <NModal v-model:show="showPreview" :mask-closable="false">
+        <NCard
+          style="width: 60vw"
+          :title="previewMeta?.host || t('ai.title')"
+          :bordered="false"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div class="preview-meta">
+            <span class="pm-ssid">{{ previewMeta?.ssid || "—" }}</span>
+            <span>{{ previewMeta?.archived_at_text }}</span>
+            <span>{{ t("ai.historyMsgCount", { count: previewMessages.length }) }}</span>
+          </div>
+          <div class="preview-list">
+            <template v-for="(m, i) in previewMessages" :key="i">
+              <div v-if="m.importFile" class="preview-chip">
+                <NIcon :size="13"><RiFileTextLine /></NIcon>
+                {{ m.importFile }}
+              </div>
+              <details v-else-if="m.thinking || m.isProcess" class="preview-details">
+                <summary>
+                  {{ m.thinking ? t("ai.thinking") : `${t("ai.mdProcess")} · ${m.processSteps?.length ?? 0}` }}
+                </summary>
+                <template v-if="m.isProcess && m.processSteps?.length">
+                  <div
+                    v-for="(s, si) in m.processSteps"
+                    :key="si"
+                    class="markdown-body pm-body"
+                    v-html="parseMarkdown(s.content)"
+                  />
+                </template>
+                <div v-else class="markdown-body pm-body" v-html="parseMarkdown(m.content)" />
+              </details>
+              <div v-else-if="m.role === 'user' && m.content" class="preview-msg user">
+                <span class="pm-role">{{ t("ai.mdUser") }}</span>
+                <div class="pm-plain">{{ m.content }}</div>
+              </div>
+              <div
+                v-else-if="m.role === 'assistant' && (m.content || m.approval?.command || m.askUser?.title)"
+                class="preview-msg"
+              >
+                <span class="pm-role">{{ t("ai.mdAi") }}</span>
+                <div
+                  class="markdown-body pm-body"
+                  v-html="parseMarkdown(m.content || m.approval?.command || m.askUser?.title || '')"
+                />
+              </div>
+            </template>
+          </div>
+          <template #footer>
+            <NSpace justify="end">
+              <NButton @click="showPreview = false">{{ t("ai.importDialog.cancel") }}</NButton>
+              <NButton type="primary" @click="importPreview">{{ t("ai.previewImport") }}</NButton>
             </NSpace>
           </template>
         </NCard>
@@ -2965,6 +3266,224 @@ defineExpose({
 .import-file-chip .chip-sub {
   font-size: 10px;
   color: rgba(255, 255, 255, 0.5);
+}
+
+/* 历史会话抽屉列表 */
+.history-filter {
+  margin-bottom: 12px;
+}
+
+.history-hint {
+  padding: 24px 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ashell-text-muted);
+}
+
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.history-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--ashell-border-soft);
+  border-radius: 10px;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  color: inherit;
+  transition: background 0.15s ease;
+}
+
+.history-item:hover {
+  background: rgba(99, 144, 255, 0.08);
+}
+
+/* 删除按钮：与时间同行右对齐，确认态变宽时把时间自然推开 */
+.history-item .hi-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  color: var(--ashell-text-muted);
+  opacity: 0.6;
+  transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.history-item:hover .hi-del {
+  opacity: 1;
+}
+
+.history-item .hi-del:hover {
+  color: #ff6b6b;
+  background: rgba(255, 107, 107, 0.12);
+}
+
+.history-item .hi-del.confirming {
+  opacity: 1;
+  color: #ff6b6b;
+  background: rgba(255, 107, 107, 0.15);
+}
+
+.history-item .hi-del-text {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.history-item .hi-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  font-size: 11px;
+  color: var(--ashell-text-muted);
+}
+
+.history-item .hi-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.history-item .hi-host {
+  color: #9db8ff;
+}
+
+.history-item .hi-title {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ashell-text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 最后一条提问：与首条同显用于区分相似会话 */
+.history-item .hi-last {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ashell-text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.history-item .hi-tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 2px;
+}
+
+.history-item .hi-ssid {
+  font-size: 10px;
+  font-family: var(--ashell-font-mono, monospace);
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ashell-text-muted);
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-item .hi-count {
+  font-size: 11px;
+  color: var(--ashell-text-muted);
+  margin-left: auto;
+}
+
+/* 历史会话预览框 */
+.preview-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  font-size: 11px;
+  color: var(--ashell-text-muted);
+}
+
+.preview-meta .pm-ssid {
+  font-family: var(--ashell-font-mono, monospace);
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.preview-list {
+  max-height: 68vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+}
+
+.preview-msg {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--ashell-panel-bg-soft);
+}
+
+.preview-msg.user {
+  background: rgba(99, 144, 255, 0.12);
+}
+
+.preview-msg .pm-role {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 10px;
+  color: var(--ashell-text-muted);
+}
+
+.preview-msg .pm-plain {
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.preview-details {
+  font-size: 12px;
+  color: var(--ashell-text-muted);
+}
+
+.preview-details summary {
+  cursor: pointer;
+}
+
+.preview-details .pm-body {
+  margin-top: 6px;
+}
+
+.preview-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-end;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(99, 144, 255, 0.12);
+  border: 1px solid rgba(99, 144, 255, 0.3);
+  font-size: 12px;
+  color: #9db8ff;
 }
 
 .bubble-footer {
