@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { RiRefreshLine } from "@remixicon/vue"
+import { RiChatNewLine } from "@remixicon/vue"
 import { isTauri } from "@/utils/platform"
 import { onTitlebarDblclick } from "@/utils/titlebar"
 import { computed, ref } from "vue"
@@ -81,7 +81,7 @@ async function toggleMaximize() {
         @click="onRequestNewChat"
       >
         <template #icon>
-          <NIcon><RiRefreshLine /></NIcon>
+          <NIcon><RiChatNewLine /></NIcon>
         </template>
       </NButton>
       <WindowControls v-if="!isMac && isTauri" />

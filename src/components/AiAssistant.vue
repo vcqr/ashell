@@ -14,10 +14,10 @@ import {
   RiFileCopyLine,
   RiKeyboardLine,
   RiBrainLine,
+  RiChatNewLine,
   RiPushpinFill,
   RiPushpinLine,
   RiQuestionLine,
-  RiRefreshLine,
   RiSendPlaneLine,
   RiSettingsLine,
   RiShieldKeyholeLine,
@@ -1737,7 +1737,7 @@ defineExpose({
             @click="handleNewChat"
           >
             <template #icon>
-              <NIcon><RiRefreshLine /></NIcon>
+              <NIcon><RiChatNewLine /></NIcon>
             </template>
           </NButton>
           <NButton
