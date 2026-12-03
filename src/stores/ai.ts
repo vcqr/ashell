@@ -451,6 +451,33 @@ export const useAiStore = defineStore('ai', () => {
   }
 
   /**
+   * 导入历史消息：追加到 ssid 会话尾部（仅回看展示）。
+   * id 按当前 seq 重新分配防冲突；全部标记 source: "import"，
+   * askUser/approval 等交互控件据此外观为只读。返回导入条数。
+   */
+  function importMessages(ssid: string, msgs: ChatMessage[]): number {
+    const s = ensure(ssid)
+    if (msgs.length === 0) return 0
+    const now = Date.now()
+    let seq = s.seq
+    const imported = msgs.map((m) => {
+      seq += 1
+      return {
+        ...m,
+        id: seq,
+        ts: m.ts ?? now,
+        isStreaming: false,
+        source: 'import',
+      } satisfies ChatMessage
+    })
+    sessions.value = {
+      ...sessions.value,
+      [ssid]: { ...s, seq, messages: [...s.messages, ...imported] },
+    }
+    return imported.length
+  }
+
+  /**
    * 打开 Web 端 sidecar 输出流 WS，返回关闭函数。
    * stdout 行回调 onStdout；stderr/lagged 仅记日志（与桌面端 UI 行为一致）。
    */
@@ -728,6 +755,7 @@ export const useAiStore = defineStore('ai', () => {
     endStreamingTurn,
     attachUsage,
     clearMessages,
+    importMessages,
     hydrate,
     attachFor,
     spawnFor,

@@ -196,5 +196,11 @@ windows-registry = { version = "0.100", optional = true }
 [target.'cfg(all(target_os = "windows", target_arch = "x86_64"))'.dependencies]
 winpty-rs = { version = "=1.0.8", features = ["winpty", "conpty_local"] }
 
+# AI 会话导入：macOS 下 WKWebView 不把 Finder 复制的文件暴露给网页 paste 事件，
+# 需在 Rust 侧直读 NSPasteboard 取文件路径。objc2 系已在 tauri 依赖树内，版本保持同代
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", features = ["NSPasteboard"] }
+objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSURL"] }
+
 [dev-dependencies]
 tempfile = "3"

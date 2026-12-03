@@ -2,6 +2,7 @@
 import {
   RiArrowDownLine,
   RiArrowDownSLine,
+  RiAddLine,
   RiBookmarkLine,
   RiCheckboxCircleLine,
   RiCheckLine,
@@ -9,6 +10,7 @@ import {
   RiCloseLine,
   RiArrowGoForwardLine,
   RiDeleteBinLine,
+  RiDownloadLine,
   RiErrorWarningLine,
   RiExternalLinkLine,
   RiFileCopyLine,
@@ -33,6 +35,7 @@ import type { UnlistenFn } from "@/utils/eventBus";
 import { busListen } from "@/utils/eventBus";
 import { request } from "@/api/client";
 import { openExternal, isTauri } from "@/utils/platform";
+import { saveTextFile, openTextFile, readPasteboardSessionFile } from "@/utils/fileInterop";
 import { marked, type Token, type Tokens } from "marked";
 // hljs 用 lib/core + 按需注册：全量入口打包约 190 种语言体积过大，
 // 只注册 AI 对话常见语言；未注册语言由调用方回退 plaintext
@@ -1539,6 +1542,193 @@ async function handleRegenerate() {
   scrollToBottom();
 }
 
+// ── 会话导出/导入 ──
+
+/** 会话导出文件的识别标记与版本（导入/粘贴时据此校验） */
+const SESSION_EXPORT_APP = "ashell-ai-session";
+const SESSION_EXPORT_VERSION = 1;
+
+interface SessionExportFile {
+  app: string;
+  version: number;
+  exportedAt: string;
+  messages: ChatMessage[];
+}
+
+function exportStem(): string {
+  const ts = new Date().toISOString().replace(/[:.]/g, "").slice(0, -1);
+  return `ashell-ai-session-${ts}`;
+}
+
+/** 导出为 Markdown：user/assistant 正文分节，思考/工具过程折叠为 details 块 */
+function buildSessionMarkdown(msgs: ChatMessage[]): string {
+  const parts: string[] = [];
+  parts.push(`# ${t("ai.mdTitle")}`);
+  parts.push("");
+  parts.push(`- ${t("ai.mdExportedAt")}: ${new Date().toLocaleString()}`);
+  parts.push(`- ${t("ai.mdCount")}: ${msgs.length}`);
+  for (const m of msgs) {
+    parts.push("", "---", "");
+    if (m.isProcess && m.processSteps?.length) {
+      parts.push("<details>");
+      parts.push(`<summary>${t("ai.mdProcess")}</summary>`);
+      parts.push("");
+      for (const step of m.processSteps) {
+        const head = step.command ?? step.argsJson ?? "";
+        parts.push(`- **${step.toolName ?? ""}**${head ? ` \`${head}\`` : ""}`.trimEnd());
+        if (step.output) parts.push("", "```", step.output, "```");
+      }
+      parts.push("", "</details>");
+      continue;
+    }
+    if (m.thinking) {
+      parts.push("<details>");
+      parts.push(`<summary>${t("ai.thinking")}</summary>`);
+      parts.push("", m.content || "", "", "</details>");
+      continue;
+    }
+    const who = m.role === "user" ? t("ai.mdUser") : t("ai.mdAi");
+    parts.push(`## ${who} · ${m.time}`);
+    parts.push("");
+    if (m.content) parts.push(m.content);
+    else if (m.approval?.command) parts.push("```", m.approval.command, "```");
+    else if (m.askUser?.title) parts.push(m.askUser.title);
+  }
+  parts.push("");
+  return parts.join("\n");
+}
+
+function buildSessionJson(msgs: ChatMessage[]): string {
+  const payload: SessionExportFile = {
+    app: SESSION_EXPORT_APP,
+    version: SESSION_EXPORT_VERSION,
+    exportedAt: new Date().toISOString(),
+    messages: msgs,
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+/** 导出当前会话（头部按钮/独立窗口共用）。format: md=阅读分享 json=无损备份 */
+async function exportSession(format: "md" | "json") {
+  const ssid = currentSsid.value;
+  if (!ssid) return;
+  const msgs = messages.value;
+  if (msgs.length === 0) {
+    message.warning(t("ai.exportEmpty"));
+    return;
+  }
+  const isMd = format === "md";
+  const content = isMd ? buildSessionMarkdown(msgs) : buildSessionJson(msgs);
+  const saved = await saveTextFile(
+    `${exportStem()}.${isMd ? "md" : "json"}`,
+    content,
+    [isMd ? "md" : "json"],
+  );
+  if (saved) message.success(t("ai.exportSuccess", { path: saved }));
+}
+
+/** 解析会话导出内容，格式不符返回 null */
+function parseSessionExport(text: string): ChatMessage[] | null {
+  try {
+    const obj = JSON.parse(text) as Partial<SessionExportFile>;
+    if (obj?.app !== SESSION_EXPORT_APP || !Array.isArray(obj.messages)) return null;
+    return obj.messages.filter(
+      (m): m is ChatMessage =>
+        !!m &&
+        typeof m === "object" &&
+        typeof m.content === "string" &&
+        (m.role === "user" || m.role === "assistant"),
+    );
+  } catch {
+    return null;
+  }
+}
+
+const showImportConfirm = ref(false);
+let pendingImport: ChatMessage[] | null = null;
+const pendingImportCount = computed(() => pendingImport?.length ?? 0);
+
+function requestImport(parsed: ChatMessage[]) {
+  if (parsed.length === 0) return;
+  pendingImport = parsed;
+  showImportConfirm.value = true;
+}
+
+function cancelImport() {
+  showImportConfirm.value = false;
+  pendingImport = null;
+}
+
+function confirmImport() {
+  const ssid = currentSsid.value;
+  showImportConfirm.value = false;
+  if (!ssid || !pendingImport) {
+    pendingImport = null;
+    return;
+  }
+  const count = aiStore.importMessages(ssid, pendingImport);
+  pendingImport = null;
+  message.success(t("ai.importSuccess", { count }));
+  scrollToBottom();
+}
+
+/** 从文件选择对话框导入（composer + 号菜单） */
+async function importFromPicker() {
+  const content = await openTextFile();
+  if (content == null) return;
+  const parsed = parseSessionExport(content);
+  if (!parsed) {
+    message.error(t("ai.importInvalid"));
+    return;
+  }
+  requestImport(parsed);
+}
+
+/**
+ * 输入框粘贴会话文件：webview paste 携带文件（浏览器/部分平台）时直接解析导入；
+ * macOS WKWebView 不把 Finder 复制的文件暴露给 paste 事件，转由 Rust 读 NSPasteboard 兜底。
+ * 普通文本粘贴不受影响。
+ */
+function handleComposerPaste(e: ClipboardEvent) {
+  const dt = e.clipboardData;
+  if (dt && dt.files.length > 0) {
+    // 粘贴的是文件：文件无法作为文本插入输入框，拦截后尝试按会话文件解析
+    e.preventDefault();
+    void dt.files[0]!.text().then((text) => {
+      const parsed = parseSessionExport(text);
+      if (parsed) requestImport(parsed);
+    });
+    return;
+  }
+  void checkPasteboardImport();
+}
+
+/** 桌面端兜底：读系统剪贴板文件，为会话文件时弹确认导入（并撤销 webview 可能插入的路径文本） */
+async function checkPasteboardImport() {
+  if (!isTauri) return;
+  const before = input.value;
+  const content = await readPasteboardSessionFile();
+  if (content == null) return;
+  const parsed = parseSessionExport(content);
+  if (!parsed) return;
+  // Finder 复制文件后 webview 默认粘贴可能把文件路径插进输入框，导入场景下撤销
+  input.value = before;
+  requestImport(parsed);
+}
+
+const exportMenuOptions = computed(() => [
+  { label: t("ai.exportMd"), key: "md" },
+  { label: t("ai.exportJson"), key: "json" },
+]);
+function onExportSelect(key: string) {
+  void exportSession(key === "md" ? "md" : "json");
+}
+
+const importMenuOptions = computed(() => [{ label: t("ai.importSession"), key: "import" }]);
+function onImportMenuSelect() {
+  void importFromPicker();
+}
+
 async function confirmNewChat() {
   showConfirmDialog.value = false;
   const ssid = currentSsid.value;
@@ -1678,6 +1868,9 @@ defineExpose({
   sendText,
   /** 独立窗口标题栏的"重新开始"按钮经此触发确认框（面板头隐藏后入口在 chrome） */
   openRestartConfirm: handleNewChat,
+  /** 独立窗口标题栏的导出按钮：md/json 两格式 */
+  exportSessionMarkdown: () => exportSession("md"),
+  exportSessionJson: () => exportSession("json"),
   /** 测试钩子（dev harness 用）：向当前 ssid 注入一行 sidecar stdout 协议输出 */
   feedSidecarLine: (line: string) => {
     const ssid = currentSsid.value;
@@ -1740,6 +1933,24 @@ defineExpose({
               <NIcon><RiChatNewLine /></NIcon>
             </template>
           </NButton>
+          <NDropdown
+            trigger="click"
+            placement="bottom-end"
+            :options="exportMenuOptions"
+            @select="onExportSelect"
+          >
+            <NButton
+              quaternary
+              circle
+              size="small"
+              :disabled="!currentSsid"
+              :title="t('ai.exportSession')"
+            >
+              <template #icon>
+                <NIcon><RiDownloadLine /></NIcon>
+              </template>
+            </NButton>
+          </NDropdown>
           <NButton
             v-if="!props.standalone"
             quaternary
@@ -1826,7 +2037,7 @@ defineExpose({
                 <!-- 用户消息：右侧气泡 -->
                 <div v-if="seg.kind === 'user'" class="msg user">
                   <div class="bubble" :class="{ streaming: seg.msg.isStreaming }">
-                    <span v-if="seg.msg.source" class="bubble-source">{{ t("ai.fromWeixin") }}</span>
+                    <span v-if="seg.msg.source === 'weixin'" class="bubble-source">{{ t("ai.fromWeixin") }}</span>
                     <div class="bubble-content">{{ seg.msg.content }}</div>
                     <div class="bubble-footer">
                       <span class="bubble-time">{{ seg.msg.time }}</span>
@@ -2009,7 +2220,7 @@ defineExpose({
                           :key="i"
                           class="askuser-option"
                           :class="{ chosen: isAskChosen(seg.msg, i) }"
-                          :disabled="seg.msg.askUser.answered != null || isTyping"
+                          :disabled="seg.msg.askUser.answered != null || isTyping || seg.msg.source === 'import'"
                           @click="onAskOptionClick(seg.msg, i)"
                         >
                           <span class="askuser-option-text">{{ item }}</span>
@@ -2021,7 +2232,7 @@ defineExpose({
                       </div>
                       <!-- 多选：显式提交才发送（可勾选多项，空选不可提交） -->
                       <button
-                        v-if="seg.msg.askUser.multiSelect && seg.msg.askUser.answered == null"
+                        v-if="seg.msg.askUser.multiSelect && seg.msg.askUser.answered == null && seg.msg.source !== 'import'"
                         class="askuser-submit"
                         :disabled="isTyping || (seg.msg.askUser.pending?.length ?? 0) === 0"
                         @click="submitAskMulti(seg.msg)"
@@ -2255,7 +2466,30 @@ defineExpose({
             :placeholder="inputPlaceholder"
             :autosize="{ minRows: 1, maxRows: 4 }"
             @keydown="handleKeyPress"
-          />
+            @paste="handleComposerPaste"
+          >
+            <template #prefix>
+              <!-- + 号：导入会话文件（选择文件 / 粘贴文件均可），置于输入框内 -->
+              <NDropdown
+                trigger="click"
+                placement="top-start"
+                :options="importMenuOptions"
+                @select="onImportMenuSelect"
+              >
+                <NButton
+                  quaternary
+                  circle
+                  size="tiny"
+                  class="composer-add"
+                  :title="t('ai.importSession')"
+                >
+                  <template #icon>
+                    <NIcon :size="14"><RiAddLine /></NIcon>
+                  </template>
+                </NButton>
+              </NDropdown>
+            </template>
+          </NInput>
           <NButton
             v-if="!isTyping"
             type="primary"
@@ -2294,6 +2528,25 @@ defineExpose({
             <NSpace justify="end">
               <NButton @click="cancelNewChat">{{ t("ai.restartDialog.cancel") }}</NButton>
               <NButton type="primary" @click="confirmNewChat">{{ t("ai.restartDialog.confirm") }}</NButton>
+            </NSpace>
+          </template>
+        </NCard>
+      </NModal>
+
+      <!-- Import session confirm：粘贴/选择文件检测到会话内容后确认追加 -->
+      <NModal v-model:show="showImportConfirm">
+        <NCard
+          style="width: min(360px, 80vw)"
+          :title="t('ai.importConfirmTitle')"
+          :bordered="false"
+          role="dialog"
+          aria-modal="true"
+        >
+          <p>{{ t("ai.importConfirmContent", { count: pendingImportCount }) }}</p>
+          <template #footer>
+            <NSpace justify="end">
+              <NButton @click="cancelImport">{{ t("ai.importDialog.cancel") }}</NButton>
+              <NButton type="primary" @click="confirmImport">{{ t("ai.importDialog.confirm") }}</NButton>
             </NSpace>
           </template>
         </NCard>

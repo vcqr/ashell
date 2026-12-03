@@ -31,16 +31,18 @@ function pickFile(accept: string): Promise<File | null> {
   })
 }
 
-/** 保存文本文件。返回保存的文件名（Web）/绝对路径（桌面）；取消返回 null */
+/** 保存文本文件。extensions 为保存对话框的扩展名过滤（缺省 txt/log，Web 端忽略）。返回保存的文件名（Web）/绝对路径（桌面）；取消返回 null */
 export async function saveTextFile(
   defaultFilename: string | null,
   content: string,
+  extensions?: string[],
 ): Promise<string | null> {
   if (isTauri) {
     const { invoke } = await import("@tauri-apps/api/core")
     return invoke<string | null>("save_text_file", {
       defaultFilename,
       content,
+      extensions: extensions ?? null,
     })
   }
   const name = defaultFilename || `ashell-export-${Date.now()}.txt`
@@ -65,6 +67,17 @@ export async function openTextFile(): Promise<string | null> {
   const file = await pickFile(".json,application/json,text/plain")
   if (!file) return null
   return await file.text()
+}
+
+/**
+ * 读取剪贴板中的会话文件内容（仅 .json，单文件）。
+ * macOS 的 WKWebView 不把 Finder 复制的文件暴露给网页 paste 事件，
+ * 桌面端粘贴导入走此命令直读系统剪贴板；非桌面/无文件返回 null。
+ */
+export async function readPasteboardSessionFile(): Promise<string | null> {
+  if (!isTauri) return null
+  const { invoke } = await import("@tauri-apps/api/core")
+  return invoke<string | null>("read_pasteboard_session_file")
 }
 
 /** 选择一张图片，返回 File（仅 Web；桌面端选路径后走 setWallpaper(path)） */

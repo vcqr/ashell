@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { RiChatNewLine } from "@remixicon/vue"
+import { RiChatNewLine, RiDownloadLine } from "@remixicon/vue"
 import { isTauri } from "@/utils/platform"
 import { onTitlebarDblclick } from "@/utils/titlebar"
 import { computed, ref } from "vue"
 import { useI18n } from "vue-i18n"
-import { NButton, NIcon } from "naive-ui"
+import { NButton, NDropdown, NIcon } from "naive-ui"
 
 import WindowControls from "@/components/WindowControls.vue"
 import AiAssistant from "@/components/AiAssistant.vue"
@@ -43,6 +43,16 @@ function onRequestNewChat() {
   aiRef.value?.openRestartConfirm()
 }
 
+/** 头部导出下拉：md 阅读分享 / json 无损备份，实际导出走 AiAssistant 暴露的方法 */
+const exportOptions = computed(() => [
+  { label: t("ai.exportMd"), key: "md" },
+  { label: t("ai.exportJson"), key: "json" },
+])
+function onExportSelect(key: string | number) {
+  if (key === "md") void aiRef.value?.exportSessionMarkdown()
+  else void aiRef.value?.exportSessionJson()
+}
+
 /** 双击标题栏切换最大化：统一走 onTitlebarDblclick（内建原生路径已被守卫拦下） */
 async function toggleMaximize() {
   if (!isTauri) return
@@ -71,6 +81,25 @@ async function toggleMaximize() {
         <span class="brand-name">{{ windowTitle }}</span>
       </div>
       <nav class="drag-spacer" />
+      <NDropdown
+        v-if="ssid"
+        trigger="click"
+        placement="bottom-end"
+        :options="exportOptions"
+        @select="onExportSelect"
+      >
+        <NButton
+          quaternary
+          circle
+          size="small"
+          data-tauri-drag-region="false"
+          :title="t('ai.exportSession')"
+        >
+          <template #icon>
+            <NIcon><RiDownloadLine /></NIcon>
+          </template>
+        </NButton>
+      </NDropdown>
       <NButton
         v-if="ssid"
         quaternary
