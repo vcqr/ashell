@@ -3001,7 +3001,10 @@ function loadDock(): SftpDock {
   }
 }
 
-const dock = ref<SftpDock>(loadDock())
+// 独立窗口里面板永远铺满窗口，停靠方位无意义：固定 right。
+// 若沿用主窗口的 bottom 记忆，.dock-bottom 会把 top 置 auto 锚定窗口底部，
+// 而 standalone 的 panelStyle 不提供高度，面板塌缩沉底且无按钮可切回
+const dock = ref<SftpDock>(props.standalone ? "right" : loadDock())
 
 function persistDock() {
   try {
