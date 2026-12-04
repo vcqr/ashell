@@ -100,7 +100,11 @@ pub fn local_terminal_supported() -> bool {
 }
 
 fn kind_of(program: &str) -> ShellKind {
-    let name = std::path::Path::new(program)
+    // 自定义启动命令允许写成 Windows 风格路径（split_command_line 也是平台无关地
+    // 解析这类字符串的），而 Unix 下 Path 不把 `\` 当分隔符：先按两种分隔符取末段，
+    // 再交给 Path::file_stem 去掉 .exe 之类的扩展名。
+    let tail = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    let name = std::path::Path::new(tail)
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("")
@@ -117,8 +121,13 @@ fn kind_of(program: &str) -> ShellKind {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub(crate) enum ClientMsg {
-    Cmd { data: String },
-    Resize { cols: u16, rows: u16 },
+    Cmd {
+        data: String,
+    },
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
     Ping,
     #[serde(rename = "sudo_fill")]
     SudoFill,
@@ -571,10 +580,7 @@ pub(crate) fn scan_cwd_osc(buf: &mut Vec<u8>, out: &Arc<Mutex<Option<String>>>) 
         let rest_start = start + HEAD.len();
         let rest = &buf[rest_start..];
         let bel = rest.iter().position(|&b| b == 0x07).map(|p| (p, 1));
-        let st = rest
-            .windows(2)
-            .position(|w| w == b"\x1b\\")
-            .map(|p| (p, 2));
+        let st = rest.windows(2).position(|w| w == b"\x1b\\").map(|p| (p, 2));
         match match (bel, st) {
             (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
             (found, None) | (None, found) => found,
@@ -682,9 +688,7 @@ pub async fn handle(
     shell_command: Option<String>,
     initial_cwd: Option<String>,
 ) {
-    log::info!(
-        "local_pty: connected sid={sid} shell={shell:?} shell_command={shell_command:?}"
-    );
+    log::info!("local_pty: connected sid={sid} shell={shell:?} shell_command={shell_command:?}");
 
     // 无 ConPTY 的系统（Win10 1809 前 / Server 2016 / Wine）：portable-pty 会在
     // openpty 里 panic（load_conpty 对缺符号直接 .expect()），必须挡在门外。
@@ -760,8 +764,7 @@ pub async fn handle(
         };
 
         // 2) 拼命令
-        let (mut cmd, shell_kind) =
-            resolve_command(shell.as_deref(), shell_command.as_deref());
+        let (mut cmd, shell_kind) = resolve_command(shell.as_deref(), shell_command.as_deref());
         inherit_env(&mut cmd);
         apply_cwd_reporting(&mut cmd, shell_kind);
         // 重启代优先回到上一代 shell 的工作目录；其次用自定义启动项指定的
@@ -1152,11 +1155,23 @@ mod tests {
             .collect();
         assert_eq!(
             argv,
-            vec![r"C:\Program Files\Git\bin\bash.exe".to_string(), "-i".to_string()]
+            vec![
+                r"C:\Program Files\Git\bin\bash.exe".to_string(),
+                "-i".to_string()
+            ]
         );
-        // 空白覆盖 → 落回默认解析
-        let (_, kind) = resolve_command(Some("powershell"), Some("   "));
-        assert_eq!(kind, ShellKind::PowerShell);
+        // 空白覆盖 → 落回默认解析。用 bash 而非 powershell 作候选：Unix 下
+        // resolve_parts 对不存在的候选（如 powershell）会故意回退系统默认 shell，
+        // 断言结果随平台变；bash 在两个平台都稳定解析为 Bash。
+        let (_, kind) = resolve_command(Some("bash"), Some("   "));
+        assert_eq!(kind, ShellKind::Bash);
+
+        // Windows 下额外确认 powershell 候选的默认解析仍为 PowerShell
+        #[cfg(windows)]
+        {
+            let (_, kind) = resolve_command(Some("powershell"), Some("   "));
+            assert_eq!(kind, ShellKind::PowerShell);
+        }
     }
 
     #[test]

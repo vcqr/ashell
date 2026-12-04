@@ -110,9 +110,9 @@ async fn validate_jump_host(pool: &DbPool, jump_id: i64, self_id: Option<i64>) -
     if Some(jump_id) == self_id {
         return Err(AppError::BadRequest("跳板机不能是主机自身".into()));
     }
-    let jump = get_by_id(pool, jump_id).await.map_err(|_| {
-        AppError::BadRequest(format!("跳板机主机不存在: {jump_id}"))
-    })?;
+    let jump = get_by_id(pool, jump_id)
+        .await
+        .map_err(|_| AppError::BadRequest(format!("跳板机主机不存在: {jump_id}")))?;
     if jump.protocol != "ssh" {
         return Err(AppError::BadRequest("跳板机必须是 SSH 主机".into()));
     }
@@ -140,13 +140,10 @@ async fn ensure_group_exists(pool: &DbPool, gid: i64) -> AppResult<()> {
 fn ensure_private_key_path(path: &str) -> AppResult<()> {
     let p = std::path::Path::new(path);
     if !p.exists() {
-        return Err(AppError::BadRequest(format!(
-            "私钥文件不存在: {path}"
-        )));
+        return Err(AppError::BadRequest(format!("私钥文件不存在: {path}")));
     }
-    std::fs::read_to_string(p).map_err(|e| {
-        AppError::BadRequest(format!("私钥文件无法读取: {path}: {e}"))
-    })?;
+    std::fs::read_to_string(p)
+        .map_err(|e| AppError::BadRequest(format!("私钥文件无法读取: {path}: {e}")))?;
     Ok(())
 }
 
@@ -267,12 +264,7 @@ pub async fn list_with_group(
     Ok(rows)
 }
 
-pub async fn update(
-    pool: &DbPool,
-    key: &[u8; 32],
-    id: i64,
-    input: HostUpdate,
-) -> AppResult<Host> {
+pub async fn update(pool: &DbPool, key: &[u8; 32], id: i64, input: HostUpdate) -> AppResult<Host> {
     let cur = get_by_id(pool, id).await?;
 
     // 通过 COALESCE 简化部分更新；凭证字段单独处理（仅当传入了字符串才更新）
@@ -470,7 +462,8 @@ pub async fn delete_many(pool: &DbPool, ids: &[i64]) -> AppResult<BatchDeleteRes
     qb.push(")");
     let referrers = qb.build().fetch_all(pool).await?;
     use sqlx::Row;
-    let mut skipped: std::collections::HashMap<i64, BatchDeleteSkipped> = std::collections::HashMap::new();
+    let mut skipped: std::collections::HashMap<i64, BatchDeleteSkipped> =
+        std::collections::HashMap::new();
     for row in referrers {
         let referrer_name: String = row.try_get("name")?;
         let target_id: i64 = row.try_get("jump_host_id")?;
@@ -554,11 +547,7 @@ pub struct BatchRestoreResult {
 pub async fn restore_many(pool: &DbPool, ids: &[i64]) -> AppResult<BatchRestoreResult> {
     // 去重保序：同一 id 传两遍只恢复一次
     let mut seen = std::collections::HashSet::new();
-    let unique: Vec<i64> = ids
-        .iter()
-        .copied()
-        .filter(|id| seen.insert(*id))
-        .collect();
+    let unique: Vec<i64> = ids.iter().copied().filter(|id| seen.insert(*id)).collect();
     if unique.is_empty() {
         return Ok(BatchRestoreResult {
             restored: 0,
@@ -588,12 +577,11 @@ pub async fn restore_many(pool: &DbPool, ids: &[i64]) -> AppResult<BatchRestoreR
 
         // ①孤儿：父目录已删（gid=0 是根目录，合法且必存在）
         if gid != 0 {
-            let alive: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM groups WHERE id = ? AND is_del = 0",
-            )
-            .bind(gid)
-            .fetch_one(pool)
-            .await?;
+            let alive: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM groups WHERE id = ? AND is_del = 0")
+                    .bind(gid)
+                    .fetch_one(pool)
+                    .await?;
             if alive == 0 {
                 skipped.push(RestoreSkipped {
                     id,
@@ -606,12 +594,11 @@ pub async fn restore_many(pool: &DbPool, ids: &[i64]) -> AppResult<BatchRestoreR
 
         // ②跳板机目标仍处于删除态
         if let Some(jid) = jump_host_id {
-            let alive: i64 = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM hosts WHERE id = ? AND is_del = 0",
-            )
-            .bind(jid)
-            .fetch_one(pool)
-            .await?;
+            let alive: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM hosts WHERE id = ? AND is_del = 0")
+                    .bind(jid)
+                    .fetch_one(pool)
+                    .await?;
             if alive == 0 {
                 skipped.push(RestoreSkipped {
                     id,
@@ -638,16 +625,12 @@ pub async fn restore_many(pool: &DbPool, ids: &[i64]) -> AppResult<BatchRestoreR
         restored = qb.build().execute(pool).await?.rows_affected();
     }
 
-    Ok(BatchRestoreResult {
-        restored,
-        skipped,
-    })
+    Ok(BatchRestoreResult { restored, skipped })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sqlx::Row;
 
     async fn test_pool() -> (tempfile::TempDir, std::path::PathBuf, DbPool) {
         let dir = tempfile::tempdir().unwrap();
@@ -708,12 +691,11 @@ mod tests {
         assert!(r.skipped.is_empty());
         assert!(!host_is_del(&pool, id).await);
         // 凭证列原样保留
-        let pwd: Option<String> =
-            sqlx::query_scalar("SELECT password FROM hosts WHERE id = ?")
-                .bind(id)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let pwd: Option<String> = sqlx::query_scalar("SELECT password FROM hosts WHERE id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         assert_eq!(pwd.as_deref(), Some("ciphertext"));
     }
 
