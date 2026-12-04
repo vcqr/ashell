@@ -168,7 +168,7 @@ pub async fn list_ai_sessions() -> Result<Vec<AiSessionMeta>, String> {
             .unwrap_or(0);
         entries.push((path, mtime_millis, meta.len()));
     }
-    entries.sort_by(|a, b| b.1.cmp(&a.1));
+    entries.sort_by_key(|e| std::cmp::Reverse(e.1));
 
     // 缓存命中直接复用，未命中的槽位稍后解析（锁用块作用域收束，不跨 await）
     let cache = meta_cache();

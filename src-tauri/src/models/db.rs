@@ -13,8 +13,7 @@ pub async fn init_pool(db_path: &std::path::Path) -> AppResult<DbPool> {
         std::fs::create_dir_all(parent)?;
     }
     let url = format!("sqlite://{}", db_path.to_string_lossy().replace('\\', "/"));
-    let opts = SqliteConnectOptions::from_str(&url)
-        .map_err(sqlx::Error::from)?
+    let opts = SqliteConnectOptions::from_str(&url)?
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal);
 
@@ -463,12 +462,10 @@ mod tests {
     }
 
     async fn table_names(pool: &DbPool) -> Vec<String> {
-        let rows = sqlx::query(
-            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
-        )
-        .fetch_all(pool)
-        .await
-        .unwrap();
+        let rows = sqlx::query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+            .fetch_all(pool)
+            .await
+            .unwrap();
         rows.iter().map(|r| r.get::<String, _>("name")).collect()
     }
 
@@ -491,7 +488,10 @@ mod tests {
             "command_templates",
             "schema_version",
         ] {
-            assert!(tables.contains(&expected.to_string()), "missing table {expected}");
+            assert!(
+                tables.contains(&expected.to_string()),
+                "missing table {expected}"
+            );
         }
 
         pool.close().await;
@@ -503,12 +503,10 @@ mod tests {
         let db_path = dir.path().join("idempotent.db");
         let pool = init_pool(&db_path).await.unwrap();
 
-        sqlx::query(
-            "INSERT INTO groups (parent_id, name, path, level) VALUES (0, 'prod', '/', 0)",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
+        sqlx::query("INSERT INTO groups (parent_id, name, path, level) VALUES (0, 'prod', '/', 0)")
+            .execute(&pool)
+            .await
+            .unwrap();
 
         // 释放连接后对同一文件再次 init：迁移不应重复执行，数据必须保留
         pool.close().await;
@@ -619,18 +617,16 @@ mod tests {
         .await
         .unwrap();
 
-        let proto: String =
-            sqlx::query_scalar("SELECT protocol FROM hosts WHERE id = 1")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let proto: String = sqlx::query_scalar("SELECT protocol FROM hosts WHERE id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         assert_eq!(proto, "ssh");
 
-        let pp: String =
-            sqlx::query_scalar("SELECT key_passphrase FROM hosts WHERE id = 1")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let pp: String = sqlx::query_scalar("SELECT key_passphrase FROM hosts WHERE id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         assert_eq!(pp, "enc-passphrase");
 
         pool.close().await;
@@ -698,11 +694,12 @@ mod tests {
         assert_eq!(current_version(&pool).await, LATEST_VERSION);
 
         // 既有行保留，新列默认空串
-        let row =
-            sqlx::query("SELECT name, model_ids, disabled_model_ids FROM ai_providers WHERE id = 'p1'")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let row = sqlx::query(
+            "SELECT name, model_ids, disabled_model_ids FROM ai_providers WHERE id = 'p1'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         assert_eq!(row.get::<String, _>("name"), "legacy-provider");
         assert_eq!(row.get::<String, _>("model_ids"), "m-a, m-b");
         assert_eq!(row.get::<String, _>("disabled_model_ids"), "");

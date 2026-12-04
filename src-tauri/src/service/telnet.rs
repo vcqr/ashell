@@ -45,8 +45,13 @@ const TERM_TYPE: &[u8] = b"xterm-256color";
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum ClientMsg {
-    Cmd { data: String },
-    Resize { cols: u16, rows: u16 },
+    Cmd {
+        data: String,
+    },
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
     Ping,
     #[serde(rename = "sudo_fill")]
     SudoFill,
@@ -61,11 +66,7 @@ struct ReadyMsg<'a> {
 /// 从 Telnet 字节流中剥离 IAC 序列，返回纯净数据 + 需要回复的 IAC 响应。
 ///
 /// 返回 `(clean_data, iac_responses)`。
-fn process_telnet_stream(
-    buf: &[u8],
-    cols: u16,
-    rows: u16,
-) -> (Vec<u8>, Vec<u8>) {
+fn process_telnet_stream(buf: &[u8], cols: u16, rows: u16) -> (Vec<u8>, Vec<u8>) {
     let mut clean = Vec::with_capacity(buf.len());
     let mut resp = Vec::new();
     let mut i = 0;
@@ -109,10 +110,15 @@ fn process_telnet_stream(
                     (DO, OPT_NAWS) => {
                         resp.extend_from_slice(&[IAC, WILL, OPT_NAWS]);
                         resp.extend_from_slice(&[
-                            IAC, SB, OPT_NAWS,
-                            (cols >> 8) as u8, (cols & 0xFF) as u8,
-                            (rows >> 8) as u8, (rows & 0xFF) as u8,
-                            IAC, SE,
+                            IAC,
+                            SB,
+                            OPT_NAWS,
+                            (cols >> 8) as u8,
+                            (cols & 0xFF) as u8,
+                            (rows >> 8) as u8,
+                            (rows & 0xFF) as u8,
+                            IAC,
+                            SE,
                         ]);
                     }
                     (WILL, _) => {
@@ -155,10 +161,15 @@ fn process_telnet_stream(
 /// 构建 NAWS 子协商报文
 fn build_naws(cols: u16, rows: u16) -> Vec<u8> {
     vec![
-        IAC, SB, OPT_NAWS,
-        (cols >> 8) as u8, (cols & 0xFF) as u8,
-        (rows >> 8) as u8, (rows & 0xFF) as u8,
-        IAC, SE,
+        IAC,
+        SB,
+        OPT_NAWS,
+        (cols >> 8) as u8,
+        (cols & 0xFF) as u8,
+        (rows >> 8) as u8,
+        (rows & 0xFF) as u8,
+        IAC,
+        SE,
     ]
 }
 
@@ -223,17 +234,16 @@ pub async fn handle(
             match reader.read(&mut buf).await {
                 Ok(0) => break,
                 Ok(n) => {
-                    let (clean, resp) =
-                        process_telnet_stream(&buf[..n], cols_r.load(std::sync::atomic::Ordering::Relaxed), rows_r.load(std::sync::atomic::Ordering::Relaxed));
-                    if !resp.is_empty() {
-                        if iac_tx.send(resp).await.is_err() {
-                            break;
-                        }
+                    let (clean, resp) = process_telnet_stream(
+                        &buf[..n],
+                        cols_r.load(std::sync::atomic::Ordering::Relaxed),
+                        rows_r.load(std::sync::atomic::Ordering::Relaxed),
+                    );
+                    if !resp.is_empty() && iac_tx.send(resp).await.is_err() {
+                        break;
                     }
-                    if !clean.is_empty() {
-                        if out_tx.send(clean).await.is_err() {
-                            break;
-                        }
+                    if !clean.is_empty() && out_tx.send(clean).await.is_err() {
+                        break;
                     }
                 }
                 Err(_) => break,

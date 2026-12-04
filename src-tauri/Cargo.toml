@@ -54,6 +54,10 @@ desktop = [
     "dep:windows",
     "dep:webview2-com",
     "dep:font-kit",
+    # macOS 下读 NSPasteboard（commands/dialog.rs，desktop 专属模块）；
+    # optional + dep: 引用，避免 server 目标报 unused_dependencies
+    "dep:objc2-app-kit",
+    "dep:objc2-foundation",
     "reqwest/native-tls",
 ]
 
@@ -77,8 +81,6 @@ tauri-plugin-autostart = { version = "2", optional = true }
 tauri-plugin-global-shortcut = { version = "2", optional = true }
 # 系统级通知：SSH 会话断开且窗口失焦时提醒用户（应用内通知看不见）
 tauri-plugin-notification = { version = "2", optional = true }
-# 单实例：资源管理器右键「在 Ashell 中打开」二次拉起时把目录参数转发给已运行实例
-tauri-plugin-single-instance = { version = "2", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # sudo 官方密码提示的括号锚正则（handlers/terminal.rs 的 SUDO_BRACKET_RE）；
@@ -184,6 +186,11 @@ webview2-com = { version = "0.39", optional = true }
 # 注册表读写（右键「在 Ashell 中打开」应用内开关）：独立小 crate，
 # 只依赖 windows-link 一族，不触碰上面被钉版本的 windows / webview2-com
 windows-registry = { version = "0.100", optional = true }
+# 单实例：资源管理器右键「在 Ashell 中打开」二次拉起时把目录参数转发给已运行实例。
+# 唯一使用点在 lib.rs 的 `#[cfg(all(windows, not(dev)))]` 下（dev 构建不注册，
+# 便于同时跑多实例对照调试），故声明在 windows 目标段：非 Windows 目标完全不引用，
+# 放通用段会被 cargo 报 unused_dependencies
+tauri-plugin-single-instance = { version = "2", optional = true }
 
 # 老 Windows（Win10 1809 前 / Server 2016 / Wine）本地终端的 winpty 回退后端
 # （仅 x86_64，见 resources/winpty/README.md 与 service/local_pty_winpty.rs）。
@@ -197,10 +204,12 @@ windows-registry = { version = "0.100", optional = true }
 winpty-rs = { version = "=1.0.8", features = ["winpty", "conpty_local"] }
 
 # AI 会话导入：macOS 下 WKWebView 不把 Finder 复制的文件暴露给网页 paste 事件，
-# 需在 Rust 侧直读 NSPasteboard 取文件路径。objc2 系已在 tauri 依赖树内，版本保持同代
+# 需在 Rust 侧直读 NSPasteboard 取文件路径。objc2 系已在 tauri 依赖树内，版本保持同代。
+# optional：唯一使用点 commands/dialog.rs 随 desktop feature 门控，server 目标不编译，
+# 不加 optional 会被 cargo 报 unused_dependencies 警告
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.3", features = ["NSPasteboard"] }
-objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSURL"] }
+objc2-app-kit = { version = "0.3", features = ["NSPasteboard"], optional = true }
+objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSURL"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"

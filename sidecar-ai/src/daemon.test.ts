@@ -50,8 +50,22 @@ function makeCore(created: FakeEngine[]) {
   return { core: new DaemonCore(opts), out };
 }
 
-function frames(out: string[]): any[] {
-  return out.map((l) => JSON.parse(l));
+/** daemon 出帧形状（见 daemon.ts 的 sink / reply）：测试只断言这些字段 */
+interface Frame {
+  v?: number;
+  id?: number;
+  type?: string;
+  /** event 帧：按会话出帧，body 为 JSON 信封或 tail 为纯控制行 */
+  sid?: string;
+  tag?: string;
+  body?: { type?: string; payload?: unknown };
+  tail?: string;
+  /** err 帧 */
+  error?: string;
+}
+
+function frames(out: string[]): Frame[] {
+  return out.map((l) => JSON.parse(l) as Frame);
 }
 
 /** 等 create 的 async 流程落地（reply 帧出现） */

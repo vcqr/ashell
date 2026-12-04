@@ -396,12 +396,12 @@ export function createClaudeEngine(ctx: EngineContext): EngineAdapter {
                 emitThinking(ctx.ssid, block.thinking);
               }
             } else if ("name" in block) {
-              const input = (block.input ?? {}) as Record<string, any>;
+              const input = (block.input ?? {}) as Record<string, unknown>;
               const blockId = (block as { id?: string }).id;
               if (blockId) toolUseNames.set(String(blockId), block.name);
               if (block.name === "TodoWrite") {
                 // <2.1 CLI：整表更新
-                todos = Array.isArray(input.todos) ? input.todos : [];
+                todos = Array.isArray(input.todos) ? (input.todos as TodoItem[]) : [];
                 displayTodoProgress(ctx.ssid, todos);
               } else if (block.name === "TaskCreate") {
                 // 2.1.x：TodoWrite 已移除，Task* 族按调用增量维护；taskId 由结果侧回填
@@ -422,7 +422,11 @@ export function createClaudeEngine(ctx: EngineContext): EngineAdapter {
                   if (input.status === "deleted") {
                     taskEntries = taskEntries.filter((t) => t !== entry);
                   } else {
-                    if (input.status != null) entry.item.status = input.status;
+                    // 状态值来自模型入参，运行时可能超出 TodoItem 联合类型；
+                    // 保持原行为（照原值写入），仅在此处收窄类型
+                    if (input.status != null) {
+                      entry.item.status = input.status as TodoItem["status"];
+                    }
                     if (input.subject != null) entry.item.content = String(input.subject);
                     if (input.activeForm != null) {
                       entry.item.activeForm = String(input.activeForm);

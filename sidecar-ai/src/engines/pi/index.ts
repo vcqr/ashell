@@ -32,6 +32,42 @@ import { createTodoWriteTool } from "./todoWriteTool";
 import { loadImportedHistory, type ImportedHistory } from "../importHistory";
 import type { EngineAdapter, EngineContext } from "../types";
 
+/**
+ * pi SDK 事件中本引擎实际消费到的字段形状。SDK 的事件联合类型没有把
+ * `message` / `toolResults` 收窄到具体变体（部分变体上缺失），因此在读取边界处
+ * 一次性断言成下列形状，内部不再用 any 传递。
+ */
+type PiContentBlock =
+  | { type: "text"; text: string }
+  | { type: "thinking"; thinking: string }
+  | {
+      type: "toolCall";
+      name: string;
+      id?: string;
+      arguments?: Record<string, unknown>;
+    };
+
+type PiAssistantMessage = {
+  role?: string;
+  content: PiContentBlock[];
+  usage?: {
+    input?: number;
+    output?: number;
+    cacheRead?: number;
+    cacheWrite?: number;
+    cost?: { total?: number };
+  };
+  stopReason?: string;
+  errorMessage?: string;
+};
+
+type PiToolResult = {
+  toolCallId?: string;
+  toolName?: string;
+  content?: Array<{ type: string; text?: string }>;
+  isError?: boolean;
+};
+
 const AGENT_TOOLS = [
   "read",
   "bash",
@@ -237,7 +273,7 @@ export async function createPiEngine(ctx: EngineContext): Promise<EngineAdapter>
       }
 
       case "message_end": {
-        const msg = event.message as any;
+        const msg = (event as { message: PiAssistantMessage }).message;
         if (msg.role === "assistant") {
           // streaming 模式下 text/thinking 已在块结束时 FINAL，此处只补工具调用；
           // block 模式（或未产出流式事件）走旧路径整段发出
@@ -251,11 +287,16 @@ export async function createPiEngine(ctx: EngineContext): Promise<EngineAdapter>
               // TodoWrite 的进度由 todoWriteTool 的 onUpdate 推送，跳过工具调用展示
               if (block.name === "TodoWrite") continue;
               const args = block.arguments ?? {};
+              // cmd_exec 自定义工具用 cmd，内置 Bash 等用 command；两者都非字符串时
+              // 只展示工具名（与 claude 引擎同一套归一）
+              const rawCommand = args.cmd || args.command;
+              const command =
+                typeof rawCommand === "string" && rawCommand ? rawCommand : undefined;
               emitToolCall(
                 ctx.ssid,
                 {
                   name: block.name,
-                  command: args.cmd || args.command || undefined,
+                  command,
                   description: JSON.stringify(args, null, 2),
                 },
                 block.id,
@@ -317,14 +358,14 @@ export async function createPiEngine(ctx: EngineContext): Promise<EngineAdapter>
       case "turn_end": {
         // turn_end 携带本轮全部工具结果：实时上报过的按 toolCallId 去重跳过，
         // 只兜底补发缺 end 事件的（中断/异常路径可能没有执行事件）
-        const toolResults = (event as any).toolResults as any[] | undefined;
+        const toolResults = (event as { toolResults?: PiToolResult[] }).toolResults;
         if (toolResults) {
           for (const tr of toolResults) {
             if (tr.toolCallId && emittedToolCallIds.has(tr.toolCallId)) continue;
             if (tr.toolName === "TodoWrite") continue;
-            const payload = (tr.content || []).map((c: any) => ({
+            const payload = (tr.content || []).map((c) => ({
               type: c.type,
-              content: c.type === "text" ? c.text : "",
+              content: c.type === "text" ? (c.text ?? "") : "",
             }));
             emitToolRet(ctx.ssid, payload, tr.toolCallId, tr.isError);
           }
@@ -379,7 +420,9 @@ export async function createPiEngine(ctx: EngineContext): Promise<EngineAdapter>
       session = await createAgentSession({
         cwd,
         agentDir,
-        model: customModel as Model<any>,
+        // 未配置自定义 provider 时 customModel 为 null；SDK 内部按 `if (!model)`
+        // 处理，null 与 undefined 等价，这里用 ?? 收敛成可选参数的类型
+        model: customModel ?? undefined,
         thinkingLevel: piThinkingLevel as
           | "off"
           | "minimal"

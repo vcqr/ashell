@@ -15,21 +15,14 @@ use crate::config;
 /// 全局快捷键设置（~/.ashell/hotkey.json）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+// derive(Default) 即 enabled=false + accelerator 空串：默认关闭，不预设具体按键，
+// 避免与用户系统/输入法既有快捷键冲突
+#[derive(Default)]
 pub struct HotkeySettings {
     /// 是否启用全局快捷键
     pub enabled: bool,
     /// 快捷键字符串，如 "Ctrl+Shift+K"（global-hotkey 解析格式）；空串表示未设置
     pub accelerator: String,
-}
-
-impl Default for HotkeySettings {
-    fn default() -> Self {
-        // 默认关闭：不预设具体按键，避免与用户系统/输入法既有快捷键冲突
-        Self {
-            enabled: false,
-            accelerator: String::new(),
-        }
-    }
 }
 
 static SETTINGS: RwLock<Option<HotkeySettings>> = RwLock::new(None);
@@ -116,8 +109,16 @@ fn validate_accelerator(accelerator: &str) -> Result<(), String> {
         let has_modifier = parts[..parts.len() - 1].iter().any(|p| {
             matches!(
                 p.to_ascii_lowercase().as_str(),
-                "ctrl" | "control" | "alt" | "option" | "shift" | "meta" | "cmd" | "command"
-                    | "super" | "win"
+                "ctrl"
+                    | "control"
+                    | "alt"
+                    | "option"
+                    | "shift"
+                    | "meta"
+                    | "cmd"
+                    | "command"
+                    | "super"
+                    | "win"
             )
         });
         if !has_modifier {

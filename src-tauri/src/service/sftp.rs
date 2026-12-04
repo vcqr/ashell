@@ -253,9 +253,7 @@ pub async fn touch(sid: &str, path: &str) -> AppResult<()> {
     sftp.read_dir(&parent_str)
         .await
         .map_err(|e| sftp_err("parent not exist", e))?;
-    sftp.create(path)
-        .await
-        .map_err(|e| sftp_err("create", e))?;
+    sftp.create(path).await.map_err(|e| sftp_err("create", e))?;
     Ok(())
 }
 
@@ -360,10 +358,7 @@ async fn duplicate_inner(sftp: &SftpSession, src: &str, dst: &str) -> AppResult<
         .open_with_flags(src, OpenFlags::READ)
         .await
         .map_err(|e| sftp_err("open", e))?;
-    let mut writer = sftp
-        .create(dst)
-        .await
-        .map_err(|e| sftp_err("create", e))?;
+    let mut writer = sftp.create(dst).await.map_err(|e| sftp_err("create", e))?;
     tokio::io::copy(&mut reader, &mut writer)
         .await
         .map_err(|e| sftp_err("io::copy", e))?;
@@ -384,10 +379,7 @@ pub async fn open_for_read(
         .open_with_flags(filename, OpenFlags::READ)
         .await
         .map_err(|e| sftp_err("open", e))?;
-    let metadata = file
-        .metadata()
-        .await
-        .map_err(|e| sftp_err("metadata", e))?;
+    let metadata = file.metadata().await.map_err(|e| sftp_err("metadata", e))?;
     let stream = FramedRead::new(file, BytesCodec::new());
     Ok((metadata, stream))
 }
@@ -501,25 +493,6 @@ pub(crate) fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::strip_virtual_prefix;
-
-    #[test]
-    fn strips_virtual_host_prefix() {
-        assert_eq!(
-            strip_virtual_prefix("/web-01/etc/nginx").as_deref(),
-            Some("/etc/nginx")
-        );
-        // 尾随斜杠：剥离后落到目标机根目录
-        assert_eq!(strip_virtual_prefix("/web-01/").as_deref(), Some("/"));
-        // 单段（主机目录本身）与相对路径无下游可列
-        assert_eq!(strip_virtual_prefix("/web-01"), None);
-        assert_eq!(strip_virtual_prefix("etc/passwd"), None);
-        assert_eq!(strip_virtual_prefix("/"), None);
-    }
-}
-
 /// 压缩包识别：返回匹配到的（后缀, tar 解压压缩字母）；zip 用 "zip" 特殊标记。
 /// tar 字母拼进 -x{字母}f；长后缀在前，避免 .tar 抢先匹配 .tar.gz。
 fn detect_archive(name: &str) -> Option<(&'static str, &'static str)> {
@@ -551,7 +524,11 @@ pub async fn compress(
     if names.is_empty() {
         return Err(AppError::BadRequest("没有可压缩的条目".into()));
     }
-    let items = names.iter().map(|n| sh_quote(n)).collect::<Vec<_>>().join(" ");
+    let items = names
+        .iter()
+        .map(|n| sh_quote(n))
+        .collect::<Vec<_>>()
+        .join(" ");
     let cmd = format!(
         "cd {} && tar -czf {} -- {}",
         sh_quote(dir),
@@ -623,4 +600,23 @@ pub async fn extract(sid: &str, path: &str, password: Option<&str>) -> AppResult
         return Err(AppError::Sftp("解压结果异常：未返回目录名".into()));
     }
     Ok(dest.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_virtual_prefix;
+
+    #[test]
+    fn strips_virtual_host_prefix() {
+        assert_eq!(
+            strip_virtual_prefix("/web-01/etc/nginx").as_deref(),
+            Some("/etc/nginx")
+        );
+        // 尾随斜杠：剥离后落到目标机根目录
+        assert_eq!(strip_virtual_prefix("/web-01/").as_deref(), Some("/"));
+        // 单段（主机目录本身）与相对路径无下游可列
+        assert_eq!(strip_virtual_prefix("/web-01"), None);
+        assert_eq!(strip_virtual_prefix("etc/passwd"), None);
+        assert_eq!(strip_virtual_prefix("/"), None);
+    }
 }

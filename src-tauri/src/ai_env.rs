@@ -139,8 +139,14 @@ pub(crate) fn write_env_config(config: AiModelConfig) -> Result<(), String> {
     updates.insert(KEY_PI_BASE_URL, config.pi_base_url.trim().to_string());
     updates.insert(KEY_PI_API_KEY, config.pi_api_key.trim().to_string());
     updates.insert(KEY_PI_API, config.pi_api.trim().to_string());
-    updates.insert(KEY_PI_THINKING_LEVEL, config.pi_thinking_level.trim().to_string());
-    updates.insert(KEY_AI_CONTEXT_WINDOW, config.ai_context_window.trim().to_string());
+    updates.insert(
+        KEY_PI_THINKING_LEVEL,
+        config.pi_thinking_level.trim().to_string(),
+    );
+    updates.insert(
+        KEY_AI_CONTEXT_WINDOW,
+        config.ai_context_window.trim().to_string(),
+    );
     updates.insert(KEY_AI_MAX_TOKENS, config.ai_max_tokens.trim().to_string());
     updates.insert(KEY_AI_MAX_ROUNDS, config.ai_max_rounds.trim().to_string());
     updates.insert(KEY_AI_STREAMING, config.ai_streaming.trim().to_string());
@@ -361,7 +367,10 @@ pub fn write_ai_paths(config: AiPathsConfig) -> Result<(), String> {
         KEY_SIDECAR_APP_PATH,
         normalize_path(config.sidecar_path.trim()),
     );
-    updates.insert(KEY_CLAUDE_CLI_PATH, normalize_path(config.claude_path.trim()));
+    updates.insert(
+        KEY_CLAUDE_CLI_PATH,
+        normalize_path(config.claude_path.trim()),
+    );
 
     let merged = merge_env(&existing, &updates);
 
@@ -488,14 +497,12 @@ pub async fn fetch_models(
         return Err("base_url 和 api_key 不能为空".into());
     }
 
-    let mut builder = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(15));
+    let mut builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15));
     // 供应商 API 常在墙外，按代理设置显式注入
     match crate::proxy::effective() {
         crate::proxy::EffectiveProxy::Direct => builder = builder.no_proxy(),
         crate::proxy::EffectiveProxy::Proxy { url, no_proxy } => {
-            let mut proxy = reqwest::Proxy::all(&url)
-                .map_err(|e| format!("代理地址无效: {e}"))?;
+            let mut proxy = reqwest::Proxy::all(&url).map_err(|e| format!("代理地址无效: {e}"))?;
             proxy = proxy.no_proxy(reqwest::NoProxy::from_string(&no_proxy));
             builder = builder.proxy(proxy);
         }
@@ -617,7 +624,7 @@ mod tests {
         assert_eq!(m.get("FOO"), Some(&"bar".to_string()));
         assert_eq!(m.get("BAZ"), Some(&"qux quux".to_string()));
         assert_eq!(m.get("EMPTY"), Some(&"".to_string()));
-        assert!(m.get("comment").is_none());
+        assert!(!m.contains_key("comment"));
     }
 
     #[test]

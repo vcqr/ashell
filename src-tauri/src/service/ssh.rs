@@ -13,12 +13,14 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use once_cell::sync::Lazy;
-use russh::client::{self, Handle, Handler, KeyboardInteractiveAuthResponse, Msg, Session as ClientSession};
+use russh::client::{
+    self, Handle, Handler, KeyboardInteractiveAuthResponse, Msg, Session as ClientSession,
+};
 use russh::keys::{decode_secret_key, PrivateKeyWithHashAlg};
 use russh::{Channel, ChannelMsg, ChannelOpenHandleInner, Disconnect};
 use russh_sftp::client::SftpSession;
 use tokio::io::AsyncWriteExt;
-use tokio::sync::{Mutex as AsyncMutex, RwLock, broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, Mutex as AsyncMutex, RwLock};
 
 use crate::errors::{AppError, AppResult, KbdPrompt};
 use crate::models::{DbPool, Host};
@@ -85,8 +87,9 @@ static SFTP_ELEVATE_USER_MAP: Lazy<RwLock<HashMap<String, String>>> =
 
 /// 远端 sftp-server 二进制路径探测（POSIX sh，BusyBox 兼容）。依次：
 /// 1. PATH 内 `command -v`；2. 各发行版常见固定路径；3. sshd_config 的
-/// `Subsystem sftp` 显式路径（internal-sftp 关键字除外——该形态无独立二进制，
-/// 本身无法 sudo 提权）；4. 常见前缀下的 find 兜底（NixOS / 自编译等非标准布局）。
+///    `Subsystem sftp` 显式路径（internal-sftp 关键字除外——该形态无独立二进制，
+///    本身无法 sudo 提权）；4. 常见前缀下的 find 兜底（NixOS / 自编译等非标准布局）。
+///
 /// 找不到 exit 3。
 ///
 /// 整段脚本必须经 `sh -c` 执行：sshd 会用登录用户的 shell 跑 exec 命令，
@@ -226,6 +229,9 @@ pub struct ClientHandler {
     banner_slot: Arc<AsyncMutex<Option<String>>>,
 }
 
+/// `ClientHandler::new` 交回给调用方的共享槽位（sid / 待确认主机密钥 / banner）
+type SharedSlot<T> = Arc<AsyncMutex<Option<T>>>;
+
 impl ClientHandler {
     fn new(
         host_id: i64,
@@ -234,9 +240,9 @@ impl ClientHandler {
         pool: DbPool,
     ) -> (
         Self,
-        Arc<AsyncMutex<Option<String>>>,
-        Arc<AsyncMutex<Option<PendingHostKey>>>,
-        Arc<AsyncMutex<Option<String>>>,
+        SharedSlot<String>,
+        SharedSlot<PendingHostKey>,
+        SharedSlot<String>,
     ) {
         let sid = Arc::new(AsyncMutex::new(None));
         let pending_key = Arc::new(AsyncMutex::new(None));
@@ -291,9 +297,7 @@ impl Handler for ClientHandler {
         server_public_key: &russh::keys::PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
         let pk = server_public_key.public_key();
-        let fingerprint = pk
-            .fingerprint(russh::keys::HashAlg::Sha256)
-            .to_string();
+        let fingerprint = pk.fingerprint(russh::keys::HashAlg::Sha256).to_string();
         let key_type = pk.algorithm().to_string();
         match known_host::lookup(&self.pool, &self.addr, self.port, &key_type).await {
             Ok(Some(saved)) if saved == fingerprint => Ok(true),
@@ -472,20 +476,21 @@ impl Session {
                 AppError::Ssh(format!("{msg}；{hint}"))
             })?;
 
-        let mut sess = Self::connect_stream(pool, host, channel.into_stream(), kbd_answers, progress)
-            .await
-            .map_err(|e| match e {
-                // 结构化错误（主机密钥确认 / 交互认证 / 密码 / 密钥口令）由
-                // 前端按类型弹窗处理，必须原样透传，不能包进泛化文案
-                AppError::HostKeyVerify { .. }
-                | AppError::KeyboardInteractiveRequired { .. }
-                | AppError::AuthFailed { .. }
-                | AppError::KeyPassphraseRequired { .. } => e,
-                other => AppError::Ssh(format!(
-                    "jump tunnel: {other}；跳板机接受了通道但未能完成目标机握手，\
+        let mut sess =
+            Self::connect_stream(pool, host, channel.into_stream(), kbd_answers, progress)
+                .await
+                .map_err(|e| match e {
+                    // 结构化错误（主机密钥确认 / 交互认证 / 密码 / 密钥口令）由
+                    // 前端按类型弹窗处理，必须原样透传，不能包进泛化文案
+                    AppError::HostKeyVerify { .. }
+                    | AppError::KeyboardInteractiveRequired { .. }
+                    | AppError::AuthFailed { .. }
+                    | AppError::KeyPassphraseRequired { .. } => e,
+                    other => AppError::Ssh(format!(
+                        "jump tunnel: {other}；跳板机接受了通道但未能完成目标机握手，\
                      多为堡垒机不支持透明直通（请改用堡垒机模式连接）"
-                )),
-            })?;
+                    )),
+                })?;
         sess.jump = Some(Box::new(jump_sess));
         Ok(sess)
     }
@@ -880,11 +885,7 @@ impl Session {
     /// 远程端口转发请求：让远端 sshd 监听 `bind_addr:bind_port`，
     /// 收到连接后通过 ssh 通道反向打回本地 handler。
     /// `port==0` 时由 sshd 分配，返回实际端口。
-    pub async fn request_tcpip_forward(
-        &self,
-        bind_addr: &str,
-        bind_port: u16,
-    ) -> AppResult<u16> {
+    pub async fn request_tcpip_forward(&self, bind_addr: &str, bind_port: u16) -> AppResult<u16> {
         let actual = self
             .handle
             .lock()
@@ -900,11 +901,7 @@ impl Session {
     }
 
     /// 取消远程端口转发
-    pub async fn cancel_tcpip_forward(
-        &self,
-        bind_addr: &str,
-        bind_port: u16,
-    ) -> AppResult<()> {
+    pub async fn cancel_tcpip_forward(&self, bind_addr: &str, bind_port: u16) -> AppResult<()> {
         self.handle
             .lock()
             .await
@@ -981,9 +978,7 @@ impl Session {
     }
 
     /// 读干 channel 直到对端关闭，聚合 stdout/stderr/exit_status
-    async fn read_channel_result(
-        ch: &mut Channel<Msg>,
-    ) -> AppResult<CommandExecutedResult> {
+    async fn read_channel_result(ch: &mut Channel<Msg>) -> AppResult<CommandExecutedResult> {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut exit: Option<u32> = None;
@@ -1043,7 +1038,10 @@ impl Session {
             .write()
             .await
             .insert(sid.to_string(), arc.clone());
-        SFTP_ELEVATED_MAP.write().await.insert(sid.to_string(), false);
+        SFTP_ELEVATED_MAP
+            .write()
+            .await
+            .insert(sid.to_string(), false);
         // 还原普通会话：提权密码缓存与目标用户一并失效
         SUDO_PASSWORD_MAP.write().await.remove(sid);
         SFTP_ELEVATE_USER_MAP.write().await.remove(sid);
@@ -1076,10 +1074,7 @@ impl Session {
                 // 挂起；超时按探测失败处理（复用同文案触发前端手动填路径弹窗）
                 let detect = tokio::time::timeout(
                     SFTP_ELEVATE_DETECT_TIMEOUT,
-                    self.execute(&format!(
-                        "sh -c {}",
-                        sftp_svc::sh_quote(SFTP_SERVER_DETECT)
-                    )),
+                    self.execute(&format!("sh -c {}", sftp_svc::sh_quote(SFTP_SERVER_DETECT))),
                 )
                 .await;
                 let detect = match detect {
@@ -1126,9 +1121,7 @@ impl Session {
                 let cmd = sudo_sftp_cmd(&path, user, true);
                 self.open_sftp_via(sid, &cmd, Some(pwd), user).await
             }
-            (false, None) => Err(AppError::BadRequest(
-                "ELEVATE_PASSWORD_REQUIRED".into(),
-            )),
+            (false, None) => Err(AppError::BadRequest("ELEVATE_PASSWORD_REQUIRED".into())),
         };
         // 提权成功：记录目标用户（shell 类操作与重连恢复跟随），并缓存密码
         // 供会话内后续 shell 操作（du/压缩/解压）复用，免得每个操作都重新询问
@@ -1255,7 +1248,10 @@ impl Session {
             .write()
             .await
             .insert(sid.to_string(), arc.clone());
-        SFTP_ELEVATED_MAP.write().await.insert(sid.to_string(), true);
+        SFTP_ELEVATED_MAP
+            .write()
+            .await
+            .insert(sid.to_string(), true);
         Ok(arc)
     }
 
@@ -1330,9 +1326,7 @@ pub async fn execute_for_sftp(
         return client.execute(command).await;
     }
 
-    let elevate_user = get_sftp_elevate_user(sid)
-        .await
-        .filter(|u| u != "root");
+    let elevate_user = get_sftp_elevate_user(sid).await.filter(|u| u != "root");
     let user = elevate_user.as_deref();
     let wrapped = format!("sh -c {}", sftp_svc::sh_quote(command));
     if let Some(pwd) = password.filter(|p| !p.is_empty()) {
@@ -1400,7 +1394,10 @@ pub async fn get_terminal_output(sid: &str) -> AppResult<broadcast::Sender<Strin
 
 /// 登记会话的完成信号模式
 pub async fn set_terminal_completion(sid: &str, mode: CompletionMode) {
-    TERMINAL_COMPLETION_MAP.write().await.insert(sid.to_string(), mode);
+    TERMINAL_COMPLETION_MAP
+        .write()
+        .await
+        .insert(sid.to_string(), mode);
 }
 
 /// 查询会话的完成信号模式；未登记视为 [`CompletionMode::None`]
@@ -1415,7 +1412,9 @@ pub async fn get_terminal_completion(sid: &str) -> CompletionMode {
 
 /// 取会话的收集互斥锁（同一 sid 恒定返回同一把锁）
 pub async fn acquire_collect_lock(sid: &str) -> Arc<AsyncMutex<()>> {
-    let mut map = TERMINAL_COLLECT_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = TERMINAL_COLLECT_LOCKS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     map.entry(sid.to_string()).or_default().clone()
 }
 
@@ -1460,7 +1459,9 @@ mod tests {
 
     #[test]
     fn does_not_match_2fa_prompts() {
-        assert!(!is_password_prompt("Please enter the verification code(TOTP):"));
+        assert!(!is_password_prompt(
+            "Please enter the verification code(TOTP):"
+        ));
         assert!(!is_password_prompt("Verification code:"));
         assert!(!is_password_prompt("请输入验证码："));
         assert!(!is_password_prompt("Token:"));

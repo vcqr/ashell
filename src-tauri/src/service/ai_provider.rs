@@ -4,7 +4,8 @@ use crate::ai_env::{read_env_config, write_env_config, AiModelConfig};
 use crate::config::crypto;
 use crate::errors::{AppError, AppResult};
 use crate::models::{
-    AiEngine, AiEngineUpdate, AiEnginesState, AiProvider, AiProviderCreate, AiProviderUpdate, DbPool,
+    AiEngine, AiEngineUpdate, AiEnginesState, AiProvider, AiProviderCreate, AiProviderUpdate,
+    DbPool,
 };
 
 pub const ENGINE_CLAUDE: &str = "claude";
@@ -17,7 +18,7 @@ fn enc_str(key: &[u8; 32], v: &str) -> AppResult<String> {
     if v.is_empty() {
         return Ok(String::new());
     }
-    Ok(crypto::encrypt(key, v)?)
+    crypto::encrypt(key, v)
 }
 
 /// 解密非空字符串
@@ -98,10 +99,11 @@ fn derive_pi_provider(name: &str) -> String {
 pub async fn list(pool: &DbPool, key: &[u8; 32]) -> AppResult<Vec<AiProvider>> {
     migrate_from_env_if_needed(pool, key).await?;
 
-    let mut providers: Vec<AiProvider> =
-        sqlx::query_as("SELECT * FROM ai_providers WHERE is_del = 0 ORDER BY sort_order, created_at")
-            .fetch_all(pool)
-            .await?;
+    let mut providers: Vec<AiProvider> = sqlx::query_as(
+        "SELECT * FROM ai_providers WHERE is_del = 0 ORDER BY sort_order, created_at",
+    )
+    .fetch_all(pool)
+    .await?;
     for p in &mut providers {
         decrypt_provider_key(key, p)?;
     }
@@ -122,7 +124,11 @@ pub async fn get_by_id(pool: &DbPool, key: &[u8; 32], id: &str) -> AppResult<AiP
     Ok(provider)
 }
 
-pub async fn create(pool: &DbPool, key: &[u8; 32], input: AiProviderCreate) -> AppResult<AiProvider> {
+pub async fn create(
+    pool: &DbPool,
+    key: &[u8; 32],
+    input: AiProviderCreate,
+) -> AppResult<AiProvider> {
     if input.name.trim().is_empty() {
         return Err(AppError::BadRequest("name 不能为空".into()));
     }
@@ -165,7 +171,11 @@ pub async fn update(
                 other => AppError::Db(other),
             })?;
 
-    let name = input.name.as_deref().map(str::trim).unwrap_or(&current.name);
+    let name = input
+        .name
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or(&current.name);
     let api_type = input.api_type.as_deref().unwrap_or(&current.api_type);
     let base_url = input.base_url.as_deref().unwrap_or(&current.base_url);
     // current.api_key 仍是密文（未走 get_by_id 解密），无新值时原样写回
@@ -227,11 +237,12 @@ pub async fn delete(pool: &DbPool, key: &[u8; 32], id: &str) -> AppResult<()> {
     .await?
     .rows_affected();
 
-    let result =
-        sqlx::query("UPDATE ai_providers SET is_del = 1, updated_at = datetime('now') WHERE id = ?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+    let result = sqlx::query(
+        "UPDATE ai_providers SET is_del = 1, updated_at = datetime('now') WHERE id = ?",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     if result.rows_affected() == 0 {
         // 供应商不存在：不提交，解绑一并回滚
         return Err(AppError::NotFound("AI provider not found".into()));
@@ -295,11 +306,10 @@ async fn ensure_engine_rows(pool: &DbPool) -> AppResult<()> {
 }
 
 async fn active_engine(pool: &DbPool) -> AppResult<String> {
-    let v: Option<String> =
-        sqlx::query_scalar("SELECT value FROM app_settings WHERE key = ?")
-            .bind(SETTING_ACTIVE_ENGINE)
-            .fetch_optional(pool)
-            .await?;
+    let v: Option<String> = sqlx::query_scalar("SELECT value FROM app_settings WHERE key = ?")
+        .bind(SETTING_ACTIVE_ENGINE)
+        .fetch_optional(pool)
+        .await?;
     Ok(v.unwrap_or_else(|| ENGINE_CLAUDE.to_string()))
 }
 
@@ -376,7 +386,8 @@ pub async fn update_engine(
             .bind(pid)
             .fetch_optional(pool)
             .await?;
-            row.map(|(m, d)| enabled_model_ids(&m, &d)).unwrap_or_default()
+            row.map(|(m, d)| enabled_model_ids(&m, &d))
+                .unwrap_or_default()
         }
         None => String::new(),
     };
@@ -394,10 +405,8 @@ pub async fn update_engine(
         .to_string();
 
     // 上下文控制字段：显式指定优先，归一化数字（去空白；非法值保持空串语义）
-    let context_window = normalize_token_field(
-        input.context_window.as_deref(),
-        &current.context_window,
-    );
+    let context_window =
+        normalize_token_field(input.context_window.as_deref(), &current.context_window);
     let max_tokens = normalize_token_field(input.max_tokens.as_deref(), &current.max_tokens);
     let max_rounds = normalize_token_field(input.max_rounds.as_deref(), &current.max_rounds);
     // streaming 开关：'1'/'0' 二值，其余值忽略保持现状
@@ -504,12 +513,14 @@ async fn materialize_env(pool: &DbPool, key: &[u8; 32]) -> AppResult<()> {
                     cfg.pi_api_key = provider.api_key;
                     cfg.pi_api = provider.api_type;
                     cfg.pi_model = row.active_model_id.clone();
-                    cfg.pi_model_ids = enabled_model_ids(&provider.model_ids, &provider.disabled_model_ids);
+                    cfg.pi_model_ids =
+                        enabled_model_ids(&provider.model_ids, &provider.disabled_model_ids);
                     cfg.pi_thinking_level = row.thinking_level.clone();
                 } else {
                     cfg.url = provider.base_url;
                     cfg.key = provider.api_key;
-                    cfg.model_ids = enabled_model_ids(&provider.model_ids, &provider.disabled_model_ids);
+                    cfg.model_ids =
+                        enabled_model_ids(&provider.model_ids, &provider.disabled_model_ids);
                     cfg.active_model_id = row.active_model_id.clone();
                 }
             }
@@ -641,10 +652,7 @@ mod tests {
 
     #[test]
     fn enabled_model_ids_excludes_disabled_and_keeps_order() {
-        assert_eq!(
-            enabled_model_ids("m-a, m-b, m-c", "m-c, m-a"),
-            "m-b"
-        );
+        assert_eq!(enabled_model_ids("m-a, m-b, m-c", "m-c, m-a"), "m-b");
         // 禁用列表里的未知项不影响全量
         assert_eq!(enabled_model_ids("m-a, m-b", "m-x"), "m-a, m-b");
         // 全部禁用 → 空

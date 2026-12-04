@@ -19,9 +19,8 @@ pub struct SshConfigHost {
 /// - 展开 IdentityFile 中的 `~`
 /// - 不处理 Include 指令
 pub fn parse_ssh_config() -> std::io::Result<Vec<SshConfigHost>> {
-    let home = dirs::home_dir().ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::NotFound, "无法获取用户家目录")
-    })?;
+    let home = dirs::home_dir()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "无法获取用户家目录"))?;
     let path = home.join(".ssh").join("config");
 
     if !path.exists() {
@@ -74,10 +73,7 @@ fn parse_content(content: &str, home: &std::path::Path) -> Vec<SshConfigHost> {
                 );
             }
             // 开始新块
-            cur_names = value
-                .split_whitespace()
-                .map(|s| s.to_string())
-                .collect();
+            cur_names = value.split_whitespace().map(|s| s.to_string()).collect();
             cur_host_name = None;
             cur_port = None;
             cur_user = None;
@@ -94,10 +90,8 @@ fn parse_content(content: &str, home: &std::path::Path) -> Vec<SshConfigHost> {
             "hostname" => cur_host_name = Some(value.to_string()),
             "port" => cur_port = Some(value.to_string()),
             "user" => cur_user = Some(value.to_string()),
-            "identityfile" => {
-                if cur_identity.is_none() {
-                    cur_identity = Some(expand_tilde(value, home));
-                }
+            "identityfile" if cur_identity.is_none() => {
+                cur_identity = Some(expand_tilde(value, home));
             }
             _ => {}
         }
@@ -138,9 +132,7 @@ fn flush_block(
             addr: host_name.clone().unwrap_or_else(|| name.clone()),
             port: port.clone().unwrap_or_else(|| "22".to_string()),
             username: user.clone(),
-            identity_file: identity
-                .as_ref()
-                .map(|p| expand_tilde(p, home)),
+            identity_file: identity.as_ref().map(|p| expand_tilde(p, home)),
         });
     }
 }
@@ -155,7 +147,7 @@ fn expand_tilde(path: &str, home: &std::path::Path) -> String {
         // 混合成 "/home/user\.ssh/id_rsa" 这类路径。保持 '/' 拼接，
         // Windows 文件 API 对混合分隔符同样接受。
         let home_str = home.to_string_lossy();
-        let base = home_str.trim_end_matches(|c| c == '/' || c == '\\');
+        let base = home_str.trim_end_matches(['/', '\\']);
         return format!("{base}/{rest}");
     }
     path.to_string()
@@ -190,7 +182,10 @@ Host *
         assert_eq!(hosts[0].addr, "10.0.0.1");
         assert_eq!(hosts[0].port, "2222");
         assert_eq!(hosts[0].username.as_deref(), Some("root"));
-        assert_eq!(hosts[0].identity_file.as_deref(), Some("/home/user/.ssh/id_rsa"));
+        assert_eq!(
+            hosts[0].identity_file.as_deref(),
+            Some("/home/user/.ssh/id_rsa")
+        );
 
         assert_eq!(hosts[1].name, "github.com");
         assert_eq!(hosts[1].addr, "github.com");

@@ -57,7 +57,7 @@ pub struct WeixinPeer {
 }
 
 /// `~/.ashell/weixin.json`
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct WeixinConfig {
     #[serde(default)]
     pub token: String,
@@ -79,21 +79,6 @@ pub struct WeixinConfig {
     /// getupdates 断点，重启续传不丢消息
     #[serde(default)]
     pub sync_buf: String,
-}
-
-impl Default for WeixinConfig {
-    fn default() -> Self {
-        Self {
-            token: String::new(),
-            bot_id: String::new(),
-            base_url: String::new(),
-            user_id: String::new(),
-            saved_at: 0,
-            notify_enabled: false,
-            peers: HashMap::new(),
-            sync_buf: String::new(),
-        }
-    }
 }
 
 impl WeixinConfig {
@@ -249,7 +234,11 @@ fn client_version_u32() -> u32 {
         .split('.')
         .filter_map(|p| p.parse().ok())
         .collect();
-    let (maj, min, pat) = (parts.first().copied().unwrap_or(0), parts.get(1).copied().unwrap_or(0), parts.get(2).copied().unwrap_or(0));
+    let (maj, min, pat) = (
+        parts.first().copied().unwrap_or(0),
+        parts.get(1).copied().unwrap_or(0),
+        parts.get(2).copied().unwrap_or(0),
+    );
     (maj & 0xff) << 16 | (min & 0xff) << 8 | (pat & 0xff)
 }
 
@@ -272,8 +261,7 @@ fn build_client(timeout: Duration) -> Result<reqwest::Client, String> {
     match crate::proxy::effective() {
         crate::proxy::EffectiveProxy::Direct => builder = builder.no_proxy(),
         crate::proxy::EffectiveProxy::Proxy { url, no_proxy } => {
-            let mut proxy =
-                reqwest::Proxy::all(&url).map_err(|e| format!("代理地址无效: {e}"))?;
+            let mut proxy = reqwest::Proxy::all(&url).map_err(|e| format!("代理地址无效: {e}"))?;
             proxy = proxy.no_proxy(reqwest::NoProxy::from_string(&no_proxy));
             builder = builder.proxy(proxy);
         }
@@ -313,7 +301,11 @@ async fn post_json(
     long_poll: bool,
 ) -> Result<Value, String> {
     let url = format!("{}/{}", base_url.trim_end_matches('/'), endpoint);
-    let client = build_client(if long_poll { LONG_POLL_TIMEOUT } else { API_TIMEOUT })?;
+    let client = build_client(if long_poll {
+        LONG_POLL_TIMEOUT
+    } else {
+        API_TIMEOUT
+    })?;
     let resp = client
         .post(&url)
         .headers(headers(token)?)
@@ -322,9 +314,15 @@ async fn post_json(
         .await
         .map_err(|e| format!("{endpoint} 请求失败: {e}"))?;
     let status = resp.status();
-    let text = resp.text().await.map_err(|e| format!("{endpoint} 读取失败: {e}"))?;
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| format!("{endpoint} 读取失败: {e}"))?;
     if !status.is_success() {
-        return Err(format!("{endpoint} HTTP {status}: {}", truncate(&text, 200)));
+        return Err(format!(
+            "{endpoint} HTTP {status}: {}",
+            truncate(&text, 200)
+        ));
     }
     serde_json::from_str(&text).map_err(|e| format!("{endpoint} 响应解析失败: {e}"))
 }
@@ -339,9 +337,15 @@ async fn get_json(base_url: &str, endpoint: &str) -> Result<Value, String> {
         .await
         .map_err(|e| format!("GET {endpoint} 失败: {e}"))?;
     let status = resp.status();
-    let text = resp.text().await.map_err(|e| format!("{endpoint} 读取失败: {e}"))?;
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| format!("{endpoint} 读取失败: {e}"))?;
     if !status.is_success() {
-        return Err(format!("{endpoint} HTTP {status}: {}", truncate(&text, 200)));
+        return Err(format!(
+            "{endpoint} HTTP {status}: {}",
+            truncate(&text, 200)
+        ));
     }
     serde_json::from_str(&text).map_err(|e| format!("{endpoint} 响应解析失败: {e}"))
 }
@@ -380,7 +384,10 @@ pub fn strip_markdown(text: &str) -> String {
     let mut s = text.to_string();
     // 代码围栏标记与行内代码反引号
     while let Some(pos) = s.find("```") {
-        let end = s[pos + 3..].find('\n').map(|n| pos + 3 + n + 1).unwrap_or(s.len());
+        let end = s[pos + 3..]
+            .find('\n')
+            .map(|n| pos + 3 + n + 1)
+            .unwrap_or(s.len());
         s.replace_range(pos..end, "");
     }
     // 成对行内代码
@@ -463,7 +470,10 @@ fn new_client_id() -> String {
 // ── 登录 ──
 
 async fn fetch_qrcode(local_token: Option<&str>) -> Result<(String, String), String> {
-    let token_list: Vec<&str> = local_token.filter(|t| !t.trim().is_empty()).into_iter().collect();
+    let token_list: Vec<&str> = local_token
+        .filter(|t| !t.trim().is_empty())
+        .into_iter()
+        .collect();
     let body = serde_json::json!({ "local_token_list": token_list });
     let resp = post_json(
         DEFAULT_BASE_URL,
@@ -525,7 +535,10 @@ async fn login_task(session_qrcode: String) {
             }
         };
 
-        let status = resp.get("status").and_then(|v| v.as_str()).unwrap_or("wait");
+        let status = resp
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("wait");
         tracing::debug!("[WEIXIN] qrcode status={status}");
 
         match status {
@@ -613,16 +626,27 @@ async fn login_task(session_qrcode: String) {
                     .unwrap_or("")
                     .to_string();
                 if token.is_empty() || bot_id.is_empty() {
-                    set_login(LoginStatus::Failed, Some("登录失败：服务端未返回完整凭证".into()));
+                    set_login(
+                        LoginStatus::Failed,
+                        Some("登录失败：服务端未返回完整凭证".into()),
+                    );
                     return;
                 }
                 let mut cfg = load_config().unwrap_or_default();
                 cfg.token = token;
                 cfg.bot_id = bot_id;
-                if let Some(b) = resp.get("baseurl").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                if let Some(b) = resp
+                    .get("baseurl")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                {
                     cfg.base_url = b.to_string();
                 }
-                if let Some(u) = resp.get("ilink_user_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                if let Some(u) = resp
+                    .get("ilink_user_id")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                {
                     cfg.user_id = u.to_string();
                 }
                 cfg.saved_at = now_ms();
@@ -837,7 +861,8 @@ async fn poll_once(buf: &str) -> Result<String, String> {
             if let Ok(mut g) = runtime().inner.lock() {
                 g.paused_until_ms = until;
                 g.paused_token = Some(cfg.token.clone());
-                g.last_error = Some(format!("token 失效(errcode -14)，已冷却至 1 小时，请重新扫码登录"));
+                g.last_error =
+                    Some("token 失效(errcode -14)，已冷却至 1 小时，请重新扫码登录".to_string());
             }
             tracing::error!("[WEIXIN] token 失效(-14)，冷却 1 小时；重新扫码登录后自动恢复");
             return Ok(buf.to_string());
@@ -906,7 +931,10 @@ async fn poll_once(buf: &str) -> Result<String, String> {
                     last_text: truncate(text, 50).to_string(),
                 },
             );
-            tracing::info!("[WEIXIN] 配对更新 from={from} text=\"{}\"", truncate(text, 50));
+            tracing::info!(
+                "[WEIXIN] 配对更新 from={from} text=\"{}\"",
+                truncate(text, 50)
+            );
             changed = true;
         }
         if !new_buf.is_empty() {
@@ -951,7 +979,11 @@ async fn poll_loop() {
     let mut consecutive_failures: u32 = 0;
     tracing::info!(
         "[WEIXIN] 长轮询启动（{}）",
-        if buf.is_empty() { "无历史 buf" } else { "沿用历史 buf" }
+        if buf.is_empty() {
+            "无历史 buf"
+        } else {
+            "沿用历史 buf"
+        }
     );
 
     loop {
@@ -992,9 +1024,7 @@ async fn poll_loop() {
             }
             Err(e) => {
                 consecutive_failures += 1;
-                tracing::warn!(
-                    "[WEIXIN] getupdates 失败 ({consecutive_failures}/5): {e}"
-                );
+                tracing::warn!("[WEIXIN] getupdates 失败 ({consecutive_failures}/5): {e}");
                 if let Ok(mut g) = runtime().inner.lock() {
                     g.last_error = Some(truncate(&e, 200).to_string());
                 }
@@ -1055,7 +1085,10 @@ async fn handle_weixin_command(from: &str, sid: &str, content: &str) {
     }
     match crate::sidecar::write_to_sidecar(sid.to_string(), content.to_string()) {
         Ok(()) => {
-            tracing::info!("[WEIXIN] 微信答复已转发 ssid={sid} content=\"{}\"", truncate(content, 50));
+            tracing::info!(
+                "[WEIXIN] 微信答复已转发 ssid={sid} content=\"{}\"",
+                truncate(content, 50)
+            );
             // 合成 stdout 事件，让前端在对话里渲染这条来自微信的用户消息
             let payload = serde_json::json!({
                 "type": "user",
@@ -1145,7 +1178,9 @@ pub async fn send_text(to: Option<&str>, text: &str) -> Result<usize, String> {
                     .lock()
                     .map(|g| g.paused_until_ms.saturating_sub(now_ms()) / 60_000 + 1)
                     .unwrap_or(60);
-                return Err(format!("微信会话冷却中（token 失效），约 {min} 分钟后重试或重新扫码登录"));
+                return Err(format!(
+                    "微信会话冷却中（token 失效），约 {min} 分钟后重试或重新扫码登录"
+                ));
             }
         }
     }
@@ -1191,9 +1226,15 @@ pub async fn send_text(to: Option<&str>, text: &str) -> Result<usize, String> {
             .await
             .map_err(|e| format!("sendMessage 请求失败: {e}"))?;
         let status = resp.status();
-        let text = resp.text().await.map_err(|e| format!("sendMessage 读取失败: {e}"))?;
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| format!("sendMessage 读取失败: {e}"))?;
         if !status.is_success() {
-            return Err(format!("sendMessage HTTP {status}: {}", truncate(&text, 200)));
+            return Err(format!(
+                "sendMessage HTTP {status}: {}",
+                truncate(&text, 200)
+            ));
         }
         let v: Value =
             serde_json::from_str(&text).map_err(|e| format!("sendMessage 响应解析失败: {e}"))?;
@@ -1236,7 +1277,12 @@ pub fn status_view() -> StatusView {
         notify_enabled: cfg.notify_enabled,
         polling: g
             .as_ref()
-            .map(|g| g.poll_task.as_ref().map(|t| !t.is_finished()).unwrap_or(false))
+            .map(|g| {
+                g.poll_task
+                    .as_ref()
+                    .map(|t| !t.is_finished())
+                    .unwrap_or(false)
+            })
             .unwrap_or(false),
         paused_remaining_ms: g
             .as_ref()
@@ -1255,7 +1301,7 @@ pub fn status_view() -> StatusView {
                     last_text: p.last_text.clone(),
                 })
                 .collect();
-            list.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+            list.sort_by_key(|p| std::cmp::Reverse(p.updated_at));
             list
         },
     }

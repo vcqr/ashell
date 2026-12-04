@@ -15,7 +15,8 @@ pub async fn save_text_file(
     use tauri_plugin_dialog::DialogExt;
 
     let (tx, rx) = mpsc::channel::<Option<std::path::PathBuf>>();
-    let exts: Vec<String> = extensions.unwrap_or_else(|| ["txt", "log"].iter().map(|s| s.to_string()).collect());
+    let exts: Vec<String> =
+        extensions.unwrap_or_else(|| ["txt", "log"].iter().map(|s| s.to_string()).collect());
     let mut builder = app
         .dialog()
         .file()
@@ -67,12 +68,10 @@ pub async fn pick_private_key_file(app: tauri::AppHandle) -> Result<Option<Strin
     use tauri_plugin_dialog::DialogExt;
 
     let (tx, rx) = mpsc::channel::<Option<std::path::PathBuf>>();
-    app.dialog()
-        .file()
-        .pick_file(move |path| {
-            let pb = path.and_then(|p| p.into_path().ok());
-            let _ = tx.send(pb);
-        });
+    app.dialog().file().pick_file(move |path| {
+        let pb = path.and_then(|p| p.into_path().ok());
+        let _ = tx.send(pb);
+    });
     let chosen = rx
         .recv()
         .map_err(|e| format!("dialog channel closed: {e}"))?;
@@ -100,8 +99,8 @@ pub async fn open_text_file(app: tauri::AppHandle) -> Result<Option<String>, Str
     let Some(path) = chosen else {
         return Ok(None);
     };
-    let content = std::fs::read_to_string(&path)
-        .map_err(|e| format!("read {}: {e}", path.display()))?;
+    let content =
+        std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
     Ok(Some(content))
 }
 
@@ -161,7 +160,7 @@ pub async fn read_pasteboard_session_file() -> Result<Option<String>, String> {
 
     let pb = NSPasteboard::generalPasteboard();
     let ty = unsafe { NSPasteboardTypeFileURL };
-    let data = pb.dataForType(&ty);
+    let data = pb.dataForType(ty);
     let Some(data) = data else {
         return Ok(None);
     };

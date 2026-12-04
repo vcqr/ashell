@@ -6,9 +6,9 @@ use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use pbkdf2::pbkdf2_hmac;
 use rand::RngExt;
-use serde::{Deserialize, Serialize};
 use s3::creds::Credentials;
 use s3::{Bucket, Region};
+use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use sqlx::{Column, Row, TypeInfo};
 
@@ -84,7 +84,7 @@ pub struct BackupItem {
     pub size: u64,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Default)]
 struct Manifest {
     backups: Vec<ManifestEntry>,
 }
@@ -94,14 +94,6 @@ struct ManifestEntry {
     key: String,
     timestamp: String,
     size: u64,
-}
-
-impl Default for Manifest {
-    fn default() -> Self {
-        Self {
-            backups: Vec::new(),
-        }
-    }
 }
 
 // ── Password-based encryption ──
@@ -130,8 +122,8 @@ fn encrypt_with_password(plaintext: &str, password: &str) -> AppResult<String> {
 
     Ok(serde_json::json!({
         "v": 1,
-        "salt": B64.encode(&salt),
-        "nonce": B64.encode(&nonce_bytes),
+        "salt": B64.encode(salt),
+        "nonce": B64.encode(nonce_bytes),
         "data": B64.encode(&ciphertext),
     })
     .to_string())
@@ -146,20 +138,10 @@ fn decrypt_with_password(encrypted: &str, password: &str) -> AppResult<String> {
         .decode(wrapper.get("salt").and_then(|v| v.as_str()).unwrap_or(""))
         .map_err(|e| AppError::Internal(format!("decode salt: {e}")))?;
     let nonce_bytes = B64
-        .decode(
-            wrapper
-                .get("nonce")
-                .and_then(|v| v.as_str())
-                .unwrap_or(""),
-        )
+        .decode(wrapper.get("nonce").and_then(|v| v.as_str()).unwrap_or(""))
         .map_err(|e| AppError::Internal(format!("decode nonce: {e}")))?;
     let ciphertext = B64
-        .decode(
-            wrapper
-                .get("data")
-                .and_then(|v| v.as_str())
-                .unwrap_or(""),
-        )
+        .decode(wrapper.get("data").and_then(|v| v.as_str()).unwrap_or(""))
         .map_err(|e| AppError::Internal(format!("decode ciphertext: {e}")))?;
 
     let key = derive_key(password, &salt);
@@ -250,15 +232,14 @@ pub fn load_config() -> AppResult<BackupConfig> {
         return Ok(BackupConfig::default());
     }
     let raw = std::fs::read_to_string(&path)?;
-    let cfg: BackupConfig = serde_json::from_str(&raw)
-        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let cfg: BackupConfig =
+        serde_json::from_str(&raw).map_err(|e| AppError::Internal(e.to_string()))?;
     Ok(cfg)
 }
 
 pub fn save_config(cfg: &BackupConfig) -> AppResult<()> {
     let path = config_path()?;
-    let json = serde_json::to_string_pretty(cfg)
-        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let json = serde_json::to_string_pretty(cfg).map_err(|e| AppError::Internal(e.to_string()))?;
     std::fs::write(&path, json)?;
     Ok(())
 }
@@ -357,7 +338,9 @@ async fn create_storage(
                 .sftp
                 .as_ref()
                 .ok_or_else(|| AppError::Internal("sftp is not configured".into()))?;
-            Ok(Storage::Sftp(SftpStorage::connect(pool, crypto_key, sftp).await?))
+            Ok(Storage::Sftp(
+                SftpStorage::connect(pool, crypto_key, sftp).await?,
+            ))
         }
         _ => Ok(Storage::S3(create_bucket(cfg)?)),
     }
@@ -410,8 +393,8 @@ fn create_bucket(cfg: &BackupConfig) -> AppResult<Box<Bucket>> {
         .with_path_style();
     // rust-s3 内部客户端不读 OS 级代理设置，按代理设置显式注入
     if let crate::proxy::EffectiveProxy::Proxy { url, no_proxy } = crate::proxy::effective() {
-        let mut proxy = reqwest::Proxy::all(&url)
-            .map_err(|e| AppError::Internal(format!("proxy url: {e}")))?;
+        let mut proxy =
+            reqwest::Proxy::all(&url).map_err(|e| AppError::Internal(format!("proxy url: {e}")))?;
         proxy = proxy.no_proxy(reqwest::NoProxy::from_string(&no_proxy));
         bucket = Box::new(
             bucket
@@ -446,8 +429,7 @@ async fn save_manifest(
     manifest: &Manifest,
 ) -> AppResult<()> {
     let key = manifest_key(cfg, backend);
-    let json = serde_json::to_vec(manifest)
-        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let json = serde_json::to_vec(manifest).map_err(|e| AppError::Internal(e.to_string()))?;
     storage.put(&key, &json).await
 }
 
@@ -461,7 +443,9 @@ pub async fn test_connection(
         && backend != "sftp"
         && (cfg.bucket.is_empty() || cfg.access_key.is_empty())
     {
-        return Err(AppError::Internal("bucket and access key are required".into()));
+        return Err(AppError::Internal(
+            "bucket and access key are required".into(),
+        ));
     }
     let storage = create_storage(pool, crypto_key, cfg, backend).await?;
     // manifest 文件 GET 得到 200（已有备份）或 404（尚无备份）均视为可达
@@ -502,10 +486,8 @@ async fn dump_table(pool: &DbPool, table: &str) -> AppResult<Vec<serde_json::Val
                 }
                 "REAL" => {
                     let v: Option<f64> = row.try_get(name).unwrap_or(None);
-                    v.and_then(|n| {
-                        serde_json::Number::from_f64(n).map(serde_json::Value::Number)
-                    })
-                    .unwrap_or(serde_json::Value::Null)
+                    v.and_then(|n| serde_json::Number::from_f64(n).map(serde_json::Value::Number))
+                        .unwrap_or(serde_json::Value::Null)
                 }
                 _ => {
                     if let Ok(v) = row.try_get::<Option<String>, _>(name) {
@@ -640,8 +622,8 @@ pub async fn create_backup(
         data,
     };
 
-    let json = serde_json::to_string_pretty(&backup)
-        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let json =
+        serde_json::to_string_pretty(&backup).map_err(|e| AppError::Internal(e.to_string()))?;
     let encrypted = encrypt_with_password(&json, &password)?;
     let key = format!(
         "{}ashell-backup-{}.json",
@@ -695,8 +677,8 @@ pub async fn export_backup(
         data,
     };
 
-    let json = serde_json::to_string_pretty(&backup)
-        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let json =
+        serde_json::to_string_pretty(&backup).map_err(|e| AppError::Internal(e.to_string()))?;
     encrypt_with_password(&json, &password)
 }
 
@@ -708,16 +690,13 @@ pub async fn list_backups(
 ) -> AppResult<Vec<BackupItem>> {
     match backend {
         "webdav" => {
-            let unconfigured = cfg
-                .webdav
-                .as_ref()
-                .map_or(true, |w| w.url.trim().is_empty());
+            let unconfigured = cfg.webdav.as_ref().is_none_or(|w| w.url.trim().is_empty());
             if unconfigured {
                 return Ok(Vec::new());
             }
         }
         "sftp" => {
-            let unconfigured = cfg.sftp.as_ref().map_or(true, |s| s.host_id <= 0);
+            let unconfigured = cfg.sftp.as_ref().is_none_or(|s| s.host_id <= 0);
             if unconfigured {
                 return Ok(Vec::new());
             }
@@ -786,12 +765,11 @@ pub async fn restore_backup(
     if fetched.is_err() {
         storage.shutdown().await;
     }
-    let bytes = fetched?
-        .ok_or_else(|| AppError::Internal("backup not found".into()))?;
+    let bytes = fetched?.ok_or_else(|| AppError::Internal("backup not found".into()))?;
     storage.shutdown().await;
 
-    let encrypted = String::from_utf8(bytes)
-        .map_err(|e| AppError::Internal(format!("utf8: {e}")))?;
+    let encrypted =
+        String::from_utf8(bytes).map_err(|e| AppError::Internal(format!("utf8: {e}")))?;
     let json = decrypt_with_password(&encrypted, password)?;
 
     let mut backup: BackupFile = serde_json::from_str(&json)
@@ -947,11 +925,10 @@ mod tests {
 
         // 业务数据完整
         assert_eq!(host_count(&pool_b).await, 1);
-        let group_name: String =
-            sqlx::query_scalar("SELECT name FROM groups WHERE parent_id = 0")
-                .fetch_one(&pool_b)
-                .await
-                .unwrap();
+        let group_name: String = sqlx::query_scalar("SELECT name FROM groups WHERE parent_id = 0")
+            .fetch_one(&pool_b)
+            .await
+            .unwrap();
         assert_eq!(group_name, "prod");
 
         // 凭证已用库 B 的密钥重新加密，且能解回原文
@@ -1049,11 +1026,9 @@ mod tests {
         let tampered: String = chars.into_iter().collect();
 
         let pool_b = setup_db(&dir.path().join("b.db")).await;
-        assert!(
-            import_backup(&pool_b, &crypto_key_a(), &tampered, "pw")
-                .await
-                .is_err()
-        );
+        assert!(import_backup(&pool_b, &crypto_key_a(), &tampered, "pw")
+            .await
+            .is_err());
 
         pool.close().await;
         pool_b.close().await;

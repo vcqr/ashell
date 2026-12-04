@@ -77,6 +77,13 @@ impl AppCtx {
     }
 }
 
+#[cfg(feature = "desktop")]
+impl Default for AppCtx {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// 前端通过 invoke("get_api_info") 取得 API 地址与 Token
 #[cfg(feature = "desktop")]
 #[tauri::command]
@@ -236,7 +243,7 @@ fn reattach_console_for_logging() {
         CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
     use windows_sys::Win32::System::Console::{
-        AttachConsole, ATTACH_PARENT_PROCESS, GetStdHandle, SetStdHandle, STD_ERROR_HANDLE,
+        AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE,
         STD_OUTPUT_HANDLE,
     };
     unsafe {

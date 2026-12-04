@@ -471,7 +471,9 @@ fn cpu_pct_between(prev: CpuTicks, cur: CpuTicks, dt_secs: f64) -> Option<f32> {
     }
     let d_total = cur.total - prev.total;
     let d_idle = cur.idle.saturating_sub(prev.idle).min(d_total);
-    Some(clamp_pct((d_total - d_idle) as f32 / d_total as f32 * 100.0))
+    Some(clamp_pct(
+        (d_total - d_idle) as f32 / d_total as f32 * 100.0,
+    ))
 }
 
 /// 解析 /proc/stat 首行：`cpu  user nice system idle iowait irq softirq steal ...`
@@ -497,8 +499,7 @@ fn parse_cpu_stat(lines: &[&str]) -> Option<CpuTicks> {
 /// 解析脚本输出。cpu_percent 置 0 占位，由 collect 用相邻两次 /proc/stat
 /// 采样差分回填；同时把本次采样带出去。
 fn parse(text: &str) -> (SysInfo, Option<CpuTicks>) {
-    let mut sections: std::collections::HashMap<&str, Vec<&str>> =
-        std::collections::HashMap::new();
+    let mut sections: std::collections::HashMap<&str, Vec<&str>> = std::collections::HashMap::new();
     let mut current: Option<&str> = None;
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("===SECTION:") {
@@ -682,7 +683,8 @@ fn attach_disk_models(disks: &mut [DiskUsage], models: Vec<(String, String)>) {
                 || devname.starts_with(&format!("{}p", kv.0))
                 || (devname.starts_with(&kv.0)
                     && !kv.0.starts_with("nvme")
-                    && !kv.0
+                    && !kv
+                        .0
                         .chars()
                         .last()
                         .map(|c| c.is_ascii_digit())
@@ -804,12 +806,10 @@ fn parse_gpus(lines: &[&str]) -> Vec<GpuInfo> {
         };
         let u64_of = |s: &str| -> u64 { s.trim().parse::<u64>().unwrap_or(0) };
         // 扩展字段：解析失败（[N/A] / 空）返回 None，而不是降级成 0
-        let opt_f32 = |i: usize| -> Option<f32> {
-            cols.get(i).and_then(|s| s.trim().parse::<f32>().ok())
-        };
-        let opt_u32 = |i: usize| -> Option<u32> {
-            cols.get(i).and_then(|s| s.trim().parse::<u32>().ok())
-        };
+        let opt_f32 =
+            |i: usize| -> Option<f32> { cols.get(i).and_then(|s| s.trim().parse::<f32>().ok()) };
+        let opt_u32 =
+            |i: usize| -> Option<u32> { cols.get(i).and_then(|s| s.trim().parse::<u32>().ok()) };
         let gpu = match cols[0] {
             "NV" => {
                 let temp = f32_of(cols[5]);
@@ -888,7 +888,11 @@ fn parse_pcie_line(l: &str) -> Option<String> {
         return None;
     }
     let num_of = |s: &str| -> Option<u32> {
-        let digits: String = s.trim().chars().skip_while(|c| !c.is_ascii_digit()).collect();
+        let digits: String = s
+            .trim()
+            .chars()
+            .skip_while(|c| !c.is_ascii_digit())
+            .collect();
         digits.parse::<u32>().ok()
     };
     let gen = num_of(cols[1])?;
@@ -984,13 +988,9 @@ fn ascend_table_line(
                 .and_then(|s| s.parse::<f32>().ok())
                 .unwrap_or(0.0);
             // 取最后一个 used / total 对：多芯片卡上即 HBM 显存
-            let (mem_used, mem_total) = mem_pairs(&tokens)
-                .last()
-                .copied()
-                .unwrap_or((0, 0));
-            let (name, temp_c, npu_index, power_watts, health) = pending
-                .pop()
-                .unwrap_or_else(|| {
+            let (mem_used, mem_total) = mem_pairs(&tokens).last().copied().unwrap_or((0, 0));
+            let (name, temp_c, npu_index, power_watts, health) =
+                pending.pop().unwrap_or_else(|| {
                     (
                         "Ascend NPU".to_string(),
                         0.0,
@@ -1013,7 +1013,11 @@ fn ascend_table_line(
                 fan_rpm: None,
                 perf_state: None,
                 pcie: None,
-                health: if health.is_empty() { None } else { Some(health) },
+                health: if health.is_empty() {
+                    None
+                } else {
+                    Some(health)
+                },
             })
         }
         None => {
@@ -1036,14 +1040,11 @@ fn ascend_table_line(
 }
 
 fn clamp_pct(v: f32) -> f32 {
-    if !v.is_finite() {
+    // NaN / inf 与负值一律归 0：f32::clamp 会把 NaN 原样返回，不能直接用
+    if !v.is_finite() || v < 0.0 {
         0.0
-    } else if v < 0.0 {
-        0.0
-    } else if v > 100.0 {
-        100.0
     } else {
-        v
+        v.min(100.0)
     }
 }
 
@@ -1238,8 +1239,7 @@ fn parse_top_proc(
         .unwrap_or(100) as f32;
 
     // uid -> name
-    let mut uid_map: std::collections::HashMap<&str, &str> =
-        std::collections::HashMap::new();
+    let mut uid_map: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
     for l in passwd_lines {
         let mut it = l.split_whitespace();
         if let (Some(uid), Some(name)) = (it.next(), it.next()) {
@@ -1346,8 +1346,8 @@ mod tests {
             "HW\tnvme\tComposite\t38500",
             "HW\tnvme\t\t41000", // 无 label 时回退 hwmon 名
             "SD\tsda\t34",
-            "SD\tsdb\t0",       // 无效读数过滤
-            "TZ\tbroken\tabc",  // 解析失败跳过
+            "SD\tsdb\t0",      // 无效读数过滤
+            "TZ\tbroken\tabc", // 解析失败跳过
         ];
         let temps = parse_temps(&lines);
         let labels: Vec<&str> = temps.iter().map(|t| t.label.as_str()).collect();
@@ -1501,7 +1501,9 @@ mod tests {
     #[test]
     fn test_parse_gpus_am_extended_fields() {
         // 扩展 10 列：name busy used total temp fan% rpm power limit
-        let lines = vec!["AM\tAMD Radeon RX 7900\t33\t4294967296\t17179869184\t45000\t55\t1200\t168.5\t290"];
+        let lines = vec![
+            "AM\tAMD Radeon RX 7900\t33\t4294967296\t17179869184\t45000\t55\t1200\t168.5\t290",
+        ];
         let gpus = parse_gpus(&lines);
         assert_eq!(gpus.len(), 1);
         assert_eq!(gpus[0].fan_percent, Some(55.0));
@@ -1552,9 +1554,11 @@ mod tests2 {
     #[test]
     fn test_parse_cpu_stat() {
         // user nice sys idle iowait irq softirq steal + guest*2（guest 已计入 user，不计入 total）
-        let t =
-            parse_cpu_stat(&["cpu  100 10 200 600 40 5 5 5 3 3", "cpu0 50 5 100 300 20 2 2 2"])
-                .unwrap();
+        let t = parse_cpu_stat(&[
+            "cpu  100 10 200 600 40 5 5 5 3 3",
+            "cpu0 50 5 100 300 20 2 2 2",
+        ])
+        .unwrap();
         assert_eq!(t.total, 100 + 10 + 200 + 600 + 40 + 5 + 5 + 5);
         assert_eq!(t.idle, 600 + 40);
         // 单核行不参与；字段不足（缺 idle）丢弃
@@ -1726,9 +1730,15 @@ Apple M4
         // procps 路径解析 ps：表头跳过，comm 含完整路径
         assert_eq!(info.top_cpu.len(), 2);
         assert!(info.top_cpu.iter().any(|p| p.pid == 1));
-        assert!(info.top_mem.iter().any(|p| p.command == "/usr/libexec/logd"));
+        assert!(info
+            .top_mem
+            .iter()
+            .any(|p| p.command == "/usr/libexec/logd"));
         // 差分：两帧 total 增 1000、idle 增 222 → busy ≈ 77.8%
-        let prev = CpuTicks { total: 11221, idle: 2000 };
+        let prev = CpuTicks {
+            total: 11221,
+            idle: 2000,
+        };
         assert!((cpu_pct_between(prev, t, 1.5).unwrap() - 77.8).abs() < 0.1);
     }
 }

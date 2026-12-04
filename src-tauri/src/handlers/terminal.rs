@@ -173,11 +173,7 @@ const MAX_AUTH_ATTEMPTS: u32 = 5;
 
 /// 下发致命错误帧。`code` 是可选的错误分类码（如 connect_refused），
 /// 前端据此映射 i18n 文案做全局提示；无码时展示原始 message。
-async fn send_fatal(
-    ws_tx: &mut SplitSink<WebSocket, Message>,
-    message: &str,
-    code: Option<&str>,
-) {
+async fn send_fatal(ws_tx: &mut SplitSink<WebSocket, Message>, message: &str, code: Option<&str>) {
     let mut payload = serde_json::json!({ "kind": "fatal", "message": message });
     if let Some(code) = code {
         payload["code"] = serde_json::json!(code);
@@ -567,7 +563,11 @@ const ASHELL_RC_ZSH: &str = concat!(
 fn telemetry_line_bash(cwd_report: bool) -> String {
     format!(
         " printf '\\033[1A\\033[2K\\r'; {rc}; PROMPT_COMMAND=\"__arc;$PROMPT_COMMAND\"\n",
-        rc = if cwd_report { ASHELL_RC_BASH_CWD } else { ASHELL_RC_BASH },
+        rc = if cwd_report {
+            ASHELL_RC_BASH_CWD
+        } else {
+            ASHELL_RC_BASH
+        },
     )
 }
 
@@ -576,7 +576,11 @@ fn telemetry_line_bash(cwd_report: bool) -> String {
 fn telemetry_line_zsh(cwd_report: bool) -> String {
     format!(
         " printf '\\033[1A\\033[2K\\r'; {rc}; precmd_functions=(__arc $precmd_functions)\n",
-        rc = if cwd_report { ASHELL_RC_ZSH_CWD } else { ASHELL_RC_ZSH },
+        rc = if cwd_report {
+            ASHELL_RC_ZSH_CWD
+        } else {
+            ASHELL_RC_ZSH
+        },
     )
 }
 
@@ -683,7 +687,10 @@ fn resolve_completion(
             Some(telemetry_line_bash(cwd_report)),
             ssh_svc::CompletionMode::Hooked,
         )
-    } else if matches!(base, "sh" | "dash" | "ash" | "ksh" | "mksh" | "lksh" | "yash") {
+    } else if matches!(
+        base,
+        "sh" | "dash" | "ash" | "ksh" | "mksh" | "lksh" | "yash"
+    ) {
         (None, ssh_svc::CompletionMode::Marker)
     } else {
         (None, ssh_svc::CompletionMode::None)
@@ -729,9 +736,14 @@ struct CwdEchoStripper {
 
 enum FindEcho {
     /// 完整命中：[start, end) 为含回显及其回车的待剥区间
-    Complete { start: usize, end: usize },
+    Complete {
+        start: usize,
+        end: usize,
+    },
     /// 锁定前缀但目标未走完（分块边界）：从 start 起扣留待续
-    Partial { start: usize },
+    Partial {
+        start: usize,
+    },
     None,
 }
 
@@ -921,7 +933,7 @@ impl CwdEchoStripper {
         let max = buf.len().min(target.len() - 1).min(40);
         (2..=max)
             .rev()
-            .find(|&l| &buf[buf.len() - l..] == &target[..l])
+            .find(|&l| buf[buf.len() - l..] == target[..l])
             .unwrap_or(0)
     }
 }
@@ -1135,8 +1147,7 @@ fn last_input_requests_elevation(input_buf: &[u8]) -> bool {
 /// root:` 的瞬间，输出末行与输入末行（同一文本）都以冒号结尾；真实
 /// 密码提示出现时，输入末行是已回车的完整命令，不以冒号结尾。
 fn input_line_echoes_colon(input_buf: &[u8]) -> bool {
-    last_input_line(input_buf)
-        .is_some_and(|line| line.ends_with(':') || line.ends_with('：'))
+    last_input_line(input_buf).is_some_and(|line| line.ends_with(':') || line.ends_with('：'))
 }
 
 /// 判断输出尾部是否像 sudo/doas 密码提示。
@@ -1158,6 +1169,7 @@ fn input_line_echoes_colon(input_buf: &[u8]) -> bool {
 ///   密码，隔着内容的是别家在要密码）
 /// - 正在键入的命令回显不命中
 /// - 裸提示整行恰为 `password:`；短提示 ≤24 字符且含字母数字
+///
 /// sudo 提示是否命中（弱置信也算命中）。分层见 [`detect_sudo_prompt_tier`]。
 /// 仅测试与误报探针使用（scripts/sudo-fp-probe.sh 按名抽取），正式构建不编译。
 #[cfg(test)]
@@ -1201,9 +1213,7 @@ fn detect_sudo_prompt_tier(output_buf: &[u8], input_buf: &[u8]) -> Option<bool> 
     }
     let text = sanitize_prompt_text(output_buf);
     let tail = tail_chars(&text, 320);
-    let normalized = tail
-        .trim_end_matches(|c| c == '\n' || c == '\r' || c == ' ')
-        .to_lowercase();
+    let normalized = tail.trim_end_matches(['\n', '\r', ' ']).to_lowercase();
     if normalized.is_empty() {
         return None;
     }
@@ -1307,7 +1317,12 @@ async fn run_terminal(
         {
             Ok(h) => h,
             Err(e) => {
-                send_fatal(&mut ws_tx, &format!("加载主机配置失败: {e}"), Some("load_host")).await;
+                send_fatal(
+                    &mut ws_tx,
+                    &format!("加载主机配置失败: {e}"),
+                    Some("load_host"),
+                )
+                .await;
                 anyhow::bail!("load host: {e}");
             }
         };
@@ -1393,8 +1408,7 @@ async fn run_terminal(
                 }
             }
         };
-        match connect_result
-        {
+        match connect_result {
             Ok(s) => break Arc::new(s),
             Err(AppError::HostKeyVerify {
                 host_id: failed_id,
@@ -1433,7 +1447,12 @@ async fn run_terminal(
                         // 信任写库后继续循环重试建连
                     }
                     _ => {
-                        send_fatal(&mut ws_tx, "主机密钥未被信任，连接已取消", Some("hostkey_rejected")).await;
+                        send_fatal(
+                            &mut ws_tx,
+                            "主机密钥未被信任，连接已取消",
+                            Some("hostkey_rejected"),
+                        )
+                        .await;
                         anyhow::bail!("host key rejected for {label}");
                     }
                 }
@@ -1441,7 +1460,12 @@ async fn run_terminal(
             Err(AppError::AuthFailed { host_id: failed_id }) => {
                 attempts += 1;
                 if attempts >= MAX_AUTH_ATTEMPTS {
-                    send_fatal(&mut ws_tx, "多次认证失败，已停止重试", Some("auth_exhausted")).await;
+                    send_fatal(
+                        &mut ws_tx,
+                        "多次认证失败，已停止重试",
+                        Some("auth_exhausted"),
+                    )
+                    .await;
                     anyhow::bail!("ssh auth failed after {attempts} attempts");
                 }
                 let is_jump = jump_host.as_ref().is_some_and(|j| j.id == failed_id);
@@ -1485,7 +1509,12 @@ async fn run_terminal(
             }) => {
                 attempts += 1;
                 if attempts >= MAX_AUTH_ATTEMPTS {
-                    send_fatal(&mut ws_tx, "多次认证失败，已停止重试", Some("auth_exhausted")).await;
+                    send_fatal(
+                        &mut ws_tx,
+                        "多次认证失败，已停止重试",
+                        Some("auth_exhausted"),
+                    )
+                    .await;
                     anyhow::bail!("ssh keyboard-interactive failed after {attempts} attempts");
                 }
                 let is_jump = jump_host.as_ref().is_some_and(|j| j.id == failed_id);
@@ -1526,7 +1555,12 @@ async fn run_terminal(
             Err(AppError::KeyPassphraseRequired { host_id: failed_id }) => {
                 attempts += 1;
                 if attempts >= MAX_AUTH_ATTEMPTS {
-                    send_fatal(&mut ws_tx, "多次认证失败，已停止重试", Some("auth_exhausted")).await;
+                    send_fatal(
+                        &mut ws_tx,
+                        "多次认证失败，已停止重试",
+                        Some("auth_exhausted"),
+                    )
+                    .await;
                     anyhow::bail!("ssh key passphrase failed after {attempts} attempts");
                 }
                 let is_jump = jump_host.as_ref().is_some_and(|j| j.id == failed_id);
@@ -1553,9 +1587,7 @@ async fn run_terminal(
                             )
                             .await
                             {
-                                log::warn!(
-                                    "save updated key passphrase for host {failed_id}: {e}"
-                                );
+                                log::warn!("save updated key passphrase for host {failed_id}: {e}");
                             }
                         }
                         target.key_passphrase = Some(passphrase);
@@ -2309,7 +2341,10 @@ mod tests {
     /// 指定的纯符号提示也不认——提示行至少要含字母数字。
     #[test]
     fn bare_colon_line_is_not_a_prompt() {
-        assert!(!detect_sudo_password_prompt(b":", b"sudo vim /etc/hosts\r:"));
+        assert!(!detect_sudo_password_prompt(
+            b":",
+            b"sudo vim /etc/hosts\r:"
+        ));
         assert!(!detect_sudo_password_prompt(b": ", b"sudo -p ':' id\r"));
     }
 
@@ -2416,10 +2451,7 @@ mod tests {
     #[test]
     fn sudo_as_argument_is_not_elevation() {
         let output = b"Password: ";
-        assert!(!detect_sudo_password_prompt(
-            output,
-            b"grep sudo /etc/x\r"
-        ));
+        assert!(!detect_sudo_password_prompt(output, b"grep sudo /etc/x\r"));
         assert!(!detect_sudo_password_prompt(output, b"ssh host sudo\r"));
         assert!(!detect_sudo_password_prompt(
             b"root@web:~# sudo docker login\r\nLogin with your Docker ID...\r\nPassword: ",
@@ -2437,7 +2469,10 @@ mod tests {
     /// 命令佐证。
     #[test]
     fn anchored_official_prompts_still_fire() {
-        assert!(detect_sudo_password_prompt(b"[sudo] password for user: ", b""));
+        assert!(detect_sudo_password_prompt(
+            b"[sudo] password for user: ",
+            b""
+        ));
         assert!(detect_sudo_password_prompt(
             "[sudo] user 的密码：".as_bytes(),
             b""
@@ -2469,10 +2504,7 @@ mod tests {
         ));
         // 紧邻回显的裸 Password:（macOS 默认样式 / sudo su -）→ 强置信
         assert!(matches!(
-            detect_sudo_prompt_tier(
-                b"root@web:~# sudo su -\r\nPassword: ",
-                b"sudo su -\r"
-            ),
+            detect_sudo_prompt_tier(b"root@web:~# sudo su -\r\nPassword: ", b"sudo su -\r"),
             Some(true)
         ));
         // doas 锚定 + 提权佐证 → 强置信
@@ -2582,7 +2614,7 @@ mod tests {
         let mut s = CwdEchoStripper::new(target);
         // 无关输出立即转发：只有尾部像半截回显开头时才扣留
         assert_eq!(s.feed(b"abc"), b"abc".to_vec());
-        assert_eq!(s.feed(&vec![b'x'; 100]), vec![b'x'; 100]);
+        assert_eq!(s.feed(&[b'x'; 100]), vec![b'x'; 100]);
     }
 
     #[test]
@@ -2768,7 +2800,7 @@ mod tests {
         let out = f.feed(&stream);
         // 兜帽吃掉 SWALLOW_SLACK 个 x 后放弃，其余原样转发
         assert_eq!(out.len(), 8 + off + min_tail + 50);
-        assert!(out.ends_with(&vec![b'x'; 50]));
+        assert!(out.ends_with(&[b'x'; 50]));
     }
 
     #[test]
@@ -2886,7 +2918,9 @@ fn parse_completion_at(b: &[u8], pos: usize) -> Option<(u32, usize)> {
     let mut code: u32 = 0;
     let mut digits = 0;
     while i < rest.len() && rest[i].is_ascii_digit() {
-        code = code.saturating_mul(10).saturating_add((rest[i] - b'0') as u32);
+        code = code
+            .saturating_mul(10)
+            .saturating_add((rest[i] - b'0') as u32);
         digits += 1;
         i += 1;
         if digits > 3 {
@@ -2955,7 +2989,11 @@ pub async fn send_handler(
     };
     // 完成事件数预期：钩子模式 = 注入行数（每行执行完各出一次提示符/钩子）；
     // 标记模式 = 1（上报后缀/上报行只发一次事件）
-    let expected = if hooked { body.matches('\n').count().max(1) } else { 1 };
+    let expected = if hooked {
+        body.matches('\n').count().max(1)
+    } else {
+        1
+    };
     // 注入的命令会被终端回显：武装剥离器在收集副本中移除（终端显示不受
     // 影响；marker 后缀已由中继层剥离，此处目标为原始命令行）
     let mut echo_stripper = CwdEchoStripper::new(body.trim_end_matches('\n'));
@@ -3141,7 +3179,13 @@ mod send_tests {
 
     #[test]
     fn resolve_completion_posix_sh_family_marker() {
-        for sh in ["/bin/sh", "/usr/bin/dash", "/bin/ash", "/bin/ksh", "/bin/mksh"] {
+        for sh in [
+            "/bin/sh",
+            "/usr/bin/dash",
+            "/bin/ash",
+            "/bin/ksh",
+            "/bin/mksh",
+        ] {
             let (line, mode) = resolve_completion(sh, "", false);
             assert_eq!(mode, ssh_svc::CompletionMode::Marker, "shell={sh}");
             assert!(line.is_none());

@@ -12,7 +12,7 @@
 //! - POST /api/ai/detect-claude-path  探测本机 claude CLI（原 detect_claude_path 命令）
 //! - POST /api/ai/fetch-models    从供应商 API 拉取模型列表（原 fetch_models 命令）
 //! - POST /api/keys/upload        上传私钥文件到 ~/.ashell/keys/ 并返回服务端路径
-//!                                （Web 端浏览器拿不到本地绝对路径，改为传内容）
+//!   （Web 端浏览器拿不到本地绝对路径，改为传内容）
 
 use axum::body::Body;
 use axum::http::header;
@@ -50,7 +50,9 @@ pub async fn wallpaper_clear() -> AppResult<axum::response::Response> {
 }
 
 /// multipart 上传设置壁纸；字段名 file，文件名扩展名决定格式
-pub async fn wallpaper_set(mut multipart: Multipart) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
+pub async fn wallpaper_set(
+    mut multipart: Multipart,
+) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
     let mut saved: Option<String> = None;
     while let Some(mut field) = multipart
         .next_field()
@@ -92,7 +94,10 @@ pub async fn wallpaper_file() -> AppResult<axum::response::Response> {
     };
     let bytes = tokio::fs::read(&path).await?;
     Ok((
-        [(header::CONTENT_TYPE, mime), (header::CACHE_CONTROL, "no-cache")],
+        [
+            (header::CONTENT_TYPE, mime),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
         Body::from(bytes),
     )
         .into_response())
@@ -146,7 +151,9 @@ pub async fn ai_fetch_models(
 /// 上传私钥文件内容，写入 ~/.ashell/keys/<timestamp>-<filename>（0600），
 /// 返回服务端绝对路径供主机配置 private_key_path 使用。
 /// 仅允许上传，不提供读取接口——路径只进不出，避免被当作任意文件下载通道。
-pub async fn key_upload(mut multipart: Multipart) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
+pub async fn key_upload(
+    mut multipart: Multipart,
+) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
     let mut saved: Option<String> = None;
     while let Some(mut field) = multipart
         .next_field()
@@ -163,7 +170,11 @@ pub async fn key_upload(mut multipart: Multipart) -> AppResult<Json<ApiResponse<
             .to_string();
         let data = read_field_bytes(&mut field).await?;
         let dir = keys_dir()?;
-        let dest = dir.join(format!("{}-{}", chrono::Utc::now().timestamp_millis(), safe_name));
+        let dest = dir.join(format!(
+            "{}-{}",
+            chrono::Utc::now().timestamp_millis(),
+            safe_name
+        ));
         std::fs::write(&dest, &data).map_err(|e| AppError::Internal(format!("write key: {e}")))?;
         #[cfg(unix)]
         {
@@ -190,7 +201,7 @@ fn keys_dir() -> AppResult<std::path::PathBuf> {
 }
 
 /// 把 multipart field 的内容读成字节（16MB 上限，壁纸/私钥场景足够）
-async fn read_field_bytes<'a>(field: &'a mut Field) -> AppResult<Vec<u8>> {
+async fn read_field_bytes(field: &mut Field) -> AppResult<Vec<u8>> {
     let mut out: Vec<u8> = Vec::new();
     loop {
         match field.chunk().await {
@@ -208,4 +219,3 @@ async fn read_field_bytes<'a>(field: &'a mut Field) -> AppResult<Vec<u8>> {
     }
     Ok(out)
 }
-
