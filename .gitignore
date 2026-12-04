@@ -25,6 +25,7 @@ dist-ssr
 
 .qwen/
 .claude/
+.zcode/
 QWEN.md
 demo/
 
