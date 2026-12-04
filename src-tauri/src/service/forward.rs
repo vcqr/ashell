@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use once_cell::sync::Lazy;
@@ -82,14 +82,19 @@ struct ForwardEntry {
 }
 
 pub struct ForwardManager {
-    sid: String,
+    owner: u64,
+    /// 永远使用创建本代 manager 时的 Session，清理期间绝不按 sid 取新代。
+    session: Arc<ssh_svc::Session>,
+    closing: AtomicBool,
     inner: RwLock<HashMap<String, ForwardEntry>>,
 }
 
 impl ForwardManager {
-    fn new(sid: String) -> Self {
+    fn new(owner: u64, session: Arc<ssh_svc::Session>) -> Self {
         Self {
-            sid,
+            owner,
+            session,
+            closing: AtomicBool::new(false),
             inner: RwLock::new(HashMap::new()),
         }
     }
@@ -107,37 +112,64 @@ impl ForwardManager {
         out
     }
 
-    async fn shutdown_all(&self) {
+    /// 提交前与 shutdown_all 的 drain 同步：closing 后到达的条目交由调用方回收。
+    async fn insert_entry(&self, id: String, entry: ForwardEntry) -> Result<(), Box<ForwardEntry>> {
         let mut map = self.inner.write().await;
-        for (_, mut entry) in map.drain() {
-            if let Some(j) = entry.join.take() {
-                j.abort();
+        if self.closing.load(Ordering::Acquire) {
+            Err(Box::new(entry))
+        } else {
+            map.insert(id, entry);
+            Ok(())
+        }
+    }
+
+    pub(crate) async fn shutdown_all(&self) {
+        self.closing.store(true, Ordering::Release);
+        let entries: Vec<ForwardEntry> = {
+            let mut map = self.inner.write().await;
+            map.drain().map(|(_, entry)| entry).collect()
+        };
+        // 网络取消在 inner 锁外执行，并使用本 manager 持有的旧 Arc<Session>。
+        for mut entry in entries {
+            if let Some(join) = entry.join.take() {
+                join.abort();
             }
-            // 远程转发还需要显式取消 sshd 那边的监听
             if matches!(entry.rule.kind, ForwardKind::Remote) {
-                if let Ok(sess) = ssh_svc::get_client(&self.sid).await {
-                    let _ = sess
-                        .cancel_tcpip_forward(&entry.rule.bind_addr, entry.rule.bind_port)
-                        .await;
-                }
+                let _ = self
+                    .session
+                    .cancel_tcpip_forward(&entry.rule.bind_addr, entry.rule.bind_port)
+                    .await;
             }
         }
     }
 }
 
-/// 获取或创建 sid 对应的 manager
-pub async fn manager_for(sid: &str) -> Arc<ForwardManager> {
+/// 获取或创建同 owner 的 manager；替换不同代时把旧 manager 一并返回给调用方清理。
+async fn manager_for(
+    sid: &str,
+    owner: u64,
+    session: Arc<ssh_svc::Session>,
+) -> AppResult<(Arc<ForwardManager>, Option<Arc<ForwardManager>>)> {
+    let mut managers = FORWARD_MANAGERS.write().await;
+    // forward 锁内再核对 client，防止旧 create 在新 set_client 后创建旧代 manager。
+    let current = ssh_svc::get_client(sid).await.ok();
+    if !current
+        .as_ref()
+        .is_some_and(|current| current.owner() == Some(owner) && Arc::ptr_eq(current, &session))
     {
-        let r = FORWARD_MANAGERS.read().await;
-        if let Some(m) = r.get(sid) {
-            return Arc::clone(m);
+        return Err(AppError::Conflict(format!(
+            "stale SSH session owner {owner} for sid {sid}"
+        )));
+    }
+    if let Some(manager) = managers.get(sid) {
+        if manager.owner == owner && !manager.closing.load(Ordering::Acquire) {
+            return Ok((Arc::clone(manager), None));
         }
     }
-    let mut w = FORWARD_MANAGERS.write().await;
-    Arc::clone(
-        w.entry(sid.to_string())
-            .or_insert_with(|| Arc::new(ForwardManager::new(sid.to_string()))),
-    )
+    let previous = managers.remove(sid);
+    let manager = Arc::new(ForwardManager::new(owner, session));
+    managers.insert(sid.to_string(), Arc::clone(&manager));
+    Ok((manager, previous))
 }
 
 /// 列出 sid 下全部规则
@@ -149,18 +181,41 @@ pub async fn list(sid: &str) -> Vec<ForwardRule> {
     }
 }
 
-/// 关闭 sid 关联的全部转发，并从全局表移除
+/// 原子摘除 owner 匹配的 manager；不匹配时不产生任何副作用。
+pub(crate) async fn take_if_owner(sid: &str, owner: u64) -> Option<Arc<ForwardManager>> {
+    let mut managers = FORWARD_MANAGERS.write().await;
+    if managers.get(sid).is_some_and(|m| m.owner == owner) {
+        managers.remove(sid)
+    } else {
+        None
+    }
+}
+
+/// 无条件关闭 sid 关联的全部转发，并从全局表移除（显式 REST close）。
 pub async fn shutdown_for(sid: &str) {
-    let mgr = FORWARD_MANAGERS.write().await.remove(sid);
-    if let Some(m) = mgr {
-        m.shutdown_all().await;
+    let manager = FORWARD_MANAGERS.write().await.remove(sid);
+    if let Some(manager) = manager {
+        manager.shutdown_all().await;
     }
 }
 
 /// 创建并启动一条规则
 pub async fn create(req: ForwardCreate) -> AppResult<ForwardRule> {
     let session = ssh_svc::get_client(&req.sid).await?;
-    let mgr = manager_for(&req.sid).await;
+    let owner = session
+        .owner()
+        .ok_or_else(|| AppError::Conflict(format!("unregistered SSH session {}", req.sid)))?;
+    let (mgr, previous) = manager_for(&req.sid, owner, Arc::clone(&session)).await?;
+    if let Some(previous) = previous {
+        // 先释放旧 listener/remote bind，再创建同端口的新规则。
+        previous.shutdown_all().await;
+    }
+    if mgr.closing.load(Ordering::Acquire) {
+        return Err(AppError::Conflict(format!(
+            "SSH session {} is closing",
+            req.sid
+        )));
+    }
 
     let id = Uuid::new_v4().to_string();
     let bind_addr = if req.bind_addr.trim().is_empty() {
@@ -210,16 +265,22 @@ pub async fn create(req: ForwardCreate) -> AppResult<ForwardRule> {
                 rx_bytes: 0,
                 tx_bytes: 0,
             };
-            mgr.inner.write().await.insert(
-                id,
-                ForwardEntry {
-                    rule: rule.clone(),
-                    rx,
-                    tx,
-                    last_err,
-                    join: Some(join),
-                },
-            );
+            let entry = ForwardEntry {
+                rule: rule.clone(),
+                rx,
+                tx,
+                last_err,
+                join: Some(join),
+            };
+            if let Err(mut entry) = mgr.insert_entry(id, entry).await {
+                if let Some(join) = entry.join.take() {
+                    join.abort();
+                }
+                return Err(AppError::Conflict(format!(
+                    "SSH session {} is closing",
+                    req.sid
+                )));
+            }
             Ok(rule)
         }
         ForwardKind::Dynamic => {
@@ -250,16 +311,22 @@ pub async fn create(req: ForwardCreate) -> AppResult<ForwardRule> {
                 rx_bytes: 0,
                 tx_bytes: 0,
             };
-            mgr.inner.write().await.insert(
-                id,
-                ForwardEntry {
-                    rule: rule.clone(),
-                    rx,
-                    tx,
-                    last_err,
-                    join: Some(join),
-                },
-            );
+            let entry = ForwardEntry {
+                rule: rule.clone(),
+                rx,
+                tx,
+                last_err,
+                join: Some(join),
+            };
+            if let Err(mut entry) = mgr.insert_entry(id, entry).await {
+                if let Some(join) = entry.join.take() {
+                    join.abort();
+                }
+                return Err(AppError::Conflict(format!(
+                    "SSH session {} is closing",
+                    req.sid
+                )));
+            }
             Ok(rule)
         }
         ForwardKind::Remote => {
@@ -293,16 +360,24 @@ pub async fn create(req: ForwardCreate) -> AppResult<ForwardRule> {
                 rx_bytes: 0,
                 tx_bytes: 0,
             };
-            mgr.inner.write().await.insert(
-                id,
-                ForwardEntry {
-                    rule: rule.clone(),
-                    rx: Arc::new(AtomicU64::new(0)),
-                    tx: Arc::new(AtomicU64::new(0)),
-                    last_err: Arc::new(AsyncMutex::new(None)),
-                    join: None,
-                },
-            );
+            let entry = ForwardEntry {
+                rule: rule.clone(),
+                rx: Arc::new(AtomicU64::new(0)),
+                tx: Arc::new(AtomicU64::new(0)),
+                last_err: Arc::new(AsyncMutex::new(None)),
+                join: None,
+            };
+            if mgr.insert_entry(id, entry).await.is_err() {
+                // request_tcpip_forward 与 shutdown drain 竞态时，条目可能尚未
+                // 入表；必须用本代旧 Session 补偿取消，不能遗留 sshd 监听。
+                let _ = session
+                    .cancel_tcpip_forward(&rule.bind_addr, rule.bind_port)
+                    .await;
+                return Err(AppError::Conflict(format!(
+                    "SSH session {} is closing",
+                    req.sid
+                )));
+            }
             Ok(rule)
         }
     }
@@ -322,11 +397,10 @@ pub async fn remove_rule(sid: &str, rule_id: &str) -> AppResult<()> {
         j.abort();
     }
     if matches!(entry.rule.kind, ForwardKind::Remote) {
-        if let Ok(sess) = ssh_svc::get_client(sid).await {
-            let _ = sess
-                .cancel_tcpip_forward(&entry.rule.bind_addr, entry.rule.bind_port)
-                .await;
-        }
+        let _ = mgr
+            .session
+            .cancel_tcpip_forward(&entry.rule.bind_addr, entry.rule.bind_port)
+            .await;
     }
     Ok(())
 }
@@ -335,11 +409,18 @@ pub async fn remove_rule(sid: &str, rule_id: &str) -> AppResult<()> {
 /// 我们用 `(connected_address, connected_port)` 反查 -R 规则 → 再开本地 TCP 桥接。
 pub async fn accept_remote_channel(
     sid: &str,
+    owner: u64,
     bind_addr: String,
     bind_port: u32,
     channel: Channel<Msg>,
 ) {
-    let mgr = match FORWARD_MANAGERS.read().await.get(sid).cloned() {
+    let mgr = match FORWARD_MANAGERS
+        .read()
+        .await
+        .get(sid)
+        .filter(|manager| manager.owner == owner)
+        .cloned()
+    {
         Some(m) => m,
         None => {
             log::warn!("accept_remote_channel: no manager for sid={sid}");

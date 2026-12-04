@@ -29,8 +29,9 @@ use tokio::sync::{broadcast, mpsc};
 use winptyrs::{PTYArgs, PTYBackend, PTY};
 
 use crate::service::local_pty::{
-    apply_cwd_reporting, inherit_env, resolve_command, resolve_session_cwd, scan_cwd_osc,
-    which_in_path, write_input, write_text_input, ClientMsg, ReadyMsg, ShellKind,
+    apply_cwd_reporting, assemble_winpty_spawn, checked_winpty_write_len, forward_pty_output,
+    inherit_env, resolve_command, resolve_session_cwd, scan_cwd_osc, which_in_path,
+    write_input_async, write_text_input_async, ClientMsg, ReadyMsg, ShellKind, EXIT_DRAIN_TIMEOUT,
 };
 use crate::service::ssh as ssh_svc;
 use crate::util;
@@ -44,6 +45,7 @@ const EXIT_POLL: Duration = Duration::from_millis(300);
 pub(crate) async fn handle_winpty(
     socket: WebSocket,
     sid: String,
+    owner: u64,
     shell: Option<String>,
     shell_command: Option<String>,
     initial_cwd: Option<String>,
@@ -58,7 +60,7 @@ pub(crate) async fn handle_winpty(
     // 通过 POST /api/ssh/send/{sid} 注入命令并收集输出）
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<String>();
     let (output_tx, _) = broadcast::channel::<String>(64);
-    ssh_svc::set_terminal_channels(&sid, cmd_tx, output_tx.clone()).await;
+    ssh_svc::set_terminal_channels(&sid, cmd_tx, output_tx.clone(), owner).await;
 
     // 跨会话状态：shell 经 OSC 9;9 上报的最新 cwd（本模块无重启代，仅用于
     // 与 ConPTY 路径共享 resolve_session_cwd 的初始目录优先级逻辑）
@@ -83,7 +85,7 @@ pub(crate) async fn handle_winpty(
                     .into(),
             ))
             .await;
-        ssh_svc::remove_terminal_channels(&sid).await;
+        ssh_svc::remove_terminal_channels(&sid, owner).await;
         let _ = ws_tx.close().await;
         return;
     }
@@ -99,7 +101,7 @@ pub(crate) async fn handle_winpty(
                     format!("\x1b[31m[ashell] winpty create failed: {e:?}\x1b[0m").into(),
                 ))
                 .await;
-            ssh_svc::remove_terminal_channels(&sid).await;
+            ssh_svc::remove_terminal_channels(&sid, owner).await;
             let _ = ws_tx.close().await;
             return;
         }
@@ -114,11 +116,26 @@ pub(crate) async fn handle_winpty(
     if let Some(cwd) = resolve_session_cwd(&last_cwd, initial_cwd.as_deref()) {
         cmd.cwd(cwd);
     }
-    let (appname, cmdline, cwd, env_block) = transcribe_command(&cmd);
+    let (appname, cmdline, cwd, env_block) = match transcribe_command(&cmd) {
+        Ok(parts) => parts,
+        Err(e) => {
+            log::error!("local_pty_winpty command transcription failed: {e:?}");
+            let _ = ws_tx
+                .send(Message::Text(
+                    format!(
+                        "\x1b[31m[ashell] spawn shell failed: {}\x1b[0m",
+                        e.to_string_lossy()
+                    )
+                    .into(),
+                ))
+                .await;
+            ssh_svc::remove_terminal_channels(&sid, owner).await;
+            let _ = ws_tx.close().await;
+            return;
+        }
+    };
 
-    // spawn 参数进日志（连接是低频事件）：appname 为空串表示走 cmdline 首词的
-    // CreateProcess 常规搜索；真机排查 "CreateProcess failed os error 2" 类
-    // 失败时，这行能看到确切传给 winpty 的程序与命令行
+    // spawn 参数进日志（连接是低频事件），便于定位 CreateProcess 失败。
     log::info!(
         "local_pty_winpty: spawn app={:?} cmdline={:?} cwd={:?} sid={sid}",
         appname.to_string_lossy(),
@@ -141,7 +158,7 @@ pub(crate) async fn handle_winpty(
                 .into(),
             ))
             .await;
-        ssh_svc::remove_terminal_channels(&sid).await;
+        ssh_svc::remove_terminal_channels(&sid, owner).await;
         let _ = ws_tx.close().await;
         return;
     }
@@ -253,57 +270,48 @@ pub(crate) async fn handle_winpty(
     });
 
     // writer：桥接现有 write_input / write_text_input（&mut dyn Write）。
-    // winpty 的 write 可能部分写入，循环补齐剩余字节。
+    // 每次只写当前 slice；部分写入由标准 write_all 用剩余 slice 再次调用，
+    // 避免重发完整 chunk。非法 UTF-8 无法安全映射 winpty 的字节计数，明确拒绝。
     struct PtyWriter(Arc<PTY>);
     impl std::io::Write for PtyWriter {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            let total = buf.len();
-            let mut sent = 0usize;
-            // 输入字节 → OsString：合法 UTF-8 无损直达（写路径 encode_wide →
-            // WideCharToMultiByte(CP_UTF8) 原样还原）；非法字节 lossy 兜底
-            // （键盘/粘贴输入实际恒为合法 UTF-8，此分支仅防病态注入）。
-            let chunk: OsString = match std::str::from_utf8(&buf[sent..]) {
-                Ok(s) => OsString::from(s),
-                Err(_) => OsString::from(String::from_utf8_lossy(&buf[sent..]).into_owned()),
-            };
-            while sent < total {
-                let n = self.0.write(chunk.clone()).map_err(|e| {
-                    std::io::Error::new(std::io::ErrorKind::Other, format!("winpty write: {e:?}"))
-                })?;
-                if n == 0 {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::Other,
-                        "winpty write 返回 0",
-                    ));
-                }
-                sent += n as usize;
+            let text = std::str::from_utf8(buf).map_err(|e| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("winpty input is not UTF-8: {e}"),
+                )
+            })?;
+            if text.is_empty() {
+                return Ok(0);
             }
-            Ok(total)
+            let written = self
+                .0
+                .write(OsString::from(text))
+                .map_err(|e| std::io::Error::other(format!("winpty write: {e:?}")))?;
+            checked_winpty_write_len(text, written)
         }
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
     }
-    let mut writer = PtyWriter(pty.clone());
+    let writer = Arc::new(Mutex::new(PtyWriter(pty.clone())));
 
-    // 主事件循环：结构与 local_pty::handle 一致，但无 torndown/重启代——
-    // EOF 即 shell 退出，直接结束会话
+    // 主事件循环：退出信号只关闭输入，输出继续到 EOF 或有界 drain 超时。
+    let mut shell_exited = false;
+    let exit_drain = tokio::time::sleep(EXIT_DRAIN_TIMEOUT);
+    tokio::pin!(exit_drain);
     let mut utf8_tail: Vec<u8> = Vec::new();
     loop {
         tokio::select! {
-            Some(()) = exit_rx.recv() => {
-                log::info!("local_pty_winpty: [break] shell 子进程退出信号 sid={sid}");
-                break;
+            Some(()) = exit_rx.recv(), if !shell_exited => {
+                shell_exited = true;
+                exit_drain.as_mut().reset(tokio::time::Instant::now() + EXIT_DRAIN_TIMEOUT);
+                log::info!("local_pty_winpty: shell 子进程退出，开始输出收尾 sid={sid}");
             }
             chunk = out_rx.recv() => {
                 match chunk {
                     Some(chunk) => {
-                        // 有订阅者（AI 收集副本）才做 lossy 转换，零订阅者不白白分配
-                        if output_tx.receiver_count() > 0 {
-                            let _ = output_tx.send(util::utf8_safe(&mut utf8_tail, &chunk));
-                        }
-                        // 输出走 Binary 帧（保留任意字节），与 ConPTY/SSH 一致
-                        if ws_tx.send(Message::Binary(chunk.into())).await.is_err() {
+                        if !forward_pty_output(&mut ws_tx, &output_tx, &mut utf8_tail, chunk).await {
                             log::info!("local_pty_winpty: [break] ws 发送输出失败（前端已断开） sid={sid}");
                             break;
                         }
@@ -314,13 +322,17 @@ pub(crate) async fn handle_winpty(
                     }
                 }
             }
-            Some(data) = cmd_rx.recv() => {
-                if write_text_input(&mut writer, &data, "external cmd") {
+            _ = &mut exit_drain, if shell_exited => {
+                log::info!("local_pty_winpty: 退出输出 drain 到达上限 sid={sid}");
+                break;
+            }
+            Some(data) = cmd_rx.recv(), if !shell_exited => {
+                if write_text_input_async(&writer, &data, "external cmd").await {
                     log::info!("local_pty_winpty: [break] 外部命令注入写入失败 sid={sid}");
                     break;
                 }
             }
-            msg = ws_rx.next() => {
+            msg = ws_rx.next(), if !shell_exited => {
                 let Some(msg) = msg else {
                     log::info!("local_pty_winpty: [break] ws 流结束（前端断开，无 Close 帧） sid={sid}");
                     break;
@@ -331,7 +343,7 @@ pub(crate) async fn handle_winpty(
                         if s.starts_with('{') && s.ends_with('}') {
                             match serde_json::from_str::<ClientMsg>(s) {
                                 Ok(ClientMsg::Cmd { data }) => {
-                                    if write_text_input(&mut writer, &data, "ws cmd") {
+                                    if write_text_input_async(&writer, &data, "ws cmd").await {
                                         log::info!("local_pty_winpty: [break] ws cmd 写入失败 sid={sid}");
                                         break;
                                     }
@@ -354,21 +366,21 @@ pub(crate) async fn handle_winpty(
                                 }
                                 Err(_) => {
                                     // 不是协议帧 → 当作原始输入透传
-                                    if write_text_input(&mut writer, s, "ws raw text") {
+                                    if write_text_input_async(&writer, s, "ws raw text").await {
                                         log::info!("local_pty_winpty: [break] ws raw text 写入失败 sid={sid}");
                                         break;
                                     }
                                 }
                             }
                         } else {
-                            if write_text_input(&mut writer, s, "ws text") {
+                            if write_text_input_async(&writer, s, "ws text").await {
                                 log::info!("local_pty_winpty: [break] ws text 写入失败 sid={sid}");
                                 break;
                             }
                         }
                     }
                     Ok(Message::Binary(bytes)) => {
-                        if write_input(&mut writer, &bytes, "ws binary") {
+                        if write_input_async(&writer, &bytes, "ws binary").await {
                             log::info!("local_pty_winpty: [break] ws binary 写入失败 sid={sid}");
                             break;
                         }
@@ -387,11 +399,29 @@ pub(crate) async fn handle_winpty(
         }
     }
 
-    // 收尾：置停止标志让阻塞线程退出 → 引用计数归零 → PTY Drop 终止残留进程。
-    // 与 ConPTY 路径不同，这里没有重启代，EOF/退出即会话结束。
+    // 先转发已排队尾输出，再停止两个阻塞任务。
+    while let Ok(chunk) = out_rx.try_recv() {
+        if !forward_pty_output(&mut ws_tx, &output_tx, &mut utf8_tail, chunk).await {
+            break;
+        }
+    }
     stop.store(true, Ordering::Relaxed);
-    read_task.abort();
-    exit_task.abort();
+    let _ = pty.cancel_io();
+    // 释放 receiver 可唤醒 blocking_send；stop + cancel_io 让轮询任务有界退出。
+    drop(out_rx);
+    drop(exit_rx);
+    if tokio::time::timeout(Duration::from_secs(1), read_task)
+        .await
+        .is_err()
+    {
+        log::warn!("local_pty_winpty: reader 收尾超时 sid={sid}");
+    }
+    if tokio::time::timeout(Duration::from_secs(1), exit_task)
+        .await
+        .is_err()
+    {
+        log::warn!("local_pty_winpty: exit monitor 收尾超时 sid={sid}");
+    }
     let tail_text = util::utf8_flush(&mut utf8_tail);
     if !tail_text.is_empty() {
         let _ = output_tx.send(tail_text);
@@ -420,7 +450,7 @@ pub(crate) async fn handle_winpty(
         let _ = ws_tx.send(Message::Text(msg.into())).await;
     }
     log::info!("local_pty_winpty cleanup sid={sid} exit_status={exit_status:?}");
-    ssh_svc::remove_terminal_channels(&sid).await;
+    ssh_svc::remove_terminal_channels(&sid, owner).await;
     let _ = ws_tx.close().await;
 }
 
@@ -428,76 +458,76 @@ pub(crate) async fn handle_winpty(
 /// PATH 搜索（winpty 的 spawn_config 把 appname 原样传给它），裸名必然
 /// "os error 2"。解析链：PATH → %SystemRoot%\System32 →
 /// System32\WindowsPowerShell\v1.0（旧系统/精简环境的 PATH 常缺后两者）。
-/// 带路径分隔符或本就存在的名字原样返回；全部失败返回 None。
+/// 未带扩展名的裸名额外尝试 .exe。带路径分隔符或本就存在的名字原样返回。
 fn resolve_program(program: &OsStr) -> Option<OsString> {
     let lossy = program.to_string_lossy();
     if lossy.contains('\\') || lossy.contains('/') || Path::new(program).is_file() {
         return Some(program.to_os_string());
     }
-    if let Some(p) = which_in_path(&lossy) {
-        return Some(p.into_os_string());
+    let mut candidates = vec![program.to_os_string()];
+    if Path::new(program).extension().is_none() {
+        candidates.push(OsString::from(format!("{lossy}.exe")));
+    }
+    for candidate in &candidates {
+        if let Some(p) = which_in_path(&candidate.to_string_lossy()) {
+            return Some(p.into_os_string());
+        }
     }
     let system_root = std::env::var_os("SystemRoot")?;
     let system_root = std::path::PathBuf::from(system_root);
-    [
-        system_root.join("System32").join(program),
-        system_root
-            .join("System32")
-            .join("WindowsPowerShell")
-            .join("v1.0")
-            .join(program),
-    ]
-    .into_iter()
-    .find(|p| p.is_file())
-    .map(|p| p.into_os_string())
+    candidates.into_iter().find_map(|candidate| {
+        [
+            system_root.join("System32").join(&candidate),
+            system_root
+                .join("System32")
+                .join("WindowsPowerShell")
+                .join("v1.0")
+                .join(&candidate),
+        ]
+        .into_iter()
+        .find(|p| p.is_file())
+        .map(|p| p.into_os_string())
+    })
 }
 
 /// CommandBuilder → winpty spawn 四参数。
-/// - appname：argv[0] 尽量解析为绝对路径（见 `resolve_program`）；解析彻底
-///   失败时置为空串——winpty 对空 appname 按 NULL 处理，CreateProcess 退化为
-///   按 cmdline 首词做常规搜索（应用目录/cwd/System32/PATH），是裸名唯一可能
-///   成功的形态（非空 lpApplicationName 不搜索，必报 os error 2）。
-/// - cmdline：argv 引号拼接（含空白/引号的段落加双引号），首段为程序本身。
-/// - env：`KEY=VALUE\0` 逐对 UTF-16 块，按名排序（Windows 惯例）；
-///   winpty-rs 会补最后一个 \0 形成双 \0 结尾的标准环境块。
+/// - appname：解析为真实可执行文件；失败时保留原名并报错，不再传空 argv0。
+/// - cmdline：只包含 argv[1..]，winpty-rs 1.0.8 会自行前置 appname。
+/// - env：`KEY=VALUE\0` 逐对 UTF-16 块，按名排序（Windows 惯例）。
 fn transcribe_command(
     cmd: &CommandBuilder,
-) -> (OsString, OsString, Option<OsString>, Option<OsString>) {
+) -> Result<(OsString, OsString, Option<OsString>, Option<OsString>), OsString> {
     let argv = cmd.get_argv();
-    let raw_program = argv.first().cloned().unwrap_or_default();
-    let program: OsString = resolve_program(&raw_program).unwrap_or_default();
+    let raw_program = argv
+        .first()
+        .cloned()
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| OsString::from("shell program is empty"))?;
+    let program = resolve_program(&raw_program).ok_or_else(|| {
+        OsString::from(format!(
+            "cannot resolve shell program {:?} in PATH/System32",
+            raw_program
+        ))
+    })?;
+    let args = argv.get(1..).unwrap_or(&[]);
 
-    let mut parts: Vec<OsString> = Vec::with_capacity(argv.len());
-    parts.push(program.clone());
-    parts.extend(argv.iter().skip(1).cloned());
-    let cmdline = quote_join(&parts);
-
-    // MSYS2 运行时检测：程序目录旁存在 msys-2.0.dll（git-bash 的 usr\bin 等）。
-    // MSYS2 交互 shell 直接挂在 winpty 隐藏控制台上会静默秒退（cygwin 运行时
-    // 相性，实测 Server 2016；非交互 -c 正常）。经 cmd.exe /c 间接启动后，
-    // 子进程 stdio 走继承句柄链，绕开该初始化路径——由用户在 Server 2016 上
-    // 以 cmd.exe /c "bash --login -i" 实测验证可用。无 ConPTY 系统上 cmd.exe
-    // 恒在（System32），包装对非 MSYS 程序零影响。
+    // MSYS2 经 cmd.exe /c 包装。内层命令保留完整 argv[0]；外层 cmdline 只含
+    // /c 参数，避免 winpty-rs 自动前置 appname 后再重复一次 cmd.exe。
     let msys_runtime = std::path::Path::new(&program)
         .parent()
         .map(|dir| dir.join("msys-2.0.dll").is_file())
         .unwrap_or(false);
-    let (appname, cmdline) = if msys_runtime {
-        let cmd_exe = resolve_program(OsStr::new("cmd.exe")).unwrap_or_default();
-        // cmd 的引号剥离规则（/c 后首尾成对去除）：外层加一对，内层 quote_join
-        // 已按需给含空格的参数加了引号，两层叠加后恰好还原为正确命令行
-        let wrapped = format!(
-            "{} /c \"{}\"",
-            cmd_exe.to_string_lossy(),
-            cmdline.to_string_lossy()
-        );
-        (cmd_exe, OsString::from(wrapped))
+    let msys_cmd = if msys_runtime {
+        Some(
+            resolve_program(OsStr::new("cmd.exe"))
+                .ok_or_else(|| OsString::from("cannot resolve cmd.exe for MSYS shell wrapper"))?,
+        )
     } else {
-        (program.clone(), cmdline)
+        None
     };
+    let (appname, cmdline) = assemble_winpty_spawn(&program, args, msys_cmd.as_deref());
 
     let cwd = cmd.get_cwd().cloned();
-
     let mut pairs: Vec<(String, String)> = cmd
         .iter_full_env_as_str()
         .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -512,23 +542,5 @@ fn transcribe_command(
     }
     let env_block = OsString::from_wide(&wide);
 
-    (appname, cmdline, cwd, Some(env_block))
-}
-
-/// Windows 命令行引号拼接：含空白或引号的段落加双引号（内嵌引号转义）；
-/// 与 local_pty::split_command_line 的宽松约定互为逆操作。
-fn quote_join(parts: &[OsString]) -> OsString {
-    let mut out = OsString::new();
-    for (i, p) in parts.iter().enumerate() {
-        if i > 0 {
-            out.push(" ");
-        }
-        let s = p.to_string_lossy();
-        if s.contains(' ') || s.contains('\t') || s.contains('"') {
-            out.push(format!("\"{}\"", s.replace('"', "\\\"")));
-        } else {
-            out.push(s.into_owned());
-        }
-    }
-    out
+    Ok((appname, cmdline, cwd, Some(env_block)))
 }

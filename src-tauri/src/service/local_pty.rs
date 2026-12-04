@@ -32,6 +32,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket};
+use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use serde::{Deserialize, Serialize};
@@ -49,6 +50,9 @@ pub(crate) enum ShellKind {
     Zsh,
     Other,
 }
+
+/// 进程退出后给 reader 的有界收尾窗口；ConPTY 可能永不 EOF，不能无限等待。
+pub(crate) const EXIT_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// 探测系统是否具备 ConPTY 能力：kernel32 是否导出 CreatePseudoConsole
 /// （Windows 10 1809 / Server 2019 起才有；三个 ConPTY 符号同版引入，查一个即可）。
@@ -198,6 +202,67 @@ fn split_command_line(line: &str) -> Vec<String> {
         out.push(cur);
     }
     out
+}
+
+/// Windows 命令行引号拼接。winpty-rs 1.0.8 会自行前置 appname，因此普通
+/// cmdline 只能包含参数；MSYS 包装的内层命令才需要完整 argv[0]。
+#[cfg(any(windows, test))]
+pub(crate) fn quote_windows_args(parts: &[std::ffi::OsString]) -> std::ffi::OsString {
+    let mut out = std::ffi::OsString::new();
+    for (i, p) in parts.iter().enumerate() {
+        if i > 0 {
+            out.push(" ");
+        }
+        let s = p.to_string_lossy();
+        if s.contains(' ') || s.contains('\t') || s.contains('"') {
+            out.push(format!("\"{}\"", s.replace('"', "\\\"")));
+        } else {
+            out.push(s.into_owned());
+        }
+    }
+    out
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn assemble_winpty_spawn(
+    program: &std::ffi::OsStr,
+    args: &[std::ffi::OsString],
+    msys_cmd: Option<&std::ffi::OsStr>,
+) -> (std::ffi::OsString, std::ffi::OsString) {
+    let mut full = Vec::with_capacity(args.len() + 1);
+    full.push(program.to_os_string());
+    full.extend(args.iter().cloned());
+    let full_cmdline = quote_windows_args(&full);
+    match msys_cmd {
+        Some(cmd) => (
+            cmd.to_os_string(),
+            std::ffi::OsString::from(format!("/c \"{}\"", full_cmdline.to_string_lossy())),
+        ),
+        None => (program.to_os_string(), quote_windows_args(args)),
+    }
+}
+
+/// 将 winpty 返回的 UTF-8 写入字节数交给 Write::write_all 前校验。若底层
+/// 在多字节字符中间报告部分写入，无法通过 OsString API 安全续写，应显式失败。
+#[cfg(any(windows, test))]
+pub(crate) fn checked_winpty_write_len(text: &str, written: u32) -> std::io::Result<usize> {
+    let n = written as usize;
+    if n == 0 && !text.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::WriteZero,
+            "winpty write returned 0 for non-empty input",
+        ));
+    }
+    if n > text.len() || !text.is_char_boundary(n) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!(
+                "winpty reported invalid UTF-8 byte count {written} for {} bytes",
+                text.len()
+            ),
+        ));
+    }
+    Ok(n)
 }
 
 /// 解析结果：程序、参数与识别出的 shell 类别（类别用于 cwd 上报注入）。
@@ -522,7 +587,8 @@ pub(crate) fn apply_cwd_reporting(cmd: &mut CommandBuilder, kind: ShellKind) {
 }
 
 /// 会话内初始 cwd 的优先级：重启代回到上一代 shell 经 OSC 9;9 上报的最近目录；
-/// 其次自定义启动项指定的初始目录（须真实存在的目录）；都没有再落家目录。
+/// 其次自定义启动项指定的初始目录；最后落家目录。三级路径都要求当前仍是目录，
+/// 上报后被删除或替换为普通文件时继续降级，避免 respawn 直接 spawn 失败。
 /// ConPTY（local_pty::handle）与 winpty（local_pty_winpty::handle_winpty）
 /// 两条会话循环共用。
 pub(crate) fn resolve_session_cwd(
@@ -534,16 +600,17 @@ pub(crate) fn resolve_session_cwd(
         .unwrap()
         .clone()
         .map(std::path::PathBuf::from)
+        .filter(|p| p.is_dir())
         .or_else(|| {
             initial_cwd
                 .map(std::path::PathBuf::from)
                 .filter(|p| p.is_dir())
         })
         .or_else(|| {
-            // 家目录不做存在性校验（与既有行为一致）
             std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
                 .map(std::path::PathBuf::from)
                 .ok()
+                .filter(|p| p.is_dir())
         })
 }
 
@@ -568,31 +635,39 @@ pub(crate) fn inherit_env(cmd: &mut CommandBuilder) {
 /// 在字节流中捕获 OSC 9;9 cwd 上报（BEL 或 ST 结尾），跨 chunk 保留未完结的尾部。
 pub(crate) fn scan_cwd_osc(buf: &mut Vec<u8>, out: &Arc<Mutex<Option<String>>>) {
     const HEAD: &[u8] = b"\x1b]9;9;";
+    let mut cursor = 0usize;
     loop {
-        let Some(start) = buf.windows(HEAD.len()).position(|w| w == HEAD) else {
-            // 无完整头部：保留末尾几个字节，防止头部被 chunk 边界截断
+        let Some(relative_start) = buf[cursor..].windows(HEAD.len()).position(|w| w == HEAD) else {
+            // 无完整头部：仅保留末尾可能跨 chunk 的头部前缀。一次 compact，
+            // 避免每条 OSC 都从 Vec 头部 drain 造成平方级移动。
             let keep = HEAD.len() - 1;
             if buf.len() > keep {
                 buf.drain(..buf.len() - keep);
             }
             return;
         };
+        let start = cursor + relative_start;
         let rest_start = start + HEAD.len();
         let rest = &buf[rest_start..];
         let bel = rest.iter().position(|&b| b == 0x07).map(|p| (p, 1));
         let st = rest.windows(2).position(|w| w == b"\x1b\\").map(|p| (p, 2));
-        match match (bel, st) {
+        let terminator = match (bel, st) {
             (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
             (found, None) | (None, found) => found,
-        } {
+        };
+        match terminator {
             Some((p, len)) => {
                 if let Ok(s) = std::str::from_utf8(&rest[..p]) {
                     *out.lock().unwrap() = Some(s.to_string());
                 }
-                buf.drain(..rest_start + p + len);
+                cursor = rest_start + p + len;
+                if cursor == buf.len() {
+                    buf.clear();
+                    return;
+                }
             }
             None => {
-                // 未完结：丢弃头部之前的数据，等下一个 chunk 再拼
+                // 未完结：丢弃已处理前缀，保留下一块需要续接的 OSC。
                 buf.drain(..start);
                 if buf.len() > 4096 {
                     buf.clear();
@@ -681,6 +756,50 @@ pub(crate) fn write_text_input(writer: &mut dyn std::io::Write, data: &str, ctx:
     write_input(writer, &bytes, ctx)
 }
 
+/// 同步 PTY 写入的 async 包装。主循环逐次 await，互斥 writer 保证跨来源顺序。
+pub(crate) async fn write_text_input_async<W>(writer: &Arc<Mutex<W>>, data: &str, ctx: &str) -> bool
+where
+    W: std::io::Write + Send + 'static,
+{
+    let writer = Arc::clone(writer);
+    let data = data.to_string();
+    let ctx = ctx.to_string();
+    tokio::task::spawn_blocking(move || {
+        let mut writer = writer.lock().unwrap_or_else(|e| e.into_inner());
+        write_text_input(&mut *writer, &data, &ctx)
+    })
+    .await
+    .unwrap_or(true)
+}
+
+pub(crate) async fn write_input_async<W>(writer: &Arc<Mutex<W>>, data: &[u8], ctx: &str) -> bool
+where
+    W: std::io::Write + Send + 'static,
+{
+    let writer = Arc::clone(writer);
+    let data = data.to_vec();
+    let ctx = ctx.to_string();
+    tokio::task::spawn_blocking(move || {
+        let mut writer = writer.lock().unwrap_or_else(|e| e.into_inner());
+        write_input(&mut *writer, &data, &ctx)
+    })
+    .await
+    .unwrap_or(true)
+}
+
+/// 本地 PTY 共用的输出转发；false 表示 WebSocket 已断开。
+pub(crate) async fn forward_pty_output(
+    ws_tx: &mut SplitSink<WebSocket, Message>,
+    output_tx: &broadcast::Sender<String>,
+    utf8_tail: &mut Vec<u8>,
+    chunk: Vec<u8>,
+) -> bool {
+    if output_tx.receiver_count() > 0 {
+        let _ = output_tx.send(util::utf8_safe(utf8_tail, &chunk));
+    }
+    ws_tx.send(Message::Binary(chunk.into())).await.is_ok()
+}
+
 pub async fn handle(
     socket: WebSocket,
     sid: String,
@@ -689,6 +808,7 @@ pub async fn handle(
     initial_cwd: Option<String>,
 ) {
     log::info!("local_pty: connected sid={sid} shell={shell:?} shell_command={shell_command:?}");
+    let owner = ssh_svc::new_session_owner();
 
     // 无 ConPTY 的系统（Win10 1809 前 / Server 2016 / Wine）：portable-pty 会在
     // openpty 里 panic（load_conpty 对缺符号直接 .expect()），必须挡在门外。
@@ -700,6 +820,7 @@ pub async fn handle(
         return crate::service::local_pty_winpty::handle_winpty(
             socket,
             sid,
+            owner,
             shell,
             shell_command,
             initial_cwd,
@@ -729,7 +850,7 @@ pub async fn handle(
     // 通道跨 shell 代际复用：控制台被子进程拆除触发重启时，外部订阅不中断。
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<String>();
     let (output_tx, _) = broadcast::channel::<String>(64);
-    ssh_svc::set_terminal_channels(&sid, cmd_tx, output_tx.clone()).await;
+    ssh_svc::set_terminal_channels(&sid, cmd_tx, output_tx.clone(), owner).await;
 
     // 跨代际状态：前端最后一次 resize 的尺寸 / shell 经 OSC 9;9 上报的最新 cwd
     let mut last_size = PtySize {
@@ -810,18 +931,28 @@ pub async fn handle(
             Ok(r) => r,
             Err(e) => {
                 log::error!("local_pty try_clone_reader: {e}");
-                let _ = child.kill();
+                let _ = tokio::task::spawn_blocking(move || {
+                    let _ = child.kill();
+                    child.wait()
+                })
+                .await;
                 break 'session;
             }
         };
-        let mut writer = match master.take_writer() {
+        let writer = match master.take_writer() {
             Ok(w) => w,
             Err(e) => {
                 log::error!("local_pty take_writer: {e}");
-                let _ = child.kill();
+                let _ = tokio::task::spawn_blocking(move || {
+                    let _ = child.kill();
+                    child.wait()
+                })
+                .await;
                 break 'session;
             }
         };
+
+        let writer = Arc::new(Mutex::new(writer));
 
         let (out_tx, mut out_rx) = mpsc::channel::<Vec<u8>>(64);
 
@@ -844,8 +975,9 @@ pub async fn handle(
                             log::info!("local_pty: wait 线程观察到 shell 进程退出 pid={pid}");
                         } else {
                             log::warn!(
-                                "local_pty: wait 线程 OpenProcess(pid={pid}) 失败，直接发退出信号"
+                                "local_pty: wait 线程 OpenProcess(pid={pid}) 失败，退出状态未知"
                             );
+                            return;
                         }
                     }
                     let _ = exit_tx.blocking_send(());
@@ -901,30 +1033,42 @@ pub async fn handle(
         // 本就是 shell 正常退出的信号，不能这么处理（标记恒为 false）。
         #[allow(unused_mut)]
         let mut console_torndown = false;
+        let mut shell_exited = false;
+        let exit_drain = tokio::time::sleep(EXIT_DRAIN_TIMEOUT);
+        tokio::pin!(exit_drain);
+        let mut child_exit_poll = tokio::time::interval(Duration::from_millis(250));
         // 广播（AI 收集副本）的 UTF-8 尾缓冲：多字节字符跨块时扣留待续
         let mut utf8_tail: Vec<u8> = Vec::new();
         loop {
             tokio::select! {
-                // Windows: 子进程退出信号（shell 自己退出 → 会话结束）
-                Some(()) = exit_rx.recv() => {
+                // 子进程退出只停止输入；继续读到 EOF 或有界 drain 超时，保留尾输出。
+                Some(()) = exit_rx.recv(), if !shell_exited => {
+                    shell_exited = true;
+                    exit_drain.as_mut().reset(tokio::time::Instant::now() + EXIT_DRAIN_TIMEOUT);
                     log::info!(
-                        "local_pty: [break] shell 子进程退出信号 pid={:?} sid={sid}",
+                        "local_pty: shell 子进程退出，开始输出收尾 pid={:?} sid={sid}",
                         child.process_id()
                     );
-                    break;
+                }
+                // 直接子进程轮询是所有平台的兜底：Unix 后代可能继续持有
+                // slave PTY；Windows 的 OpenProcess 失败时也不能误报退出。
+                _ = child_exit_poll.tick(), if !shell_exited => {
+                    match child.try_wait() {
+                        Ok(Some(status)) => {
+                            log::info!("local_pty: 轮询确认 shell 已退出 status={status:?} sid={sid}");
+                            shell_exited = true;
+                            exit_drain.as_mut().reset(
+                                tokio::time::Instant::now() + EXIT_DRAIN_TIMEOUT,
+                            );
+                        }
+                        Ok(None) => {}
+                        Err(e) => log::warn!("local_pty: try_wait 失败 sid={sid}: {e}"),
+                    }
                 }
                 chunk = out_rx.recv() => {
                     match chunk {
                         Some(chunk) => {
-                            // 同步广播给 AI sidecar 等外部订阅者（订阅者 lag 时丢
-                            // 老数据）。有订阅者（POST /api/ssh/send 的输出收集）
-                            // 才做 lossy 转换，零订阅者的常态下不白白分配 String。
-                            if output_tx.receiver_count() > 0 {
-                                let _ = output_tx.send(util::utf8_safe(&mut utf8_tail, &chunk));
-                            }
-                            // 与远程 SSH 一致：输出走 Binary 帧（保留任意字节）。
-                            // 先借用后移入，每 chunk 省一次 clone（serial/telnet 同款）
-                            if ws_tx.send(Message::Binary(chunk.into())).await.is_err() {
+                            if !forward_pty_output(&mut ws_tx, &output_tx, &mut utf8_tail, chunk).await {
                                 log::info!("[break] ws 发送输出失败（前端已断开） sid={sid}");
                                 break;
                             }
@@ -932,10 +1076,10 @@ pub async fn handle(
                         None => {
                             #[cfg(windows)]
                             {
+                                console_torndown = !shell_exited;
                                 log::info!(
-                                    "local_pty: [break] PTY EOF（控制台被子进程拆除） sid={sid}"
+                                    "local_pty: [break] PTY EOF sid={sid} shell_exited={shell_exited}"
                                 );
-                                console_torndown = true;
                             }
                             #[cfg(not(windows))]
                             {
@@ -945,14 +1089,18 @@ pub async fn handle(
                         }
                     }
                 }
+                _ = &mut exit_drain, if shell_exited => {
+                    log::info!("local_pty: 退出输出 drain 到达上限 sid={sid}");
+                    break;
+                }
                 // 外部命令注入（POST /api/ssh/send/{sid}）：与 ws 输入同样规一化行尾
-                Some(data) = cmd_rx.recv() => {
-                    if write_text_input(&mut writer, &data, "external cmd") {
+                Some(data) = cmd_rx.recv(), if !shell_exited => {
+                    if write_text_input_async(&writer, &data, "external cmd").await {
                         log::info!("local_pty: [break] 外部命令注入写入失败 sid={sid}");
                         break;
                     }
                 }
-                msg = ws_rx.next() => {
+                msg = ws_rx.next(), if !shell_exited => {
                     let Some(msg) = msg else {
                         log::info!("local_pty: [break] ws 流结束（前端断开，无 Close 帧） sid={sid}");
                         break;
@@ -963,7 +1111,7 @@ pub async fn handle(
                             if s.starts_with('{') && s.ends_with('}') {
                                 match serde_json::from_str::<ClientMsg>(s) {
                                     Ok(ClientMsg::Cmd { data }) => {
-                                        if write_text_input(&mut writer, &data, "ws cmd") {
+                                        if write_text_input_async(&writer, &data, "ws cmd").await {
                                             log::info!("local_pty: [break] ws cmd 写入失败 sid={sid}");
                                             break;
                                         }
@@ -994,21 +1142,21 @@ pub async fn handle(
                                     }
                                     Err(_) => {
                                         // 不是协议帧 → 当作原始输入透传
-                                        if write_text_input(&mut writer, s, "ws raw text") {
+                                        if write_text_input_async(&writer, s, "ws raw text").await {
                                             log::info!("local_pty: [break] ws raw text 写入失败 sid={sid}");
                                             break;
                                         }
                                     }
                                 }
                             } else {
-                                if write_text_input(&mut writer, s, "ws text") {
+                                if write_text_input_async(&writer, s, "ws text").await {
                                     log::info!("local_pty: [break] ws text 写入失败 sid={sid}");
                                     break;
                                 }
                             }
                         }
                         Ok(Message::Binary(bytes)) => {
-                            if write_input(&mut writer, &bytes, "ws binary") {
+                            if write_input_async(&writer, &bytes, "ws binary").await {
                                 log::info!("local_pty: [break] ws binary 写入失败 sid={sid}");
                                 break;
                             }
@@ -1027,17 +1175,66 @@ pub async fn handle(
             }
         }
 
-        // 代际收尾：回收当前 shell（正常退出路径下它已死，kill 是无害空操作）
-        read_task.abort();
-        let _ = child.kill();
+        // drain 定时器到期时可能仍有已排队输出，先全部转发再回收进程。
+        while let Ok(chunk) = out_rx.try_recv() {
+            if !forward_pty_output(&mut ws_tx, &output_tx, &mut utf8_tail, chunk).await {
+                break;
+            }
+        }
+        #[cfg(windows)]
+        if console_torndown {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    log::info!("local_pty: EOF 后确认 shell 已退出，不重启 status={status:?}");
+                    console_torndown = false;
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    log::warn!("local_pty: EOF 后查询 shell 状态失败，不盲目重启: {e}");
+                    console_torndown = false;
+                }
+            }
+        }
+
+        // 代际收尾：关闭输入与 master，终止进程组，并有界等待 reader/wait。
+        // kill/wait 均为同步系统调用，放入 blocking pool，避免卡住 Tokio worker。
+        let child_pid = child.process_id();
+        log::debug!("local_pty: 回收子进程 pid={child_pid:?} sid={sid}");
+        let wait_task = tokio::task::spawn_blocking(move || {
+            #[cfg(unix)]
+            if let Some(pid) = child_pid.filter(|p| *p > 0 && *p <= i32::MAX as u32) {
+                unsafe {
+                    // portable-pty Unix 启动时 setsid，shell pid 即独立进程组 id。
+                    libc::kill(-(pid as i32), libc::SIGHUP);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+                unsafe {
+                    libc::kill(-(pid as i32), libc::SIGKILL);
+                }
+            }
+            let _ = child.kill();
+            child.wait()
+        });
+        drop(writer);
+        drop(master);
+        if tokio::time::timeout(Duration::from_secs(1), read_task)
+            .await
+            .is_err()
+        {
+            log::warn!("local_pty: reader 收尾超时 sid={sid}");
+        }
+        match tokio::time::timeout(Duration::from_secs(2), wait_task).await {
+            Ok(Ok(Ok(st))) => {
+                log::info!("local_pty: shell 退出状态 gen={gen} sid={sid} status={st:?}")
+            }
+            Ok(Ok(Err(e))) => log::warn!("local_pty: shell wait 失败 sid={sid}: {e}"),
+            Ok(Err(e)) => log::warn!("local_pty: shell wait task 失败 sid={sid}: {e}"),
+            Err(_) => log::warn!("local_pty: shell wait 超时 sid={sid}"),
+        }
         // 冲刷 UTF-8 尾缓冲：最后一块可能停在多字节字符中间
         let tail_text = util::utf8_flush(&mut utf8_tail);
         if !tail_text.is_empty() {
             let _ = output_tx.send(tail_text);
-        }
-        match child.wait() {
-            Ok(st) => log::info!("local_pty: shell 退出状态 gen={gen} sid={sid} status={st:?}"),
-            Err(e) => log::warn!("local_pty: shell wait 失败 sid={sid}: {e}"),
         }
 
         if !console_torndown {
@@ -1065,7 +1262,7 @@ pub async fn handle(
     }
 
     log::info!("local_pty cleanup sid={sid}");
-    ssh_svc::remove_terminal_channels(&sid).await;
+    ssh_svc::remove_terminal_channels(&sid, owner).await;
     let _ = ws_tx.close().await;
 }
 
@@ -1186,5 +1383,75 @@ mod tests {
         } else {
             assert_eq!(format_shell_preview(Some("sh")), "/bin/sh");
         }
+    }
+
+    #[test]
+    fn winpty_spawn_keeps_argv0_out_of_arguments() {
+        let program = std::ffi::OsString::from(r"C:\Program Files\Git\bash.exe");
+        let args = vec![
+            std::ffi::OsString::from("-i"),
+            std::ffi::OsString::from("--login"),
+        ];
+        let (appname, cmdline) = assemble_winpty_spawn(&program, &args, None);
+        assert_eq!(appname, program);
+        assert_eq!(cmdline, "-i --login");
+
+        let cmd = std::ffi::OsString::from(r"C:\Windows\System32\cmd.exe");
+        let (appname, wrapped) = assemble_winpty_spawn(&program, &args, Some(&cmd));
+        assert_eq!(appname, cmd);
+        let wrapped = wrapped.to_string_lossy();
+        assert!(wrapped.starts_with("/c "));
+        assert!(!wrapped.contains("cmd.exe"));
+        assert_eq!(wrapped.matches("bash.exe").count(), 1);
+    }
+
+    #[test]
+    fn winpty_partial_write_counts_stay_on_utf8_boundaries() {
+        assert_eq!(checked_winpty_write_len("abcdef", 3).unwrap(), 3);
+        assert_eq!(checked_winpty_write_len("中文", 3).unwrap(), 3);
+        assert!(checked_winpty_write_len("abc", 0).is_err());
+        assert!(checked_winpty_write_len("abc", 4).is_err());
+        assert!(checked_winpty_write_len("中文", 1).is_err());
+        assert_eq!(checked_winpty_write_len("", 0).unwrap(), 0);
+    }
+
+    #[test]
+    fn scans_multiple_cwd_reports_and_joins_split_sequences() {
+        let cwd = Arc::new(Mutex::new(None));
+        let mut buf = b"noise\x1b]9;9;/tmp/one\x07more\x1b]9;9;/tmp/two\x1b\\tail".to_vec();
+        scan_cwd_osc(&mut buf, &cwd);
+        assert_eq!(cwd.lock().unwrap().as_deref(), Some("/tmp/two"));
+
+        let mut split = b"text\x1b]9;".to_vec();
+        scan_cwd_osc(&mut split, &cwd);
+        split.extend_from_slice(b"9;/tmp/joined\x07");
+        scan_cwd_osc(&mut split, &cwd);
+        assert_eq!(cwd.lock().unwrap().as_deref(), Some("/tmp/joined"));
+    }
+
+    #[test]
+    fn malformed_cwd_report_stays_bounded() {
+        let cwd = Arc::new(Mutex::new(None));
+        let mut buf = b"\x1b]9;9;".to_vec();
+        buf.extend(std::iter::repeat_n(b'x', 5000));
+        scan_cwd_osc(&mut buf, &cwd);
+        assert!(buf.is_empty());
+        assert!(cwd.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn deleted_last_cwd_falls_back_to_valid_initial_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let initial = temp.path().join("initial");
+        std::fs::create_dir(&initial).unwrap();
+        let missing = temp.path().join("deleted");
+        let last = Arc::new(Mutex::new(Some(missing.to_string_lossy().into_owned())));
+        assert_eq!(
+            resolve_session_cwd(&last, Some(initial.to_str().unwrap())),
+            Some(initial.clone())
+        );
+
+        *last.lock().unwrap() = Some(initial.to_string_lossy().into_owned());
+        assert_eq!(resolve_session_cwd(&last, None), Some(initial));
     }
 }

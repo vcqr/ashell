@@ -55,11 +55,12 @@ pub async fn ws_handler(
 
 async fn handle_socket(socket: WebSocket, state: AppState, host_id: i64, q: TerminalQuery) {
     let sid = q.sid.clone().unwrap_or_else(|| Uuid::new_v4().to_string());
-    if let Err(e) = run_terminal(socket, state, host_id, q, &sid).await {
+    let owner = ssh_svc::new_session_owner();
+    if let Err(e) = run_terminal(socket, state, host_id, q, &sid, owner).await {
         log::error!("terminal session error sid={sid}: {e}");
     }
-    // 清理会话
-    ssh_svc::remove(&sid).await;
+    // 只清理本连接持有的代际，旧 WS 晚退出不能断开同 sid 的新连接。
+    ssh_svc::remove_owned(&sid, owner).await;
 }
 
 /// 客户端控制消息
@@ -611,6 +612,29 @@ const MARKER_SUFFIX: &str = "; printf '\\033]9;10;%s\\007' \"$?\"";
 /// 代价是多一次提示符周期（终端多一个空提示符行）。
 const SH_MARKER_LINE: &str = " printf '\\033]9;10;%s\\007' \"$?\"\n";
 
+/// bash/zsh 的请求级完成事件：独立命令在整条 body 执行后上报请求 id 与最终
+/// `$?`。请求 id 防止旧的每提示符 9;10 事件或其它请求的事件被误认作本次完成。
+const REQUEST_MARKER_HEAD: &str = "printf '\\033]9;11;";
+const REQUEST_MARKER_TAIL: &str = "\\007' \"$?\"";
+
+fn request_marker_line(request_id: &str) -> String {
+    format!(" {REQUEST_MARKER_HEAD}{request_id};%s{REQUEST_MARKER_TAIL}\n")
+}
+
+fn is_request_marker_line(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix(REQUEST_MARKER_HEAD) else {
+        return false;
+    };
+    let Some(rest) = rest.strip_suffix(REQUEST_MARKER_TAIL) else {
+        return false;
+    };
+    rest.split_once(";%s").is_some_and(|(id, fmt)| {
+        fmt.is_empty()
+            && !id.is_empty()
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
+}
+
 /// 将上报后缀并入 body 最后一个非空命令行。返回 None 表示不可并入：
 /// body 无可依附的命令行，或末行疑似 heredoc 终止符（body 含 `<<` 且
 /// 末行为裸词——并入会破坏终止符匹配导致 shell 挂起）。其余边角
@@ -651,14 +675,17 @@ fn merge_marker(body: &str) -> Option<String> {
     Some(out)
 }
 
-/// marker 会话单次注入的回显剥离目标：后缀并入式取后缀本身（保留命令
-/// 文本可见），独立上报行退路取整行；其余注入（悬空半行等）返回 None，
-/// 保持现有剥离器不动。
+/// 单次注入的回显剥离目标：sh 后缀并入式取后缀本身（保留命令文本可见），
+/// sh 独立上报行与 bash/zsh 请求级结束命令取整行；其余注入（悬空半行等）
+/// 返回 None，保持现有剥离器不动。
 fn marker_strip_target(data: &str) -> Option<&str> {
     let last = data.trim_end_matches('\n').lines().last()?;
-    if last.ends_with(MARKER_SUFFIX) {
+    let line = last.trim();
+    if is_request_marker_line(line) {
+        Some(line)
+    } else if last.ends_with(MARKER_SUFFIX) {
         Some(MARKER_SUFFIX)
-    } else if last.trim() == SH_MARKER_LINE.trim() {
+    } else if line == SH_MARKER_LINE.trim() {
         Some(SH_MARKER_LINE.trim())
     } else {
         None
@@ -800,7 +827,9 @@ impl CwdEchoStripper {
     }
 
     fn feed_inner(&mut self, data: &[u8]) -> Vec<u8> {
-        if self.done {
+        // 空白/空 body 没有可剥离目标；必须直接透传，避免 target.len() - 1
+        // 下溢以及空前缀匹配造成的死循环。
+        if self.done || self.target.is_empty() {
             return data.to_vec();
         }
         if !self.unbounded && Instant::now() >= self.deadline {
@@ -930,6 +959,9 @@ impl CwdEchoStripper {
     /// 下限从 2 起：单个尾字节（典型是提示符结尾的空格）不值得扣留——
     /// 注入行是整块写入整块回显的，不会在 1 字节处被分包。
     fn holdback_len(buf: &[u8], target: &[u8]) -> usize {
+        if target.is_empty() {
+            return 0;
+        }
         let max = buf.len().min(target.len() - 1).min(40);
         (2..=max)
             .rev()
@@ -1104,6 +1136,29 @@ fn push_limited(buf: &mut Vec<u8>, data: &[u8], limit: usize) {
 
 fn reset_idle(timer: &mut std::pin::Pin<&mut tokio::time::Sleep>, dur: Duration) {
     timer.as_mut().reset(tokio::time::Instant::now() + dur);
+}
+
+fn effective_idle_secs(host_idle_secs: i64, sid: &str) -> u64 {
+    if host_idle_secs > 0 {
+        host_idle_secs as u64
+    } else if crate::sidecar::has_sidecar(sid.to_string()) {
+        AI_AUTO_IDLE_SECS
+    } else {
+        0
+    }
+}
+
+/// 活动后按当前有效策略重新计时；未启用保活时仅保留低频 sidecar 轮询。
+fn reset_terminal_idle(
+    timer: &mut std::pin::Pin<&mut tokio::time::Sleep>,
+    host_idle_secs: i64,
+    sid: &str,
+) {
+    let secs = effective_idle_secs(host_idle_secs, sid);
+    reset_idle(
+        timer,
+        Duration::from_secs(if secs > 0 { secs } else { IDLE_POLL_SECS }),
+    );
 }
 
 fn tail_chars(text: &str, max: usize) -> String {
@@ -1306,6 +1361,7 @@ async fn run_terminal(
     host_id: i64,
     q: TerminalQuery,
     sid: &str,
+    owner: u64,
 ) -> anyhow::Result<()> {
     // 0) 先拆分 socket：SSH 认证失败时需要在建连完成前与前端交互（重新输入密码）
     let (mut ws_tx, mut ws_rx) = socket.split();
@@ -1612,7 +1668,7 @@ async fn run_terminal(
     };
     // 把 sid 写入 client handler，使远程转发回连能路由到本会话
     session_arc.attach_sid(sid).await;
-    ssh_svc::set_client(sid.to_string(), session_arc.clone()).await;
+    ssh_svc::set_client(sid.to_string(), session_arc.clone(), owner).await;
     log::info!("[{sid}] ssh session established (host {host_id})");
 
     // 认证前服务器横幅（SSH_MSG_USERAUTH_BANNER）：转发给前端在终端展示，
@@ -1673,7 +1729,7 @@ async fn run_terminal(
     // 创建终端命令注入 / 输出广播通道（供 POST /api/ssh/send/{sid} 使用）
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<String>();
     let (output_tx, _) = broadcast::channel::<String>(64);
-    ssh_svc::set_terminal_channels(sid, cmd_tx, output_tx.clone()).await;
+    ssh_svc::set_terminal_channels(sid, cmd_tx, output_tx.clone(), owner).await;
 
     // 把 sid 通知客户端
     let ready = serde_json::to_string(&ReadyMsg { kind: "ready", sid })?;
@@ -1690,24 +1746,26 @@ async fn run_terminal(
     // 提权链路依赖多条 exec，对 exec 不回应的设备由 SFTP_RE_ELEVATE_TIMEOUT 兜底。
     // 堡垒机同样预热：GateShell 类网关的 sftp 根目录是主机列表，进入主机
     // 目录即可代理目标机文件，面板按此手动导航（不随终端选中的主机联动）。
-    {
+    let warm_task = {
         let warm_session = Arc::clone(&session_arc);
         let warm_sid = sid.to_string();
         let warm_password = sudo_password.clone();
         tokio::spawn(async move {
-            // 先取提权目标用户：open_sftp 会清掉映射，恢复须在清除前捕获
+            // 先取提权目标用户：open_sftp 会清掉映射，恢复须在清除前捕获。
+            // 两次提交都带 owner，旧代任务即使晚到也不能覆盖新连接。
             let elevate_user = ssh_svc::get_sftp_elevate_user(&warm_sid).await;
-            if let Err(e) = warm_session.open_sftp(&warm_sid).await {
+            if let Err(e) = warm_session.open_sftp_owned(&warm_sid, owner).await {
                 log::warn!("open sftp for sid={warm_sid} failed: {e}");
             }
             if sftp_was_elevated {
                 let re_elevate = tokio::time::timeout(
                     SFTP_RE_ELEVATE_TIMEOUT,
-                    warm_session.open_sftp_elevated(
+                    warm_session.open_sftp_elevated_owned(
                         &warm_sid,
                         warm_password.as_deref(),
                         elevate_user.as_deref(),
                         None,
+                        owner,
                     ),
                 )
                 .await;
@@ -1724,8 +1782,8 @@ async fn run_terminal(
                     ),
                 }
             }
-        });
-    }
+        })
+    };
 
     // 每提示符遥测钩子 / 完成标记：探测远端登录 shell（exec 无 pty，不影响
     // 欢迎信息），按 shell 家族决定完成信号方案（见 resolve_completion）。
@@ -1737,9 +1795,11 @@ async fn run_terminal(
     // 中继循环启动之前，挂起等于整条转发链路（shell 输出 + 键盘输入）从未
     // 启动，表现为「认证成功但终端全空白」。超时即放弃遥测钩子（降级
     // CompletionMode::None）；探针跑在独立通道上，弃置它不影响交互通道。
-    let mut cwd_echo_strip: Option<CwdEchoStripper> = None;
+    // 建连 hook 与每次命令注入的 marker 回显各有独立生命周期，不能复用同一个
+    // 剥离器：后者按注入形态重置，前者仍须继续处理慢启动 shell 的迟到回显。
+    let mut hook_echo_strip: Option<CwdEchoStripper> = None;
+    let mut marker_echo_strip: Option<CwdEchoStripper> = None;
     let mut loose_echo_filter: Option<LooseEchoFilter> = None;
-    let mut marker_mode = false;
     // 远端 tmux 可用性（随 shell 探测同一次 exec 顺带得出）；None = 未知
     // （堡垒机跳过探测 / exec 失败或超时 / 输出整体不可用）
     let mut tmux_installed: Option<bool> = None;
@@ -1763,9 +1823,8 @@ async fn run_terminal(
                     Some(!tmux.is_empty())
                 };
                 let (line, mode) = resolve_completion(shell, binsh, q.cwd_report);
-                marker_mode = mode == ssh_svc::CompletionMode::Marker;
                 if mode != ssh_svc::CompletionMode::None {
-                    ssh_svc::set_terminal_completion(sid, mode).await;
+                    ssh_svc::set_terminal_completion(sid, mode, owner).await;
                 }
                 if let Some(line) = line {
                     match ssh_svc::get_terminal_sender(sid).await {
@@ -1773,7 +1832,7 @@ async fn run_terminal(
                             let _ = sender.send(line.clone());
                             // 注入行会被回显进输出流：武装剥离器，转发前移除其首次出现
                             let trimmed = line.trim_end_matches('\n');
-                            cwd_echo_strip = Some(CwdEchoStripper::new(trimmed).with_label(sid));
+                            hook_echo_strip = Some(CwdEchoStripper::new(trimmed).with_label(sid));
                             // 宽松兜底：整行逐字节匹配在流被中继改写或回显迟到
                             // 时会漏，按标记 token 盲吞兜住（见 LooseEchoFilter）
                             loose_echo_filter = LooseEchoFilter::new(trimmed, sid);
@@ -1857,22 +1916,19 @@ async fn run_terminal(
                     session_end_code = Some(classify_session_end_err(&e));
                     break;
                 }
-                // marker 会话：按本次注入形态重置回显剥离目标——后缀并入式
-                // 只剥 `; printf …` 后缀（命令文本保留可见），独立上报行退路
-                // 剥整行
-                if marker_mode {
-                    if let Some(target) = marker_strip_target(&data) {
-                        if let Some(old) = cwd_echo_strip.as_mut() {
-                            let pending = old.take_pending();
-                            if !pending.is_empty() {
-                                let _ = output_tx.send(String::from_utf8_lossy(&pending).to_string());
-                                if ws_tx.send(Message::Binary(pending.into())).await.is_err() { break; }
-                            }
+                // 每次注入的 marker 使用独立剥离器：sh 后缀只剥 `; printf …`
+                // （命令文本保留可见），独立上报行与 hooked 请求级结束命令剥整行。
+                if let Some(target) = marker_strip_target(&data) {
+                    if let Some(old) = marker_echo_strip.as_mut() {
+                        let pending = old.take_pending();
+                        if !pending.is_empty() {
+                            let _ = output_tx.send(String::from_utf8_lossy(&pending).to_string());
+                            if ws_tx.send(Message::Binary(pending.into())).await.is_err() { break; }
                         }
-                        cwd_echo_strip = Some(CwdEchoStripper::unbounded(target));
                     }
+                    marker_echo_strip = Some(CwdEchoStripper::unbounded(target));
                 }
-                reset_idle(&mut idle_timer, idle_dur);
+                reset_terminal_idle(&mut idle_timer, host_idle_secs, sid);
             }
             msg = ws_rx.next() => {
                 match msg {
@@ -1899,7 +1955,7 @@ async fn run_terminal(
                                             session_end_code = Some(classify_session_end_err(&e));
                                             break;
                                         }
-                                        reset_idle(&mut idle_timer, idle_dur);
+                                        reset_terminal_idle(&mut idle_timer, host_idle_secs, sid);
                                     }
                                     ClientMsg::Resize { cols, rows } => {
                                         let _ = channel.window_change(cols, rows, 0, 0).await;
@@ -1924,7 +1980,7 @@ async fn run_terminal(
                                                 session_end_code = Some(classify_session_end_err(&e));
                                                 break;
                                             }
-                                            reset_idle(&mut idle_timer, idle_dur);
+                                            reset_terminal_idle(&mut idle_timer, host_idle_secs, sid);
                                         }
                                         let result = serde_json::json!({
                                             "kind": "sudo_fill_result",
@@ -1953,13 +2009,13 @@ async fn run_terminal(
                                 session_end_code = Some(classify_session_end_err(&e));
                                 break;
                             } else {
-                                reset_idle(&mut idle_timer, idle_dur);
+                                reset_terminal_idle(&mut idle_timer, host_idle_secs, sid);
                             }
                         } else if let Err(e) = channel.data(s.as_bytes()).await {
                             session_end_code = Some(classify_session_end_err(&e));
                             break;
                         } else {
-                            reset_idle(&mut idle_timer, idle_dur);
+                            reset_terminal_idle(&mut idle_timer, host_idle_secs, sid);
                         }
                     }
                     Some(Ok(Message::Binary(b))) => {
@@ -1967,7 +2023,7 @@ async fn run_terminal(
                             session_end_code = Some(classify_session_end_err(&e));
                             break;
                         }
-                        reset_idle(&mut idle_timer, idle_dur);
+                        reset_terminal_idle(&mut idle_timer, host_idle_secs, sid);
                     }
                     Some(Ok(Message::Close(_))) | None => break,
                     Some(Ok(_)) => {}
@@ -1986,19 +2042,28 @@ async fn run_terminal(
                         let bytes = if zmodem_active {
                             data.to_vec()
                         } else {
-                            // cwd 注入行回显剥离：未武装时原样透传
-                            match cwd_echo_strip.as_mut() {
+                            // 建连 hook 回显剥离：未武装时原样透传
+                            match hook_echo_strip.as_mut() {
                                 Some(s) => s.feed(data),
                                 None => data.to_vec(),
                             }
                         };
-                        // 宽松兜底过滤器接管主剥离器漏掉的回显（迟到/预算
-                        // 耗尽/流被改写）
+                        // 宽松兜底过滤器接管建连 hook 主剥离器漏掉的回显（迟到/
+                        // 预算耗尽/流被改写）
                         let bytes = if zmodem_active {
                             bytes
                         } else {
                             match loose_echo_filter.as_mut() {
                                 Some(f) => f.feed(&bytes),
+                                None => bytes,
+                            }
+                        };
+                        // 命令 marker 剥离器独立串联，重置它不会丢失建连 hook 状态。
+                        let bytes = if zmodem_active {
+                            bytes
+                        } else {
+                            match marker_echo_strip.as_mut() {
+                                Some(s) => s.feed(&bytes),
                                 None => bytes,
                             }
                         };
@@ -2056,7 +2121,7 @@ async fn run_terminal(
                                     .await;
                             }
                         }
-                        reset_idle(&mut idle_timer, idle_dur);
+                        reset_terminal_idle(&mut idle_timer, host_idle_secs, sid);
                     }
                     Some(ChannelMsg::ExtendedData { ref data, ext: _ }) => {
                         let bytes = data.to_vec();
@@ -2099,7 +2164,7 @@ async fn run_terminal(
                                     .await;
                             }
                         }
-                        reset_idle(&mut idle_timer, idle_dur);
+                        reset_terminal_idle(&mut idle_timer, host_idle_secs, sid);
                     }
                     // exit-status = 正常退出；exit-signal = 进程被信号杀死
                     // （kill -9 等），sshd 以 exit-signal 代替 exit-status
@@ -2142,13 +2207,7 @@ async fn run_terminal(
             _ = &mut idle_timer => {
                 // 生效间隔逐次判定：显式配置 > AI sidecar 自动 > 禁用（轮询自醒，
                 // 顺带覆盖 sidecar 中途退出回到禁用态）
-                let eff_secs = if host_idle_secs > 0 {
-                    host_idle_secs as u64
-                } else if crate::sidecar::has_sidecar(sid.to_string()) {
-                    AI_AUTO_IDLE_SECS
-                } else {
-                    0
-                };
+                let eff_secs = effective_idle_secs(host_idle_secs, sid);
                 if eff_secs > 0 {
                     // sudo 密码提示等待期不发：NUL 会混入密码输入导致认证失败；
                     // ZMODEM 会话期间也不发：NUL 混入 rz 输入流会破坏帧定界
@@ -2160,7 +2219,7 @@ async fn run_terminal(
                     }
                     reset_idle(&mut idle_timer, Duration::from_secs(eff_secs));
                 } else {
-                    reset_idle(&mut idle_timer, idle_dur);
+                    reset_terminal_idle(&mut idle_timer, host_idle_secs, sid);
                 }
             }
             _ = &mut eof_grace, if eof_seen => {
@@ -2169,6 +2228,10 @@ async fn run_terminal(
             }
         }
     }
+
+    // 预热任务不得越过本连接生命周期；owner 提交校验是第二道防线。
+    warm_task.abort();
+    let _ = warm_task.await;
 
     // 冲刷 UTF-8 尾缓冲：最后一块可能停在多字节字符中间
     let tail_text = util::utf8_flush(&mut utf8_tail);
@@ -2855,11 +2918,15 @@ pub struct SendResult {
     pub truncated: bool,
 }
 
-/// OSC 完成事件扫描器：流式统计遥测钩子上报的
-/// `ESC]9;10;<exit>BEL`（兼容 ST 结尾）。事件可能跨块：解析失败时从最后一个
-/// ESC 扣留尾部，与下一块拼接后重扫；扣留上限防病态输出无限增长。
+/// OSC 完成事件扫描器。默认识别 sh marker 的 `ESC]9;10;<exit>BEL`；
+/// hooked 请求只识别带指定 request id 的 `ESC]9;11;<id>;<exit>BEL`，不再把
+/// 每提示符 9;10 或 body 换行数当作本次请求的完成依据。两种事件均兼容 ST。
+///
+/// 尾部使用字节缓冲而非 String：病态长尾部按任意字节截断时不会切进 UTF-8
+/// 字符中间而 panic。事件可能跨块，未解析尾部从最后一个 ESC 扣留并有上限。
 struct CompletionScanner {
-    tail: String,
+    tail: Vec<u8>,
+    request_id: Option<String>,
     count: usize,
     last_exit: Option<u32>,
 }
@@ -2867,21 +2934,32 @@ struct CompletionScanner {
 impl CompletionScanner {
     fn new() -> Self {
         Self {
-            tail: String::new(),
+            tail: Vec::new(),
+            request_id: None,
             count: 0,
             last_exit: None,
         }
     }
 
-    fn feed(&mut self, chunk: &str) {
+    fn for_request(request_id: &str) -> Self {
+        Self {
+            request_id: Some(request_id.to_string()),
+            ..Self::new()
+        }
+    }
+
+    fn feed(&mut self, chunk: &[u8]) {
         let mut buf = std::mem::take(&mut self.tail);
-        buf.push_str(chunk);
-        let b = buf.as_bytes();
+        buf.extend_from_slice(chunk);
         let mut i = 0;
         let mut last_esc: Option<usize> = None;
-        while i < b.len() {
-            if b[i] == 0x1b {
-                if let Some((code, end)) = parse_completion_at(b, i) {
+        while i < buf.len() {
+            if buf[i] == 0x1b {
+                let parsed = match self.request_id.as_deref() {
+                    Some(id) => parse_request_completion_at(&buf, i, id),
+                    None => parse_completion_at(&buf, i),
+                };
+                if let Some((code, end)) = parsed {
                     self.count += 1;
                     self.last_exit = Some(code);
                     i = end;
@@ -2895,15 +2973,24 @@ impl CompletionScanner {
         self.tail = match last_esc {
             Some(p) => {
                 let mut tail = buf.split_off(p);
-                // 病态守护：尾部长期解析不出且持续增长时截断保留末尾
+                // 病态守护：尾部长期解析不出且持续增长时截断保留末尾。
                 if tail.len() > 8192 {
-                    tail.split_off(tail.len() - 32)
-                } else {
-                    tail
+                    tail = tail.split_off(tail.len() - 32);
                 }
+                tail
             }
-            None => String::new(),
+            None => Vec::new(),
         };
+    }
+
+    fn completed(&self) -> bool {
+        self.count > 0
+    }
+
+    /// broadcast Lagged 表示字节流出现缺口，丢弃缺口前的半个事件，禁止与
+    /// 后续块拼成伪完成事件；已确认的历史计数与退出码保持不变。
+    fn reset_partial(&mut self) {
+        self.tail.clear();
     }
 }
 
@@ -2914,7 +3001,28 @@ fn parse_completion_at(b: &[u8], pos: usize) -> Option<(u32, usize)> {
     if !rest.starts_with(HEAD) {
         return None;
     }
+    parse_completion_exit(rest, HEAD.len(), pos)
+}
+
+/// 解析 hooked 请求独有的 `ESC]9;11;<request-id>;<exit>(BEL|ESC \)`。
+fn parse_request_completion_at(b: &[u8], pos: usize, request_id: &str) -> Option<(u32, usize)> {
+    const HEAD: &[u8] = b"\x1b]9;11;";
+    let rest = b.get(pos..)?;
+    if !rest.starts_with(HEAD) {
+        return None;
+    }
     let mut i = HEAD.len();
+    if !rest.get(i..)?.starts_with(request_id.as_bytes()) {
+        return None;
+    }
+    i += request_id.len();
+    if rest.get(i) != Some(&b';') {
+        return None;
+    }
+    parse_completion_exit(rest, i + 1, pos)
+}
+
+fn parse_completion_exit(rest: &[u8], mut i: usize, pos: usize) -> Option<(u32, usize)> {
     let mut code: u32 = 0;
     let mut digits = 0;
     while i < rest.len() && rest[i].is_ascii_digit() {
@@ -2938,81 +3046,98 @@ fn parse_completion_at(b: &[u8], pos: usize) -> Option<(u32, usize)> {
     }
 }
 
-/// `POST /api/ssh/send/{sid}?wait_ms=`
-///
-/// 向已有终端会话注入命令并收集输出。
-/// body 即为要发送到 SSH stdin 的文本，以 `\n` 结尾执行命令；多行文本
-/// 按行数等待相应次数的完成事件。
-///
-/// 收集策略：bash/zsh 会话（含 bash-as-sh）由每提示符遥测钩子上报完成
-/// 事件与退出码；dash/ash/ksh 等 POSIX sh 家族在命令后追加独立上报行
-/// （标记模式，该行在用户终端可见）；其余 shell 与无尾 `\n` 的悬空命令
-/// 退化为输出静默判定。`wait_ms` 为所有场景的硬上限。同一会话的并发
-/// 收集按 sid 串行化。
-pub async fn send_handler(
-    Path(sid): Path<String>,
-    Query(query): Query<SendQuery>,
-    body: String,
-) -> Result<impl IntoResponse, crate::errors::AppError> {
-    // 同一会话串行化：并发注入的输出在广播流中无法区分归属
-    let collect_lock = ssh_svc::acquire_collect_lock(&sid).await;
-    let _guard = collect_lock.lock().await;
+struct SendPreparation {
+    payloads: Vec<String>,
+    /// Some = 必须等到对应完成事件；None = 本请求只能使用 quiesce 兜底。
+    scanner: Option<CompletionScanner>,
+    /// 悬空输入/空白 body 从注入起算；完整 body 的 None 模式仍需先见输出。
+    quiesce_from_injection: bool,
+}
 
-    // 先订阅输出，再发送命令，避免竞态丢失
-    let output_tx = ssh_svc::get_terminal_output(&sid).await?;
-    let mut rx = output_tx.subscribe();
-    let tx = ssh_svc::get_terminal_sender(&sid).await?;
+fn prepare_send(mode: ssh_svc::CompletionMode, body: &str) -> SendPreparation {
+    let request_id = Uuid::new_v4().simple().to_string();
+    prepare_send_with_request_id(mode, body, &request_id)
+}
 
-    let mode = ssh_svc::get_terminal_completion(&sid).await;
-    let hooked = mode == ssh_svc::CompletionMode::Hooked;
-    // marker 模式：上报后缀并入最后一个非空命令行（独立成行会多消耗一次
-    // 提示符周期，用户终端每条命令后多出空提示符行）。body 须以 \n 结尾
-    // （完整命令行才可依附）；末行疑似 heredoc 终止符等不可依附时退回
-    // 独立上报行；悬空半行 / 全空白 body 退化为静默兜底。
-    let mut send_marker = false;
-    let send_body: Vec<String> = if mode == ssh_svc::CompletionMode::Marker
-        && body.ends_with('\n')
-        && !body.trim().is_empty()
-    {
-        match merge_marker(&body) {
-            Some(merged) => {
-                send_marker = true;
-                vec![merged]
-            }
-            None => {
-                send_marker = true;
-                vec![body.clone(), SH_MARKER_LINE.to_string()]
-            }
-        }
-    } else {
-        vec![body.clone()]
-    };
-    // 完成事件数预期：钩子模式 = 注入行数（每行执行完各出一次提示符/钩子）；
-    // 标记模式 = 1（上报后缀/上报行只发一次事件）
-    let expected = if hooked {
-        body.matches('\n').count().max(1)
-    } else {
-        1
-    };
-    // 注入的命令会被终端回显：武装剥离器在收集副本中移除（终端显示不受
-    // 影响；marker 后缀已由中继层剥离，此处目标为原始命令行）
-    let mut echo_stripper = CwdEchoStripper::new(body.trim_end_matches('\n'));
-    let mut scanner = CompletionScanner::new();
-    for payload in &send_body {
-        tx.send(payload.clone())
-            .map_err(|_| crate::errors::AppError::Internal("terminal channel closed".into()))?;
+fn prepare_send_with_request_id(
+    mode: ssh_svc::CompletionMode,
+    body: &str,
+    request_id: &str,
+) -> SendPreparation {
+    let complete_body = body.ends_with('\n') && !body.trim().is_empty();
+    let quiesce_from_injection = !body.ends_with('\n') || body.trim().is_empty();
+    match mode {
+        // 独立结束命令读取整条 body 的最终 $?；每提示符 9;10 仍用于终端遥测，
+        // 但本请求只等待带此 request id 的 9;11。
+        ssh_svc::CompletionMode::Hooked if complete_body => SendPreparation {
+            payloads: vec![body.to_string(), request_marker_line(request_id)],
+            scanner: Some(CompletionScanner::for_request(request_id)),
+            quiesce_from_injection,
+        },
+        // sh marker 优先并入最后一个非空命令行；heredoc 终止符等不可并入时
+        // 使用独立上报行。只要 marker 已注入，就禁止 quiesce 抢跑。
+        ssh_svc::CompletionMode::Marker if complete_body => match merge_marker(body) {
+            Some(merged) => SendPreparation {
+                payloads: vec![merged],
+                scanner: Some(CompletionScanner::new()),
+                quiesce_from_injection,
+            },
+            None => SendPreparation {
+                payloads: vec![body.to_string(), SH_MARKER_LINE.to_string()],
+                scanner: Some(CompletionScanner::new()),
+                quiesce_from_injection,
+            },
+        },
+        // 无尾换行、空白 body 与 None 模式没有可靠完成事件，统一静默兜底。
+        _ => SendPreparation {
+            payloads: vec![body.to_string()],
+            scanner: None,
+            quiesce_from_injection,
+        },
     }
+}
+
+/// 严格按 UTF-8 字节上限追加，返回值表示是否有内容被截断。边界落在多字节
+/// 字符中间时向前回退，绝不构造非法 UTF-8，也绝不越过 200KB。
+fn append_output_capped(raw: &mut String, text: &str) -> bool {
+    if text.is_empty() {
+        return false;
+    }
+    let remaining = SEND_OUTPUT_CAP.saturating_sub(raw.len());
+    if remaining == 0 {
+        return true;
+    }
+    let mut end = text.len().min(remaining);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    raw.push_str(&text[..end]);
+    end < text.len()
+}
+
+/// 收集一次注入的广播输出。完成扫描器存在时只由匹配事件结束；不存在时才
+/// 启用 quiesce。悬空输入/空白 body 的软定时器从 injected_at 起算，即使毫无
+/// 输出也会返回；完整 body 的 None 模式保持先见输出再静默，无输出等硬上限。
+async fn collect_send_output(
+    mut rx: broadcast::Receiver<String>,
+    echo_target: &str,
+    mut scanner: Option<CompletionScanner>,
+    quiesce_from_injection: bool,
+    injected_at: tokio::time::Instant,
+    wait: Duration,
+    quiesce_dur: Duration,
+) -> SendResult {
+    let mut echo_stripper = CwdEchoStripper::new(echo_target);
+    let quiesce_enabled = scanner.is_none();
+    let mut got_output = false;
     let mut raw = String::new();
     let mut truncated = false;
     let mut session_closed = false;
-    let mut got_output = false;
     let mut timed_out = false;
 
-    let wait = query.wait_ms.clamp(1, SEND_MAX_WAIT_MS);
-    let deadline = tokio::time::sleep(Duration::from_millis(wait));
+    let deadline = tokio::time::sleep_until(injected_at + wait);
     tokio::pin!(deadline);
-    let quiesce_dur = Duration::from_millis(SEND_QUIESCE_MS);
-    let quiesce = tokio::time::sleep(quiesce_dur);
+    let quiesce = tokio::time::sleep_until(injected_at + quiesce_dur);
     tokio::pin!(quiesce);
 
     loop {
@@ -3024,20 +3149,35 @@ pub async fn send_handler(
                         if cleaned.is_empty() {
                             continue;
                         }
-                        got_output = true;
-                        quiesce.as_mut().reset(tokio::time::Instant::now() + quiesce_dur);
+                        if quiesce_enabled {
+                            got_output = true;
+                            quiesce.as_mut().reset(tokio::time::Instant::now() + quiesce_dur);
+                        }
                         let text = String::from_utf8_lossy(&cleaned);
-                        scanner.feed(&text);
-                        if raw.len() < SEND_OUTPUT_CAP {
-                            raw.push_str(&text);
-                        } else {
+                        let completed = scanner.as_mut().is_some_and(|s| {
+                            s.feed(text.as_bytes());
+                            s.completed()
+                        });
+                        if append_output_capped(&mut raw, &text) {
                             truncated = true;
                         }
-                        if hooked && scanner.count >= expected {
+                        if completed {
                             break;
                         }
                     }
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        // broadcast 已丢弃消息，即使后续字节未超 200KB 也不完整。
+                        truncated = true;
+                        // 缺口两侧不能继续拼回显或 OSC；丢掉各自不完整尾部。
+                        let _ = echo_stripper.take_pending();
+                        if let Some(s) = scanner.as_mut() {
+                            s.reset_partial();
+                        }
+                        // Lagged 本身证明有输出到过；重置静默窗口，避免沿用过期
+                        // 定时器立即收尾，也覆盖此前只有半个回显、尚未转发的情况。
+                        got_output = true;
+                        quiesce.as_mut().reset(tokio::time::Instant::now() + quiesce_dur);
+                    }
                     Err(broadcast::error::RecvError::Closed) => {
                         session_closed = true;
                         break;
@@ -3048,31 +3188,71 @@ pub async fn send_handler(
                 timed_out = true;
                 break;
             }
-            // 无钩子会话：输出静默后视为命令结束（退出码不可得）
-            _ = &mut quiesce, if !hooked && got_output => {
+            // 只有无完成事件的请求使用静默判定；悬空/空白从注入起算，完整
+            // None body 则必须已见输出（Lagged 也算有输出到过）。
+            _ = &mut quiesce, if quiesce_enabled && (quiesce_from_injection || got_output) => {
                 break;
             }
         }
     }
 
-    let output = util::strip_ansi(&raw);
-    let completed = match mode {
-        ssh_svc::CompletionMode::Hooked => scanner.count >= expected,
-        ssh_svc::CompletionMode::Marker => send_marker && scanner.count >= 1,
-        ssh_svc::CompletionMode::None => false,
+    let (completed, exit_code) = match scanner {
+        Some(s) if s.completed() => (true, s.last_exit),
+        // 未收到本次请求的确认事件时，旧事件/部分事件都不能泄漏为退出码。
+        _ => (false, None),
     };
-    Ok(handlers::ApiResponse::ok(SendResult {
-        output,
-        exit_code: if mode == ssh_svc::CompletionMode::None {
-            None
-        } else {
-            scanner.last_exit
-        },
+    SendResult {
+        output: util::strip_ansi(&raw),
+        exit_code,
         completed,
         timed_out,
         session_closed,
         truncated,
-    }))
+    }
+}
+
+/// `POST /api/ssh/send/{sid}?wait_ms=`
+///
+/// 向已有终端会话注入命令并收集输出。bash/zsh 的完整 body 后追加请求内唯一的
+/// OSC 9;11 独立结束命令；dash/ash/ksh 等 POSIX sh 家族追加/并入 9;10 marker。
+/// 无尾 `\n`、空白 body 与 None 模式才使用输出静默判定。`wait_ms` 为所有场景
+/// 的硬上限，同一会话的并发收集按 sid 串行化。
+pub async fn send_handler(
+    Path(sid): Path<String>,
+    Query(query): Query<SendQuery>,
+    body: String,
+) -> Result<impl IntoResponse, crate::errors::AppError> {
+    // 同一会话串行化：并发注入的输出在广播流中无法区分归属
+    let collect_lock = ssh_svc::acquire_collect_lock(&sid).await?;
+    let _guard = collect_lock.lock().await;
+
+    // 先订阅输出，再发送命令，避免竞态丢失。局部 sender 必须立即 drop，否则
+    // 中继与注册表都释放后，这个克隆仍会让 rx 永远收不到 Closed。
+    let output_tx = ssh_svc::get_terminal_output(&sid).await?;
+    let rx = output_tx.subscribe();
+    drop(output_tx);
+    let tx = ssh_svc::get_terminal_sender(&sid).await?;
+
+    let mode = ssh_svc::get_terminal_completion(&sid).await;
+    let prepared = prepare_send(mode, &body);
+    let injected_at = tokio::time::Instant::now();
+    for payload in prepared.payloads {
+        tx.send(payload)
+            .map_err(|_| crate::errors::AppError::Internal("terminal channel closed".into()))?;
+    }
+
+    // 原始命令回显仅在收集副本中剥离；marker 回显由中继层独立剥离。
+    let result = collect_send_output(
+        rx,
+        body.trim_end_matches('\n'),
+        prepared.scanner,
+        prepared.quiesce_from_injection,
+        injected_at,
+        Duration::from_millis(query.wait_ms.clamp(1, SEND_MAX_WAIT_MS)),
+        Duration::from_millis(SEND_QUIESCE_MS),
+    )
+    .await;
+    Ok(handlers::ApiResponse::ok(result))
 }
 
 #[cfg(test)]
@@ -3080,9 +3260,233 @@ mod send_tests {
     use super::*;
 
     #[test]
+    fn hooked_preparation_uses_unique_request_completion_not_newline_count() {
+        let body = "false\necho one\necho two\n";
+        let prepared =
+            prepare_send_with_request_id(ssh_svc::CompletionMode::Hooked, body, "req-123");
+        assert_eq!(prepared.payloads[0], body);
+        assert_eq!(prepared.payloads[1], request_marker_line("req-123"));
+        assert!(is_request_marker_line(prepared.payloads[1].trim()));
+
+        let mut scanner = prepared.scanner.unwrap();
+        // 每个真实命令行都会产生旧 9;10，但它们不能确认本次请求完成。
+        for code in [1, 0, 0, 0] {
+            scanner.feed(format!("\x1b]9;10;{code}\x07").as_bytes());
+        }
+        assert!(!scanner.completed());
+        scanner.feed(b"\x1b]9;11;other-request;9\x07");
+        assert!(!scanner.completed());
+        scanner.feed(b"\x1b]9;11;req-123;7\x07");
+        assert!(scanner.completed());
+        assert_eq!(scanner.last_exit, Some(7));
+    }
+
+    #[test]
+    fn only_complete_hooked_and_marker_bodies_get_completion_scanners() {
+        for body in ["printf partial", "  \n\n", ""] {
+            for mode in [
+                ssh_svc::CompletionMode::Hooked,
+                ssh_svc::CompletionMode::Marker,
+                ssh_svc::CompletionMode::None,
+            ] {
+                let prepared = prepare_send_with_request_id(mode, body, "req");
+                assert!(
+                    prepared.scanner.is_none(),
+                    "body={body:?}, mode={mode:?} 应走 quiesce"
+                );
+                assert_eq!(prepared.payloads, vec![body.to_string()]);
+            }
+        }
+        let hooked = prepare_send_with_request_id(ssh_svc::CompletionMode::Hooked, "true\n", "req");
+        assert!(hooked.scanner.is_some());
+        let marker = prepare_send_with_request_id(ssh_svc::CompletionMode::Marker, "true\n", "req");
+        assert!(marker.scanner.is_some());
+        assert_eq!(marker.payloads, vec![format!("true{MARKER_SUFFIX}\n")]);
+        let none = prepare_send_with_request_id(ssh_svc::CompletionMode::None, "true\n", "req");
+        assert!(none.scanner.is_none());
+    }
+
+    #[test]
+    fn request_scanner_joins_split_event_and_rejects_prefix_ids() {
+        let mut scanner = CompletionScanner::for_request("abc-123");
+        scanner.feed(b"out\x1b]9;11;abc-12;1\x07");
+        assert!(!scanner.completed());
+        scanner.feed(b"\x1b]9;11;abc-123;12");
+        assert!(!scanner.completed());
+        scanner.feed(b"7\x1b\\tail");
+        assert!(scanner.completed());
+        assert_eq!(scanner.last_exit, Some(127));
+    }
+
+    #[test]
+    fn scanner_byte_tail_truncation_is_unicode_safe() {
+        let mut scanner = CompletionScanner::new();
+        let malformed = format!("\x1b]9;10;{}", "汉".repeat(3000));
+        scanner.feed(malformed.as_bytes());
+        assert!(!scanner.completed());
+        assert!(scanner.tail.len() <= 8192);
+        // 上一次在任意字节处截断后，后续合法事件仍可正常识别。
+        scanner.feed(b"\x1b]9;10;9\x07");
+        assert!(scanner.completed());
+        assert_eq!(scanner.last_exit, Some(9));
+    }
+
+    #[test]
+    fn empty_echo_target_is_safe_passthrough() {
+        let mut stripper = CwdEchoStripper::new("");
+        assert_eq!(stripper.feed(b""), b"");
+        assert_eq!(
+            stripper.feed("中文 output\r\n".as_bytes()),
+            "中文 output\r\n".as_bytes()
+        );
+        assert_eq!(stripper.feed(b"again"), b"again");
+    }
+
+    #[test]
+    fn output_cap_is_strict_and_never_splits_utf8() {
+        let mut raw = String::new();
+        assert!(append_output_capped(
+            &mut raw,
+            &"x".repeat(SEND_OUTPUT_CAP + 10)
+        ));
+        assert_eq!(raw.len(), SEND_OUTPUT_CAP);
+
+        let mut raw = "x".repeat(SEND_OUTPUT_CAP - 1);
+        assert!(append_output_capped(&mut raw, "汉"));
+        assert_eq!(raw.len(), SEND_OUTPUT_CAP - 1);
+        assert!(raw.is_char_boundary(raw.len()));
+        assert!(!append_output_capped(&mut raw, "z"));
+        assert_eq!(raw.len(), SEND_OUTPUT_CAP);
+        assert!(append_output_capped(&mut raw, "more"));
+    }
+
+    #[tokio::test]
+    async fn dangling_input_quiesces_from_injection_even_without_output() {
+        let (_tx, rx) = broadcast::channel(4);
+        let result = collect_send_output(
+            rx,
+            "",
+            None,
+            true,
+            tokio::time::Instant::now(),
+            Duration::from_millis(500),
+            Duration::from_millis(10),
+        )
+        .await;
+        assert!(!result.timed_out, "无输出悬空输入不应占满 wait");
+        assert!(!result.completed);
+        assert_eq!(result.exit_code, None);
+        assert!(!result.session_closed);
+    }
+
+    #[tokio::test]
+    async fn complete_none_input_without_output_waits_for_deadline() {
+        let (_tx, rx) = broadcast::channel(4);
+        let result = collect_send_output(
+            rx,
+            "sleep 1",
+            None,
+            false,
+            tokio::time::Instant::now(),
+            Duration::from_millis(30),
+            Duration::from_millis(1),
+        )
+        .await;
+        assert!(result.timed_out);
+        assert!(!result.completed);
+        assert_eq!(result.exit_code, None);
+    }
+
+    #[tokio::test]
+    async fn marker_disables_quiesce_and_completes_immediately() {
+        let (tx, rx) = broadcast::channel(4);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            tx.send("done\r\n\x1b]9;10;42\x07".to_string()).unwrap();
+        });
+        let result = collect_send_output(
+            rx,
+            "",
+            Some(CompletionScanner::new()),
+            false,
+            tokio::time::Instant::now(),
+            Duration::from_millis(500),
+            Duration::from_millis(5),
+        )
+        .await;
+        assert!(result.completed, "quiesce 不得在 marker 到达前抢跑");
+        assert_eq!(result.exit_code, Some(42));
+        assert_eq!(result.output, "done\r\n");
+        assert!(!result.timed_out);
+    }
+
+    #[tokio::test]
+    async fn unconfirmed_request_never_leaks_an_exit_code() {
+        let (tx, rx) = broadcast::channel(4);
+        tx.send("old\x1b]9;10;3\x07\x1b]9;11;other;4\x07".to_string())
+            .unwrap();
+        let result = collect_send_output(
+            rx,
+            "",
+            Some(CompletionScanner::for_request("mine")),
+            false,
+            tokio::time::Instant::now(),
+            Duration::from_millis(20),
+            Duration::from_millis(5),
+        )
+        .await;
+        assert!(result.timed_out);
+        assert!(!result.completed);
+        assert_eq!(result.exit_code, None);
+        assert_eq!(result.output, "old");
+    }
+
+    #[tokio::test]
+    async fn lagged_broadcast_marks_output_truncated() {
+        let (tx, rx) = broadcast::channel(1);
+        tx.send("lost-1".to_string()).unwrap();
+        tx.send("lost-2".to_string()).unwrap();
+        tx.send("tail\x1b]9;10;0\x07".to_string()).unwrap();
+        let result = collect_send_output(
+            rx,
+            "",
+            Some(CompletionScanner::new()),
+            false,
+            tokio::time::Instant::now(),
+            Duration::from_millis(500),
+            Duration::from_millis(5),
+        )
+        .await;
+        assert!(result.truncated);
+        assert!(result.completed);
+        assert_eq!(result.output, "tail");
+    }
+
+    #[tokio::test]
+    async fn collector_enforces_utf8_cap_while_scanning_full_chunk() {
+        let (tx, rx) = broadcast::channel(4);
+        let chunk = format!("{}\x1b]9;10;0\x07", "汉".repeat(SEND_OUTPUT_CAP / 3 + 10));
+        tx.send(chunk).unwrap();
+        let result = collect_send_output(
+            rx,
+            "",
+            Some(CompletionScanner::new()),
+            false,
+            tokio::time::Instant::now(),
+            Duration::from_millis(500),
+            Duration::from_millis(5),
+        )
+        .await;
+        assert!(result.truncated);
+        assert!(result.completed);
+        assert!(result.output.len() <= SEND_OUTPUT_CAP);
+        assert_eq!(result.exit_code, Some(0));
+    }
+
+    #[test]
     fn scanner_parses_bel_terminated_events() {
         let mut s = CompletionScanner::new();
-        s.feed("out\x1b]9;10;0\x07more");
+        s.feed(b"out\x1b]9;10;0\x07more");
         assert_eq!(s.count, 1);
         assert_eq!(s.last_exit, Some(0));
     }
@@ -3090,7 +3494,7 @@ mod send_tests {
     #[test]
     fn scanner_parses_st_terminated_events() {
         let mut s = CompletionScanner::new();
-        s.feed("out\x1b]9;10;127\x1b\\tail");
+        s.feed(b"out\x1b]9;10;127\x1b\\tail");
         assert_eq!(s.count, 1);
         assert_eq!(s.last_exit, Some(127));
     }
@@ -3098,9 +3502,9 @@ mod send_tests {
     #[test]
     fn scanner_joins_event_across_chunks() {
         let mut s = CompletionScanner::new();
-        s.feed("out\x1b]9;10;2");
+        s.feed(b"out\x1b]9;10;2");
         assert_eq!(s.count, 0);
-        s.feed("\x07done");
+        s.feed(b"\x07done");
         assert_eq!(s.count, 1);
         assert_eq!(s.last_exit, Some(2));
     }
@@ -3108,7 +3512,7 @@ mod send_tests {
     #[test]
     fn scanner_ignores_cwd_reports_and_colors() {
         let mut s = CompletionScanner::new();
-        s.feed("\x1b]9;9;/home\x07\x1b[31mred\x1b[0m\x1b]9;10;1\x07");
+        s.feed(b"\x1b]9;9;/home\x07\x1b[31mred\x1b[0m\x1b]9;10;1\x07");
         assert_eq!(s.count, 1);
         assert_eq!(s.last_exit, Some(1));
     }
@@ -3116,7 +3520,7 @@ mod send_tests {
     #[test]
     fn scanner_counts_multiple_events_and_keeps_last_code() {
         let mut s = CompletionScanner::new();
-        s.feed("\x1b]9;10;0\x07\x1b]9;10;3\x07");
+        s.feed(b"\x1b]9;10;0\x07\x1b]9;10;3\x07");
         assert_eq!(s.count, 2);
         assert_eq!(s.last_exit, Some(3));
     }
@@ -3124,7 +3528,7 @@ mod send_tests {
     #[test]
     fn scanner_rejects_overlong_and_empty_codes() {
         let mut s = CompletionScanner::new();
-        s.feed("\x1b]9;10;1234\x07\x1b]9;10;\x07");
+        s.feed(b"\x1b]9;10;1234\x07\x1b]9;10;\x07");
         assert_eq!(s.count, 0);
         assert_eq!(s.last_exit, None);
     }

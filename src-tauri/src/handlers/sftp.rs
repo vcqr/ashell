@@ -56,8 +56,13 @@ pub async fn open(
             .await?;
     let session = ssh_svc::Session::connect(&state.db, &state.config.crypto_key, &host).await?;
     let session_arc = Arc::new(session);
-    ssh_svc::set_client(sid.clone(), session_arc.clone()).await;
-    session_arc.open_sftp(&sid).await?;
+    let owner = ssh_svc::new_session_owner();
+    ssh_svc::set_client(sid.clone(), session_arc.clone(), owner).await;
+    if let Err(e) = session_arc.open_sftp_owned(&sid, owner).await {
+        // 建连成功但 SFTP 子系统失败时不能把 Session 留在注册表里。
+        ssh_svc::remove_owned(&sid, owner).await;
+        return Err(e);
+    }
     Ok(ApiResponse::ok(OpenResp { sid }))
 }
 

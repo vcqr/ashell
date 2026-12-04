@@ -9,11 +9,11 @@
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use crate::errors::AppResult;
+use crate::errors::{AppError, AppResult};
 use crate::service::ssh as ssh_svc;
 
 #[derive(Debug, Serialize)]
@@ -432,9 +432,18 @@ struct CpuTicks {
     idle: u64,
 }
 
+const SYSINFO_EXEC_TIMEOUT: Duration = Duration::from_secs(15);
+
 pub async fn collect(sid: &str) -> AppResult<SysInfo> {
     let session = ssh_svc::get_client(sid).await?;
-    let result = session.execute(SCRIPT).await?;
+    let result = tokio::time::timeout(SYSINFO_EXEC_TIMEOUT, session.execute(SCRIPT))
+        .await
+        .map_err(|_| {
+            AppError::Ssh(format!(
+                "system information collection timed out after {}s",
+                SYSINFO_EXEC_TIMEOUT.as_secs()
+            ))
+        })??;
     let (mut info, cpu_ticks) = parse(&result.stdout);
     info.cpu_percent = cpu_percent_for(sid, cpu_ticks);
     Ok(info)

@@ -8,8 +8,8 @@
 //! - WebSocket 关闭或显式 close 时统一从两个 map 中移除并断开
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::sync::Mutex;
 use std::time::Duration;
 
 use once_cell::sync::Lazy;
@@ -19,7 +19,6 @@ use russh::client::{
 use russh::keys::{decode_secret_key, PrivateKeyWithHashAlg};
 use russh::{Channel, ChannelMsg, ChannelOpenHandleInner, Disconnect};
 use russh_sftp::client::SftpSession;
-use tokio::io::AsyncWriteExt;
 use tokio::sync::{broadcast, mpsc, Mutex as AsyncMutex, RwLock};
 
 use crate::errors::{AppError, AppResult, KbdPrompt};
@@ -63,26 +62,44 @@ pub fn noop_stage_reporter() -> &'static StageReporter<'static> {
     &|_| {}
 }
 
-static SSH_CLIENT_MAP: Lazy<RwLock<HashMap<String, Arc<Session>>>> =
+static NEXT_SESSION_OWNER: AtomicU64 = AtomicU64::new(1);
+
+/// 为一次物理连接分配全局唯一 owner。sid 可以在重连时复用，owner 不能复用。
+pub fn new_session_owner() -> u64 {
+    NEXT_SESSION_OWNER.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Debug)]
+struct Owned<T> {
+    owner: u64,
+    value: T,
+}
+
+/// 仅在 owner 匹配时从映射摘除条目；不匹配时不产生任何副作用。
+fn take_if_owner<T>(
+    map: &mut HashMap<String, Owned<T>>,
+    sid: &str,
+    owner: u64,
+) -> Option<Owned<T>> {
+    if map.get(sid).is_some_and(|entry| entry.owner == owner) {
+        map.remove(sid)
+    } else {
+        None
+    }
+}
+
+static SSH_CLIENT_MAP: Lazy<RwLock<HashMap<String, Owned<Arc<Session>>>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
 
-static SFTP_SESSION_MAP: Lazy<RwLock<HashMap<String, Arc<SftpSession>>>> =
-    Lazy::new(|| RwLock::new(HashMap::new()));
+/// 同一 owner 的 SFTP 会话及提权元数据整体替换，避免会话与状态来自不同代。
+struct SftpState {
+    session: Arc<SftpSession>,
+    elevated: bool,
+    sudo_password: Option<String>,
+    elevate_user: Option<String>,
+}
 
-/// sid -> 当前 SFTP 会话是否为 sudo 提权（root）。
-/// 终端重连会用同一 sid 重建普通 sftp 会话，靠这个标记感知"提权被覆盖"并自动恢复。
-static SFTP_ELEVATED_MAP: Lazy<RwLock<HashMap<String, bool>>> =
-    Lazy::new(|| RwLock::new(HashMap::new()));
-
-/// sid -> 提权会话可复用的 sudo 密码（仅内存，随会话释放）。
-/// 提权时输入一次即可让后续 shell 类操作（du/压缩/解压）免再次询问；
-/// 还原普通会话或释放会话时清除。NOPASSWD 主机不产生此条目。
-static SUDO_PASSWORD_MAP: Lazy<RwLock<HashMap<String, String>>> =
-    Lazy::new(|| RwLock::new(HashMap::new()));
-
-/// sid -> 提权目标用户（含 "root"）。切换用户（sudo -u）后，shell 类
-/// 操作与终端重连的提权恢复都按同一目标用户执行；还原普通会话时清除。
-static SFTP_ELEVATE_USER_MAP: Lazy<RwLock<HashMap<String, String>>> =
+static SFTP_STATE_MAP: Lazy<RwLock<HashMap<String, Owned<SftpState>>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
 
 /// 远端 sftp-server 二进制路径探测（POSIX sh，BusyBox 兼容）。依次：
@@ -130,6 +147,21 @@ fn sftp_client_config() -> russh_sftp::client::Config {
 /// 堡垒机等对 exec 不回应的设备上 execute 会永久挂起，必须兜住。
 const SFTP_ELEVATE_DETECT_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// NOPASSWD 只是短探测，必须独立限时；不能影响真正的长命令执行。
+const NOPASSWD_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+async fn probe_nopasswd(session: &Session) -> bool {
+    match tokio::time::timeout(
+        NOPASSWD_PROBE_TIMEOUT,
+        session.execute("sudo -n true 2>/dev/null"),
+    )
+    .await
+    {
+        Ok(Ok(result)) => result.exit_status == 0,
+        Ok(Err(_)) | Err(_) => false,
+    }
+}
+
 /// 把 sudo 拒绝时的 stderr 摘要整理成错误信息（空则退化为 exit code）
 fn stderr_detail(stderr: &[u8], exit_status: u32) -> String {
     let msg = String::from_utf8_lossy(stderr).trim().to_string();
@@ -163,14 +195,7 @@ fn sudo_sftp_cmd(path: &str, user: Option<&str>, feed_password: bool) -> String 
     format!("{cmd} '{path}'")
 }
 
-/// 终端会话的外部命令注入通道（POST /api/ssh/send/{sid} → SSH stdin）
-static TERMINAL_SENDER_MAP: Lazy<RwLock<HashMap<String, mpsc::UnboundedSender<String>>>> =
-    Lazy::new(|| RwLock::new(HashMap::new()));
-
-/// 终端会话的 SSH 输出广播通道（SSH stdout/stderr → send_handler 收集）
-static TERMINAL_OUTPUT_MAP: Lazy<RwLock<HashMap<String, broadcast::Sender<String>>>> =
-    Lazy::new(|| RwLock::new(HashMap::new()));
-
+/// 终端通道、完成信号与收集锁作为一个 owner 条目原子注册和清理。
 /// 终端会话的完成信号模式（send_handler 收集策略选择）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompletionMode {
@@ -183,14 +208,16 @@ pub enum CompletionMode {
     None,
 }
 
-/// 终端会话的完成信号模式（未登记视为 [`CompletionMode::None`]）
-static TERMINAL_COMPLETION_MAP: Lazy<RwLock<HashMap<String, CompletionMode>>> =
-    Lazy::new(|| RwLock::new(HashMap::new()));
+struct TerminalState {
+    sender: mpsc::UnboundedSender<String>,
+    output: broadcast::Sender<String>,
+    completion: CompletionMode,
+    /// 同一会话同时只允许一个收集循环，避免并发注入交叉读取输出。
+    collect_lock: Arc<AsyncMutex<()>>,
+}
 
-/// send 收集互斥：同一会话同时只允许一个收集循环，
-/// 避免并发注入时两个调用交叉读走对方的输出
-static TERMINAL_COLLECT_LOCKS: Lazy<Mutex<HashMap<String, Arc<AsyncMutex<()>>>>> =
-    Lazy::new(|| Mutex::new(HashMap::new()));
+static TERMINAL_STATE_MAP: Lazy<RwLock<HashMap<String, Owned<TerminalState>>>> =
+    Lazy::new(|| RwLock::new(HashMap::new()));
 
 /// 命令执行结果
 #[allow(dead_code)]
@@ -199,6 +226,70 @@ pub struct CommandExecutedResult {
     pub stdout: String,
     pub stderr: String,
     pub exit_status: u32,
+}
+
+/// execute 输出分别限量，避免远端异常进程把本机内存耗尽。
+const EXEC_STDOUT_LIMIT: usize = 4 * 1024 * 1024;
+const EXEC_STDERR_LIMIT: usize = 1024 * 1024;
+const EXEC_EOF_GRACE: Duration = Duration::from_secs(5);
+
+/// 不依赖真实 SSH Session 的结果累积器，便于单测边界与结束语义。
+#[derive(Default)]
+struct CommandResultAccumulator {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    exit_status: Option<u32>,
+    saw_eof: bool,
+    saw_close: bool,
+}
+
+impl CommandResultAccumulator {
+    fn push_stdout(&mut self, data: &[u8]) -> AppResult<()> {
+        Self::push(&mut self.stdout, data, EXEC_STDOUT_LIMIT, "stdout")
+    }
+
+    fn push_stderr(&mut self, data: &[u8]) -> AppResult<()> {
+        Self::push(&mut self.stderr, data, EXEC_STDERR_LIMIT, "stderr")
+    }
+
+    fn push(buf: &mut Vec<u8>, data: &[u8], limit: usize, stream: &str) -> AppResult<()> {
+        if data.len() > limit.saturating_sub(buf.len()) {
+            return Err(AppError::Ssh(format!(
+                "remote command {stream} exceeded {limit} bytes"
+            )));
+        }
+        buf.extend_from_slice(data);
+        Ok(())
+    }
+
+    fn finish(self) -> AppResult<CommandExecutedResult> {
+        let normal_end = self.saw_eof || self.saw_close;
+        let exit_status = match self.exit_status {
+            Some(status) => status,
+            // 兼容性：部分服务器正常 EOF/Close 却不发送 exit-status，历史调用方
+            // 依赖此类短命令按成功处理。仅限已观察到正常结束；异常 None 在下方报错。
+            None if normal_end => 0,
+            None => {
+                return Err(AppError::Ssh(
+                    "remote command channel ended abnormally without an exit status".into(),
+                ));
+            }
+        };
+        Ok(CommandExecutedResult {
+            stdout: String::from_utf8_lossy(&self.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&self.stderr).to_string(),
+            exit_status,
+        })
+    }
+}
+
+fn command_exit_signal_error(signal_name: &str, error_message: &str) -> AppError {
+    let detail = error_message.trim();
+    AppError::Ssh(if detail.is_empty() {
+        format!("remote command terminated by signal {signal_name}")
+    } else {
+        format!("remote command terminated by signal {signal_name}: {detail}")
+    })
 }
 
 /// check_server_key 拒绝密钥时留下的待确认信息：握手会以 UnknownKey 失败，
@@ -218,6 +309,8 @@ struct PendingHostKey {
 /// 路由到 [`crate::service::forward`] 中对应的规则。
 pub struct ClientHandler {
     sid: Arc<AsyncMutex<Option<String>>>,
+    /// set_client 写入的连接代际；远程转发回连必须匹配同代 manager。
+    owner: Arc<AtomicU64>,
     /// 被连主机身份：known_hosts 按 addr + port + key_type 查询
     host_id: i64,
     addr: String,
@@ -243,13 +336,16 @@ impl ClientHandler {
         SharedSlot<String>,
         SharedSlot<PendingHostKey>,
         SharedSlot<String>,
+        Arc<AtomicU64>,
     ) {
         let sid = Arc::new(AsyncMutex::new(None));
         let pending_key = Arc::new(AsyncMutex::new(None));
         let banner_slot = Arc::new(AsyncMutex::new(None));
+        let owner = Arc::new(AtomicU64::new(0));
         (
             Self {
                 sid: Arc::clone(&sid),
+                owner: Arc::clone(&owner),
                 host_id,
                 addr,
                 port,
@@ -260,6 +356,7 @@ impl ClientHandler {
             sid,
             pending_key,
             banner_slot,
+            owner,
         )
     }
 }
@@ -364,8 +461,14 @@ impl Handler for ClientHandler {
             );
             return Ok(());
         };
+        let owner = self.owner.load(Ordering::Acquire);
+        if owner == 0 {
+            log::warn!("forwarded-tcpip ignored: session has no registered owner");
+            return Ok(());
+        }
         forward_svc::accept_remote_channel(
             &sid,
+            owner,
             connected_address.to_string(),
             connected_port,
             channel,
@@ -394,6 +497,8 @@ fn is_password_prompt(text: &str) -> bool {
 pub struct Session {
     handle: AsyncMutex<Handle<ClientHandler>>,
     sid_slot: Arc<AsyncMutex<Option<String>>>,
+    /// 与 ClientHandler 共享；0 表示尚未通过 set_client 注册。
+    owner: Arc<AtomicU64>,
     /// 认证横幅暂存槽（与 ClientHandler 共享），建连成功后由 take_banner 取出
     banner_slot: Arc<AsyncMutex<Option<String>>>,
     /// 跳板机会话：目标连接建立在其 direct-tcpip 通道之上，
@@ -508,7 +613,7 @@ impl Session {
             .map_err(|_| AppError::BadRequest(format!("invalid port: {}", host.port)))?;
         let addr = (host.addr.as_str(), port);
 
-        let (handler, sid_slot, pending_key, banner_slot) =
+        let (handler, sid_slot, pending_key, banner_slot, owner) =
             ClientHandler::new(host.id, host.addr.clone(), port, pool.clone());
         // 手动建 TCP（限时）后再在流上完成 SSH 握手：与 russh client::connect 的
         // 内部流程一致，但能区分"TCP 连不上"与"握手失败"两个阶段并分别限时/上报
@@ -550,6 +655,7 @@ impl Session {
         Ok(Self {
             handle: AsyncMutex::new(handle),
             sid_slot,
+            owner,
             banner_slot,
             jump: None,
         })
@@ -570,7 +676,7 @@ impl Session {
             .port
             .parse()
             .map_err(|_| AppError::BadRequest(format!("invalid port: {}", host.port)))?;
-        let (handler, sid_slot, pending_key, banner_slot) =
+        let (handler, sid_slot, pending_key, banner_slot, owner) =
             ClientHandler::new(host.id, host.addr.clone(), port, pool.clone());
         progress(ConnectStage::Handshake);
         let result = client::connect_stream(Self::build_config(host), stream, handler).await;
@@ -584,6 +690,7 @@ impl Session {
         Ok(Self {
             handle: AsyncMutex::new(handle),
             sid_slot,
+            owner,
             banner_slot,
             jump: None,
         })
@@ -872,6 +979,22 @@ impl Session {
         }
     }
 
+    /// 当前 Session 的登记代际；set_client 之前为 None。
+    pub(crate) fn owner(&self) -> Option<u64> {
+        match self.owner.load(Ordering::Acquire) {
+            0 => None,
+            owner => Some(owner),
+        }
+    }
+
+    fn require_owner(&self) -> AppResult<u64> {
+        self.owner().ok_or_else(|| {
+            AppError::Ssh(
+                "SSH session must be registered with set_client before opening SFTP".into(),
+            )
+        })
+    }
+
     /// 把 sid 写入 client handler，使后续远程转发回连能路由到本会话
     pub async fn attach_sid(&self, sid: &str) {
         *self.sid_slot.lock().await = Some(sid.to_string());
@@ -977,39 +1100,62 @@ impl Session {
         Self::read_channel_result(&mut ch).await
     }
 
-    /// 读干 channel 直到对端关闭，聚合 stdout/stderr/exit_status
+    /// 读干 channel，聚合有上限的 stdout/stderr，并保留真实退出语义。
+    /// 不设置命令总超时；仅在收到 EOF 后用 5s 宽限等待迟到的 exit-status/Close。
     async fn read_channel_result(ch: &mut Channel<Msg>) -> AppResult<CommandExecutedResult> {
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let mut exit: Option<u32> = None;
+        let mut acc = CommandResultAccumulator::default();
+        let mut eof_deadline = None;
 
-        while let Some(msg) = ch.wait().await {
-            match msg {
-                ChannelMsg::Data { ref data } => {
-                    let _ = stdout.write_all(data).await;
+        loop {
+            let next = match eof_deadline {
+                Some(deadline) => match tokio::time::timeout_at(deadline, ch.wait()).await {
+                    Ok(next) => next,
+                    Err(_) => return acc.finish(),
+                },
+                None => ch.wait().await,
+            };
+            match next {
+                Some(ChannelMsg::Data { ref data }) => acc.push_stdout(data)?,
+                Some(ChannelMsg::ExtendedData { ref data, ext: 1 }) => acc.push_stderr(data)?,
+                Some(ChannelMsg::ExitStatus { exit_status }) => {
+                    acc.exit_status = Some(exit_status);
                 }
-                ChannelMsg::ExtendedData { ref data, ext } => {
-                    if ext == 1 {
-                        let _ = stderr.write_all(data).await;
+                Some(ChannelMsg::ExitSignal {
+                    ref signal_name,
+                    ref error_message,
+                    ..
+                }) => {
+                    return Err(command_exit_signal_error(
+                        &format!("{signal_name:?}"),
+                        error_message,
+                    ));
+                }
+                Some(ChannelMsg::Eof) => {
+                    if !acc.saw_eof {
+                        acc.saw_eof = true;
+                        eof_deadline = Some(tokio::time::Instant::now() + EXEC_EOF_GRACE);
                     }
                 }
-                ChannelMsg::ExitStatus { exit_status } => exit = Some(exit_status),
-                ChannelMsg::Eof | ChannelMsg::Close => {}
-                _ => {}
+                Some(ChannelMsg::Close) => {
+                    acc.saw_close = true;
+                    return acc.finish();
+                }
+                Some(_) => {}
+                None => return acc.finish(),
             }
         }
-
-        Ok(CommandExecutedResult {
-            stdout: String::from_utf8_lossy(&stdout).to_string(),
-            stderr: String::from_utf8_lossy(&stderr).to_string(),
-            exit_status: exit.unwrap_or(0),
-        })
     }
 
     /// 在该会话上打开 sftp 子通道并保存到 sid 映射
     ///
     /// subsystem 应答 + SFTP INIT 握手带硬超时（见 [`SFTP_OPEN_TIMEOUT`]）。
     pub async fn open_sftp(&self, sid: &str) -> AppResult<Arc<SftpSession>> {
+        self.open_sftp_owned(sid, self.require_owner()?).await
+    }
+
+    /// 只有 sid 当前仍登记为同一 owner、且指向本 Session 时才提交新 SFTP 状态。
+    pub async fn open_sftp_owned(&self, sid: &str, owner: u64) -> AppResult<Arc<SftpSession>> {
+        self.ensure_owner(sid, owner).await?;
         let channel = self.channel_open_session().await?;
         let opened = tokio::time::timeout(SFTP_OPEN_TIMEOUT, async {
             channel
@@ -1034,18 +1180,59 @@ impl Session {
             }
         };
         let arc = Arc::new(sftp);
-        SFTP_SESSION_MAP
-            .write()
-            .await
-            .insert(sid.to_string(), arc.clone());
-        SFTP_ELEVATED_MAP
-            .write()
-            .await
-            .insert(sid.to_string(), false);
-        // 还原普通会话：提权密码缓存与目标用户一并失效
-        SUDO_PASSWORD_MAP.write().await.remove(sid);
-        SFTP_ELEVATE_USER_MAP.write().await.remove(sid);
+        self.commit_sftp(sid, owner, arc.clone(), false, None, None)
+            .await?;
         Ok(arc)
+    }
+
+    async fn ensure_owner(&self, sid: &str, owner: u64) -> AppResult<()> {
+        let clients = SSH_CLIENT_MAP.read().await;
+        match clients.get(sid) {
+            Some(entry)
+                if entry.owner == owner && std::ptr::eq(Arc::as_ptr(&entry.value), self) =>
+            {
+                Ok(())
+            }
+            _ => Err(AppError::Conflict(format!(
+                "stale SSH session owner {owner} for sid {sid}"
+            ))),
+        }
+    }
+
+    async fn commit_sftp(
+        &self,
+        sid: &str,
+        owner: u64,
+        session: Arc<SftpSession>,
+        elevated: bool,
+        elevate_user: Option<String>,
+        sudo_password: Option<String>,
+    ) -> AppResult<()> {
+        // 持有 client 读锁直到 SFTP 状态提交完成：set_client 必须等待，
+        // 因而旧代不可能在新 client 已登记后再写入 SFTP 状态。
+        let clients = SSH_CLIENT_MAP.read().await;
+        match clients.get(sid) {
+            Some(entry)
+                if entry.owner == owner && std::ptr::eq(Arc::as_ptr(&entry.value), self) => {}
+            _ => {
+                return Err(AppError::Conflict(format!(
+                    "stale SSH session owner {owner} for sid {sid}"
+                )));
+            }
+        }
+        SFTP_STATE_MAP.write().await.insert(
+            sid.to_string(),
+            Owned {
+                owner,
+                value: SftpState {
+                    session,
+                    elevated,
+                    sudo_password,
+                    elevate_user,
+                },
+            },
+        );
+        Ok(())
     }
 
     /// 以 sudo 提权打开 sftp 会话（临时提权）：不走 request_subsystem（sshd 会以
@@ -1066,6 +1253,20 @@ impl Session {
         user: Option<&str>,
         path_override: Option<&str>,
     ) -> AppResult<Arc<SftpSession>> {
+        self.open_sftp_elevated_owned(sid, password, user, path_override, self.require_owner()?)
+            .await
+    }
+
+    /// owner 匹配的提权提交入口，供终端后台 warm/re-elevate 任务使用。
+    pub async fn open_sftp_elevated_owned(
+        &self,
+        sid: &str,
+        password: Option<&str>,
+        user: Option<&str>,
+        path_override: Option<&str>,
+        owner: u64,
+    ) -> AppResult<Arc<SftpSession>> {
+        self.ensure_owner(sid, owner).await?;
         let user = user.map(str::trim).filter(|s| !s.is_empty());
         let path = match path_override.map(str::trim).filter(|p| !p.is_empty()) {
             Some(p) => p.to_string(),
@@ -1100,11 +1301,7 @@ impl Session {
             }
         };
 
-        let nopasswd = self
-            .execute("sudo -n true 2>/dev/null")
-            .await
-            .map(|r| r.exit_status == 0)
-            .unwrap_or(false);
+        let nopasswd = probe_nopasswd(self).await;
         log::info!(
             "[{sid}] sftp elevate: server={path} user={} nopasswd={nopasswd}",
             user.unwrap_or("root")
@@ -1123,21 +1320,22 @@ impl Session {
             }
             (false, None) => Err(AppError::BadRequest("ELEVATE_PASSWORD_REQUIRED".into())),
         };
-        // 提权成功：记录目标用户（shell 类操作与重连恢复跟随），并缓存密码
-        // 供会话内后续 shell 操作（du/压缩/解压）复用，免得每个操作都重新询问
-        if result.is_ok() {
-            SFTP_ELEVATE_USER_MAP
-                .write()
-                .await
-                .insert(sid.to_string(), user.unwrap_or("root").to_string());
-            if let Some(pwd) = password.filter(|p| !p.is_empty()) {
-                SUDO_PASSWORD_MAP
-                    .write()
-                    .await
-                    .insert(sid.to_string(), pwd.to_string());
+        match result {
+            Ok(arc) => {
+                // 会话、提权标记、目标用户与密码作为同一 owner 状态一次提交。
+                self.commit_sftp(
+                    sid,
+                    owner,
+                    arc.clone(),
+                    true,
+                    Some(user.unwrap_or("root").to_string()),
+                    password.filter(|p| !p.is_empty()).map(str::to_string),
+                )
+                .await?;
+                Ok(arc)
             }
+            Err(e) => Err(e),
         }
-        result
     }
 
     /// exec 一条"最终 exec sftp-server"的命令并完成 SFTP 握手。
@@ -1243,16 +1441,9 @@ impl Session {
             }
         }
 
-        let arc = Arc::new(sftp);
-        SFTP_SESSION_MAP
-            .write()
-            .await
-            .insert(sid.to_string(), arc.clone());
-        SFTP_ELEVATED_MAP
-            .write()
-            .await
-            .insert(sid.to_string(), true);
-        Ok(arc)
+        // 提交统一由 open_sftp_elevated_owned 完成，避免自检成功但 owner 已更替时
+        // 留下半个提权状态。
+        Ok(Arc::new(sftp))
     }
 
     pub async fn disconnect(&self) {
@@ -1269,9 +1460,28 @@ impl Session {
     }
 }
 
-/// 注册 sid -> SSH session
-pub async fn set_client(sid: String, sess: Arc<Session>) {
-    SSH_CLIENT_MAP.write().await.insert(sid, sess);
+/// 注册 sid -> SSH session，并清理被替换代际持有的转发和连接。
+pub async fn set_client(sid: String, sess: Arc<Session>, owner: u64) {
+    sess.owner.store(owner, Ordering::Release);
+    let previous = SSH_CLIENT_MAP.write().await.insert(
+        sid.clone(),
+        Owned {
+            owner,
+            value: Arc::clone(&sess),
+        },
+    );
+    if let Some(previous) = previous {
+        if previous.owner == owner && Arc::ptr_eq(&previous.value, &sess) {
+            return;
+        }
+        // 旧 WS 随后的 remove_owned 会因 owner 不匹配而完全无副作用；
+        // 因此这里必须主动回收被替换代际的转发和 SSH 连接。
+        let forwards = forward_svc::take_if_owner(&sid, previous.owner).await;
+        if let Some(manager) = forwards {
+            manager.shutdown_all().await;
+        }
+        previous.value.disconnect().await;
+    }
 }
 
 /// 获取 sid 对应的 SSH session（用于执行命令）
@@ -1280,74 +1490,89 @@ pub async fn get_client(sid: &str) -> AppResult<Arc<Session>> {
         .read()
         .await
         .get(sid)
-        .cloned()
+        .map(|entry| Arc::clone(&entry.value))
         .ok_or_else(|| AppError::NotFound(format!("ssh session {sid}")))
 }
 
-/// 获取 sid 对应的 SFTP 子会话
+/// 获取当前 SSH owner 对应的 SFTP 子会话；重连 warm 前的旧代 SFTP 不可操作。
 pub async fn get_sftp(sid: &str) -> AppResult<Arc<SftpSession>> {
-    SFTP_SESSION_MAP
+    let clients = SSH_CLIENT_MAP.read().await;
+    let client = clients
+        .get(sid)
+        .ok_or_else(|| AppError::NotFound(format!("ssh session {sid}")))?;
+    let session = SFTP_STATE_MAP
         .read()
         .await
         .get(sid)
-        .cloned()
-        .ok_or_else(|| AppError::NotFound(format!("sftp session {sid}")))
+        .filter(|entry| entry.owner == client.owner)
+        .map(|entry| Arc::clone(&entry.value.session))
+        .ok_or_else(|| AppError::NotFound(format!("sftp session {sid}")))?;
+    Ok(session)
 }
 
-/// 该 sid 的 SFTP 会话当前是否为提权（root）会话；未知 sid 视为否
+/// 该 sid 最后提交的 SFTP 会话是否为提权会话；终端重连 warm 需要读取旧代状态。
 pub async fn get_sftp_elevated(sid: &str) -> bool {
-    SFTP_ELEVATED_MAP
+    SFTP_STATE_MAP
         .read()
         .await
         .get(sid)
-        .copied()
-        .unwrap_or(false)
+        .is_some_and(|entry| entry.value.elevated)
 }
 
-/// 该 sid 的 SFTP 提权目标用户（"root"=常规提权；None=未提权或未知 sid）
+/// 该 sid 最后提交的 SFTP 提权目标用户（"root"=常规提权）。
 pub async fn get_sftp_elevate_user(sid: &str) -> Option<String> {
-    SFTP_ELEVATE_USER_MAP.read().await.get(sid).cloned()
+    SFTP_STATE_MAP
+        .read()
+        .await
+        .get(sid)
+        .and_then(|entry| entry.value.elevate_user.clone())
 }
 
 /// SFTP 面板的 shell 类操作（du / 压缩 / 解压）统一入口：按 sid 的 SFTP
 /// 提权状态决定是否提权执行；提权会话跟随其目标用户（root 或 sudo -u 用户）。
-///
-/// - 普通会话：以登录用户直接执行。
-/// - 提权会话：优先用缓存的 / 调用方带来的 sudo 密码（`sudo [-u user] -S sh -c`）；
-///   无密码时先探 NOPASSWD（`sudo -n true`），可免密则 `sudo [-u user] -n sh -c`，
-///   否则返回 `ELEVATE_PASSWORD_REQUIRED`，由前端弹窗收集后带密码重试。
 pub async fn execute_for_sftp(
     sid: &str,
     command: &str,
     password: Option<&str>,
 ) -> AppResult<CommandExecutedResult> {
     let client = get_client(sid).await?;
-    if !get_sftp_elevated(sid).await {
+    let owner = client
+        .owner()
+        .ok_or_else(|| AppError::Conflict(format!("unregistered SSH session {sid}")))?;
+    let (elevated, elevate_user, cached_password) = {
+        let states = SFTP_STATE_MAP.read().await;
+        let entry = states
+            .get(sid)
+            .filter(|entry| entry.owner == owner)
+            .ok_or_else(|| AppError::NotFound(format!("sftp session {sid}")))?;
+        (
+            entry.value.elevated,
+            entry.value.elevate_user.clone(),
+            entry.value.sudo_password.clone(),
+        )
+    };
+    if !elevated {
         return client.execute(command).await;
     }
 
-    let elevate_user = get_sftp_elevate_user(sid).await.filter(|u| u != "root");
+    let elevate_user = elevate_user.filter(|u| u != "root");
     let user = elevate_user.as_deref();
     let wrapped = format!("sh -c {}", sftp_svc::sh_quote(command));
     if let Some(pwd) = password.filter(|p| !p.is_empty()) {
-        // 输入过的密码留给本次会话后续操作复用（提权语义：问一次就够）
-        SUDO_PASSWORD_MAP
-            .write()
-            .await
-            .insert(sid.to_string(), pwd.to_string());
+        // 仅更新同代状态；旧请求不能把密码写进新代。
+        let mut states = SFTP_STATE_MAP.write().await;
+        let entry = states
+            .get_mut(sid)
+            .filter(|entry| entry.owner == owner && entry.value.elevated)
+            .ok_or_else(|| AppError::Conflict(format!("stale SFTP session {sid}")))?;
+        entry.value.sudo_password = Some(pwd.to_string());
+        drop(states);
         return client.execute_sudo(&wrapped, pwd, user).await;
     }
-    // 克隆后立刻放锁：execute_sudo 可能耗时很长，不能跨 await 持读锁
-    let cached = SUDO_PASSWORD_MAP.read().await.get(sid).cloned();
-    if let Some(pwd) = cached {
+    if let Some(pwd) = cached_password {
         return client.execute_sudo(&wrapped, &pwd, user).await;
     }
-    let nopasswd = client
-        .execute("sudo -n true 2>/dev/null")
-        .await
-        .map(|r| r.exit_status == 0)
-        .unwrap_or(false);
-    if nopasswd {
+    if probe_nopasswd(&client).await {
         client
             .execute(&format!("sudo -n{} {wrapped}", sudo_user_opt(user)))
             .await
@@ -1356,97 +1581,129 @@ pub async fn execute_for_sftp(
     }
 }
 
-/// 注册终端会话的命令注入与输出广播通道
+/// 原子替换终端 sender/output/completion。同 sid 重连复用同一把收集锁，
+/// 让跨越旧新 owner 的请求仍然串行；无效 sid 不产生任何条目。
 pub async fn set_terminal_channels(
     sid: &str,
     sender: mpsc::UnboundedSender<String>,
     output: broadcast::Sender<String>,
+    owner: u64,
 ) {
-    TERMINAL_SENDER_MAP
-        .write()
-        .await
-        .insert(sid.to_string(), sender);
-    TERMINAL_OUTPUT_MAP
-        .write()
-        .await
-        .insert(sid.to_string(), output);
+    let mut states = TERMINAL_STATE_MAP.write().await;
+    let collect_lock = states
+        .get(sid)
+        .map(|entry| Arc::clone(&entry.value.collect_lock))
+        .unwrap_or_else(|| Arc::new(AsyncMutex::new(())));
+    states.insert(
+        sid.to_string(),
+        Owned {
+            owner,
+            value: TerminalState {
+                sender,
+                output,
+                completion: CompletionMode::None,
+                collect_lock,
+            },
+        },
+    );
 }
 
 /// 获取终端会话的命令注入通道
 pub async fn get_terminal_sender(sid: &str) -> AppResult<mpsc::UnboundedSender<String>> {
-    TERMINAL_SENDER_MAP
+    TERMINAL_STATE_MAP
         .read()
         .await
         .get(sid)
-        .cloned()
+        .map(|entry| entry.value.sender.clone())
         .ok_or_else(|| AppError::NotFound(format!("terminal sender {sid}")))
 }
 
 /// 获取终端会话的输出广播通道
 pub async fn get_terminal_output(sid: &str) -> AppResult<broadcast::Sender<String>> {
-    TERMINAL_OUTPUT_MAP
+    TERMINAL_STATE_MAP
         .read()
         .await
         .get(sid)
-        .cloned()
+        .map(|entry| entry.value.output.clone())
         .ok_or_else(|| AppError::NotFound(format!("terminal output {sid}")))
 }
 
-/// 登记会话的完成信号模式
-pub async fn set_terminal_completion(sid: &str, mode: CompletionMode) {
-    TERMINAL_COMPLETION_MAP
-        .write()
-        .await
-        .insert(sid.to_string(), mode);
+/// 仅在同 owner 的有效终端通道上登记完成信号模式；旧任务晚到直接忽略。
+pub async fn set_terminal_completion(sid: &str, mode: CompletionMode, owner: u64) {
+    let mut states = TERMINAL_STATE_MAP.write().await;
+    if let Some(entry) = states.get_mut(sid).filter(|entry| entry.owner == owner) {
+        entry.value.completion = mode;
+    }
 }
 
 /// 查询会话的完成信号模式；未登记视为 [`CompletionMode::None`]
 pub async fn get_terminal_completion(sid: &str) -> CompletionMode {
-    TERMINAL_COMPLETION_MAP
+    TERMINAL_STATE_MAP
         .read()
         .await
         .get(sid)
-        .copied()
+        .map(|entry| entry.value.completion)
         .unwrap_or(CompletionMode::None)
 }
 
-/// 取会话的收集互斥锁（同一 sid 恒定返回同一把锁）
-pub async fn acquire_collect_lock(sid: &str) -> Arc<AsyncMutex<()>> {
-    let mut map = TERMINAL_COLLECT_LOCKS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    map.entry(sid.to_string()).or_default().clone()
+/// 取有效终端通道随注册创建的收集锁；无效 sid 返回错误且绝不插入新锁。
+pub async fn acquire_collect_lock(sid: &str) -> AppResult<Arc<AsyncMutex<()>>> {
+    TERMINAL_STATE_MAP
+        .read()
+        .await
+        .get(sid)
+        .map(|entry| Arc::clone(&entry.value.collect_lock))
+        .ok_or_else(|| AppError::NotFound(format!("terminal channels {sid}")))
 }
 
-/// 移除终端会话的命令注入与输出广播通道
-pub async fn remove_terminal_channels(sid: &str) {
-    TERMINAL_SENDER_MAP.write().await.remove(sid);
-    TERMINAL_OUTPUT_MAP.write().await.remove(sid);
-    TERMINAL_COMPLETION_MAP.write().await.remove(sid);
-    TERMINAL_COLLECT_LOCKS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(sid);
+/// 仅清理 owner 匹配的终端通道；不匹配时完全无副作用。
+pub async fn remove_terminal_channels(sid: &str, owner: u64) {
+    let detached = take_if_owner(&mut *TERMINAL_STATE_MAP.write().await, sid, owner);
+    drop(detached);
 }
 
-/// 释放 sid 关联的会话（终端 WS 关闭或显式 close 时调用）
+/// 条件释放一次 SSH 连接。owner 不匹配或 client 已不存在时完全无副作用。
+pub async fn remove_owned(sid: &str, owner: u64) {
+    // client 是 SSH 代际清理的门槛；比较与摘除在同一个写锁临界区完成。
+    let detached_client = take_if_owner(&mut *SSH_CLIENT_MAP.write().await, sid, owner);
+    let Some(detached_client) = detached_client else {
+        return;
+    };
+
+    // 先摘除所有匹配资源，再于锁外执行取消转发和断连，旧 WS 无法删除新代。
+    let detached_forwards = forward_svc::take_if_owner(sid, owner).await;
+    let detached_terminal = take_if_owner(&mut *TERMINAL_STATE_MAP.write().await, sid, owner);
+    let detached_sftp = take_if_owner(&mut *SFTP_STATE_MAP.write().await, sid, owner);
+    drop(detached_terminal);
+    drop(detached_sftp);
+
+    if let Some(manager) = detached_forwards {
+        manager.shutdown_all().await;
+    }
+    detached_client.value.disconnect().await;
+}
+
+/// 无条件释放 sid 关联资源，仅供显式 REST close 使用。
 pub async fn remove(sid: &str) {
-    // 先停掉所有端口转发任务（释放本地 listener / 取消远端转发请求）
+    // 先让新 create 无法取得 client，再摘除当前代转发，缩小 create/remove 竞态。
+    let detached_client = SSH_CLIENT_MAP.write().await.remove(sid);
     forward_svc::shutdown_for(sid).await;
-    remove_terminal_channels(sid).await;
-    let sftp = SFTP_SESSION_MAP.write().await.remove(sid);
-    drop(sftp);
-    SFTP_ELEVATED_MAP.write().await.remove(sid);
-    SUDO_PASSWORD_MAP.write().await.remove(sid);
-    SFTP_ELEVATE_USER_MAP.write().await.remove(sid);
-    if let Some(sess) = SSH_CLIENT_MAP.write().await.remove(sid) {
-        sess.disconnect().await;
+    TERMINAL_STATE_MAP.write().await.remove(sid);
+    SFTP_STATE_MAP.write().await.remove(sid);
+    if let Some(client) = detached_client {
+        client.value.disconnect().await;
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{is_password_prompt, sudo_sftp_cmd};
+    use std::collections::{HashMap, HashSet};
+
+    use super::{
+        command_exit_signal_error, is_password_prompt, new_session_owner, sudo_sftp_cmd,
+        take_if_owner, CommandResultAccumulator, Owned, EXEC_STDERR_LIMIT, EXEC_STDOUT_LIMIT,
+    };
+    use tokio::sync::{broadcast, mpsc};
 
     #[test]
     fn matches_password_prompts() {
@@ -1465,6 +1722,100 @@ mod tests {
         assert!(!is_password_prompt("Verification code:"));
         assert!(!is_password_prompt("请输入验证码："));
         assert!(!is_password_prompt("Token:"));
+    }
+
+    #[test]
+    fn session_owners_are_globally_unique() {
+        let owners: HashSet<u64> = (0..1024).map(|_| new_session_owner()).collect();
+        assert_eq!(owners.len(), 1024);
+        assert!(!owners.contains(&0));
+    }
+
+    #[test]
+    fn owned_take_mismatches_have_no_side_effects() {
+        let mut map = HashMap::new();
+        map.insert(
+            "sid".to_string(),
+            Owned {
+                owner: 2,
+                value: "new",
+            },
+        );
+
+        assert!(take_if_owner(&mut map, "sid", 1).is_none());
+        assert_eq!(map.get("sid").map(|entry| entry.value), Some("new"));
+
+        let detached = take_if_owner(&mut map, "sid", 2).expect("matching owner detaches");
+        assert_eq!(detached.value, "new");
+        assert!(map.is_empty());
+    }
+
+    #[tokio::test]
+    async fn collect_lock_follows_owned_channel_registration() {
+        let sid = format!("owner-test-{}", new_session_owner());
+        assert!(super::acquire_collect_lock(&sid).await.is_err());
+
+        let (sender, _receiver) = mpsc::unbounded_channel();
+        let (output, _) = broadcast::channel(1);
+        super::set_terminal_channels(&sid, sender, output, 7).await;
+        let first = super::acquire_collect_lock(&sid).await.unwrap();
+        let second = super::acquire_collect_lock(&sid).await.unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first, &second));
+
+        // 同 sid 换代仍复用收集锁，旧请求与新请求不能并行收集输出。
+        let (sender, _receiver) = mpsc::unbounded_channel();
+        let (output, _) = broadcast::channel(1);
+        super::set_terminal_channels(&sid, sender, output, 8).await;
+        let next_generation = super::acquire_collect_lock(&sid).await.unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first, &next_generation));
+
+        super::remove_terminal_channels(&sid, 7).await;
+        assert!(super::acquire_collect_lock(&sid).await.is_ok());
+        super::remove_terminal_channels(&sid, 8).await;
+        assert!(super::acquire_collect_lock(&sid).await.is_err());
+    }
+
+    #[test]
+    fn command_output_limits_are_independent() {
+        let mut acc = CommandResultAccumulator::default();
+        acc.push_stdout(&vec![b'o'; EXEC_STDOUT_LIMIT]).unwrap();
+        assert!(acc.push_stdout(b"x").is_err());
+        acc.push_stderr(b"stderr still accepted").unwrap();
+
+        let mut acc = CommandResultAccumulator::default();
+        acc.push_stderr(&vec![b'e'; EXEC_STDERR_LIMIT]).unwrap();
+        assert!(acc.push_stderr(b"x").is_err());
+        acc.push_stdout(b"stdout still accepted").unwrap();
+    }
+
+    #[test]
+    fn command_finish_distinguishes_clean_and_abnormal_endings() {
+        let acc = CommandResultAccumulator {
+            saw_close: true,
+            ..Default::default()
+        };
+        assert_eq!(acc.finish().unwrap().exit_status, 0);
+
+        let acc = CommandResultAccumulator {
+            saw_eof: true,
+            ..Default::default()
+        };
+        assert_eq!(acc.finish().unwrap().exit_status, 0);
+
+        assert!(CommandResultAccumulator::default().finish().is_err());
+
+        let acc = CommandResultAccumulator {
+            exit_status: Some(23),
+            ..Default::default()
+        };
+        assert_eq!(acc.finish().unwrap().exit_status, 23);
+    }
+
+    #[test]
+    fn exit_signal_is_never_a_success_result() {
+        let error = command_exit_signal_error("TERM", "terminated");
+        assert!(error.to_string().contains("signal TERM"));
+        assert!(error.to_string().contains("terminated"));
     }
 
     #[test]

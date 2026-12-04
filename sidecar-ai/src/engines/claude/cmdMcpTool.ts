@@ -68,7 +68,8 @@ export function createCmdExecMcpServer(ctx: EngineContext) {
         statusLine = "completed: unknown (exit code unavailable for this shell type)";
       }
       if (r.truncated) {
-        statusLine += "\ntruncated: output exceeded the size cap and was cut";
+        statusLine +=
+          "\ntruncated: output exceeded the size cap or the collector lagged; output below is incomplete";
       }
 
       return {

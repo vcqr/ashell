@@ -26,7 +26,7 @@ export interface RemoteExecResult {
   timedOut: boolean;
   /** 收集期间会话输出流是否关闭 */
   sessionClosed: boolean;
-  /** 输出是否超上限被截断 */
+  /** 输出是否因超上限或广播订阅 Lagged 丢失而被截断 */
   truncated: boolean;
 }
 

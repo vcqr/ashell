@@ -182,6 +182,7 @@ pub async fn handle(
     _password: Option<String>,
 ) {
     log::info!("telnet: connecting sid={sid} {addr}:{port}");
+    let owner = ssh_svc::new_session_owner();
 
     let (mut ws_tx, mut ws_rx) = socket.split();
 
@@ -213,7 +214,7 @@ pub async fn handle(
     // 3) 注册终端通道（AI sidecar 可通过 POST /api/ssh/send/{sid} 注入命令）
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<String>();
     let (output_tx, _) = broadcast::channel::<String>(64);
-    ssh_svc::set_terminal_channels(&sid, cmd_tx, output_tx.clone()).await;
+    ssh_svc::set_terminal_channels(&sid, cmd_tx, output_tx.clone(), owner).await;
 
     // 共享 writer（WS 输入 + 命令注入 + IAC 响应都要写）
     let writer = Arc::new(Mutex::new(writer));
@@ -341,6 +342,6 @@ pub async fn handle(
     if !tail_text.is_empty() {
         let _ = output_tx.send(tail_text);
     }
-    ssh_svc::remove_terminal_channels(&sid).await;
+    ssh_svc::remove_terminal_channels(&sid, owner).await;
     let _ = ws_tx.close().await;
 }
