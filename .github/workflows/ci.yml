@@ -61,6 +61,17 @@ jobs:
         with:
           workspaces: "./src-tauri -> target"
 
+      # tauri-build 在 build.rs 里校验 bundle.externalBin 指向的文件存在
+      # （binaries/app-ai-<host triple>），缺失会让任何带 desktop feature 的
+      # cargo 命令直接失败。检查阶段不需要真实 sidecar：其代码正确性由 sidecar job
+      # 的 typecheck + 测试覆盖，产物编译由 tag 发布流程覆盖；也没有任何测试会执行
+      # 它（拉起只发生在应用运行时），故这里只放占位文件
+      - name: 占位 sidecar（tauri-build 校验 externalBin 存在）
+        run: |
+          triple="$(rustc -vV | sed -n 's/^host: //p')"
+          mkdir -p src-tauri/binaries
+          touch "src-tauri/binaries/app-ai-$triple"
+
       - name: fmt
         run: cargo fmt --all --check
         working-directory: src-tauri
