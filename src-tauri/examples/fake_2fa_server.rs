@@ -44,11 +44,7 @@ async fn main() {
         inactivity_timeout: Some(std::time::Duration::from_secs(3600)),
         auth_rejection_time: std::time::Duration::from_secs(0),
         auth_rejection_time_initial: Some(std::time::Duration::from_secs(0)),
-        keys: vec![PrivateKey::random(
-            &mut rand::rng(),
-            russh::keys::Algorithm::Ed25519,
-        )
-        .unwrap()],
+        keys: vec![PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519).unwrap()],
         ..Default::default()
     });
 
@@ -87,7 +83,7 @@ impl russh::server::Handler for FakeServer {
     async fn auth_publickey(
         &mut self,
         _: &str,
-        _: &russh::keys::ssh_key::PublicKey,
+        _: russh::server::VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
         log::info!("auth_publickey -> reject (kbd-interactive only)");
         Ok(kbd_only())

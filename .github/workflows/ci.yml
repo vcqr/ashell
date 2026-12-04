@@ -1,0 +1,110 @@
+name: ci
+
+# 质量门禁：每次 push / PR 都跑一遍，任何一项不通过即标红。
+# 发布流程（build.yml / docker.yml）只在推 v* tag 时触发，不承担检查职责。
+on:
+  pull_request:
+  push:
+    branches: [main, dev]
+
+# 同一分支的新提交取消进行中的旧运行，避免堆积
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: 前端（lint + 类型检查 + 构建）
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: setup node
+        uses: actions/setup-node@v4
+        with:
+          # vite 8 要求 ^20.19.0 || >=22.12.0（README 写的 18+ 已过时）
+          node-version: 22
+          cache: npm
+
+      - name: install dependencies
+        run: npm ci
+
+      - name: lint
+        run: npm run lint
+
+      # build 脚本内含 vue-tsc --noEmit，类型错误会在这里失败
+      - name: typecheck + build
+        run: npm run build
+
+  rust:
+    name: Rust（fmt + clippy + test + server 目标）
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # 默认 feature 是 desktop（tauri），Linux 上需要 webkit2gtk 一族系统依赖
+      - name: install dependencies (ubuntu)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
+
+      - name: install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: fmt
+        run: cargo fmt --all --check
+        working-directory: src-tauri
+
+      # 只门禁 lib / bins / tests：examples/ 是开发期探针（fake_2fa_server、
+      # kbd_probe 等），不随产品发布，不该阻塞合并
+      - name: clippy
+        run: cargo clippy --lib --bins --tests -- -D warnings
+        working-directory: src-tauri
+
+      - name: test
+        run: cargo test --lib
+        working-directory: src-tauri
+
+      # server 形态（Docker 镜像用的构建组合）单独编译一次：
+      # Cargo.toml 里 windows-sys 0.61 / webview2-com 0.39 的钉版本注释都提到
+      # 该组合曾在重解析依赖时炸过，需要持续验证
+      - name: server 目标编译
+        run: cargo check --no-default-features --features server
+        working-directory: src-tauri
+
+  sidecar:
+    name: sidecar-ai（typecheck + test）
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: setup node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: setup bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: install dependencies
+        run: npm ci
+        working-directory: sidecar-ai
+
+      - name: typecheck
+        run: npm run typecheck
+        working-directory: sidecar-ai
+
+      # 含 dangerCheck（AI 执行破坏性命令前的确认门禁）与 daemon 协议测试
+      - name: test
+        run: bun test
+        working-directory: sidecar-ai
