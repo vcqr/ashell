@@ -19,8 +19,8 @@ use serde::Deserialize;
 
 use crate::errors::{AppError, AppResult};
 use crate::handlers::ApiResponse;
-use crate::sidecar;
 use crate::service::AppState;
+use crate::sidecar;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -73,9 +73,7 @@ pub async fn kill(Json(req): Json<KillRequest>) -> AppResult<axum::response::Res
 }
 
 /// `GET /api/ai/sidecar/{ssid}`：运行状态查询
-pub async fn status(
-    Path(ssid): Path<String>,
-) -> Json<ApiResponse<serde_json::Value>> {
+pub async fn status(Path(ssid): Path<String>) -> Json<ApiResponse<serde_json::Value>> {
     ApiResponse::ok(serde_json::json!({
         "running": sidecar::has_sidecar(ssid.clone()),
         "pid": sidecar::get_sidecar_pid(ssid),
@@ -88,10 +86,7 @@ pub async fn status(
 /// 进程退出（map 中被移除）后通道关闭，连接随之结束；期间断开重连不丢
 /// 已订阅语义之外的数据（broadcast 只给活跃订阅者投递，历史不回放，
 /// 与桌面端 Tauri event 行为一致）。
-pub async fn stream(
-    ws: WebSocketUpgrade,
-    Path(ssid): Path<String>,
-) -> impl IntoResponse {
+pub async fn stream(ws: WebSocketUpgrade, Path(ssid): Path<String>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| handle_stream(socket, ssid))
 }
 

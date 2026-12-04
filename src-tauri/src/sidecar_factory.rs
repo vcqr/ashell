@@ -39,7 +39,11 @@ fn locate_binary(name: &str) -> Option<PathBuf> {
     let current_exe = std::env::current_exe().ok()?;
     let prod_path = current_exe.parent()?.join(name);
     if prod_path.exists() {
-        tracing::info!("[SIDECAR_FACTORY] Found {} binary at: {:?}", name, prod_path);
+        tracing::info!(
+            "[SIDECAR_FACTORY] Found {} binary at: {:?}",
+            name,
+            prod_path
+        );
         return Some(prod_path);
     }
 

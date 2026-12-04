@@ -79,8 +79,7 @@ fn permission_string(_md: &std::fs::Metadata) -> String {
 pub async fn list(path: Option<String>) -> AppResult<SftpListResp> {
     let dir: PathBuf = match path {
         Some(p) if !p.trim().is_empty() => validate_absolute(&p)?,
-        _ => dirs::home_dir()
-            .ok_or_else(|| AppError::Internal("无法获取用户家目录".into()))?,
+        _ => dirs::home_dir().ok_or_else(|| AppError::Internal("无法获取用户家目录".into()))?,
     };
 
     let display_path = dir.to_string_lossy().into_owned();
@@ -90,15 +89,14 @@ pub async fn list(path: Option<String>) -> AppResult<SftpListResp> {
         .map_err(|e| io_err(&format!("read_dir {}", display_path), e))?;
 
     let mut files: Vec<SftpFileAttr> = Vec::new();
-    while let Some(entry) = rd
-        .next_entry()
-        .await
-        .map_err(|e| io_err("next_entry", e))?
-    {
+    while let Some(entry) = rd.next_entry().await.map_err(|e| io_err("next_entry", e))? {
         let name = entry.file_name().to_string_lossy().into_owned();
         let full_path = dir.join(&name).to_string_lossy().into_owned();
 
-        let ft = entry.file_type().await.map_err(|e| io_err("file_type", e))?;
+        let ft = entry
+            .file_type()
+            .await
+            .map_err(|e| io_err("file_type", e))?;
 
         // 隐藏/系统判定看条目自身（不跟随 symlink：用户目录下的兼容性
         // junction 自带 HIDDEN+SYSTEM，跟随目标会丢掉该标记）。
@@ -110,8 +108,7 @@ pub async fn list(path: Option<String>) -> AppResult<SftpListResp> {
             const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
             let dmd = entry.metadata().await.map_err(|e| io_err("metadata", e))?;
             let attrs = dmd.file_attributes();
-            attrs & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0
-                || name.starts_with('.')
+            attrs & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0 || name.starts_with('.')
         };
         #[cfg(not(windows))]
         let hidden = name.starts_with('.');
@@ -157,8 +154,9 @@ pub async fn list(path: Option<String>) -> AppResult<SftpListResp> {
 
     // 目录优先、名称不区分大小写排序（与远程列表行为对齐）
     files.sort_by(|a, b| {
-        let dir_first =
-            (a.file_type == "dir").cmp(&(b.file_type == "dir")).reverse();
+        let dir_first = (a.file_type == "dir")
+            .cmp(&(b.file_type == "dir"))
+            .reverse();
         dir_first.then_with(|| a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase()))
     });
 
@@ -470,11 +468,7 @@ async fn copy_inner(
         let mut rd = tokio::fs::read_dir(src)
             .await
             .map_err(|e| io_err(&format!("read_dir {}", display), e))?;
-        while let Some(entry) = rd
-            .next_entry()
-            .await
-            .map_err(|e| io_err("next_entry", e))?
-        {
+        while let Some(entry) = rd.next_entry().await.map_err(|e| io_err("next_entry", e))? {
             Box::pin(copy_inner(
                 &entry.path(),
                 &dst.join(entry.file_name()),

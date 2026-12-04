@@ -101,5 +101,7 @@ async fn main() {
         Ok(other) => println!("[kbd] unexpected: {other:?}"),
         Err(e) => println!("[kbd] error: {e}"),
     }
-    let _ = handle.disconnect(russh::Disconnect::ByApplication, "probe done", "en").await;
+    let _ = handle
+        .disconnect(russh::Disconnect::ByApplication, "probe done", "en")
+        .await;
 }

@@ -15,11 +15,10 @@ pub async fn list(db: &DbPool) -> AppResult<Vec<CommandTemplate>> {
 
 /// 创建模板命令；sort_order 自动取当前最大值 +1
 pub async fn create(db: &DbPool, input: CommandTemplateCreate) -> AppResult<CommandTemplate> {
-    let max_order: i64 = sqlx::query_scalar(
-        r#"SELECT COALESCE(MAX(sort_order), 0) FROM command_templates"#,
-    )
-    .fetch_one(db)
-    .await?;
+    let max_order: i64 =
+        sqlx::query_scalar(r#"SELECT COALESCE(MAX(sort_order), 0) FROM command_templates"#)
+            .fetch_one(db)
+            .await?;
 
     let row = sqlx::query_as::<_, CommandTemplate>(
         r#"INSERT INTO command_templates (title, command, description, sort_order)

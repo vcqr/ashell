@@ -28,7 +28,7 @@
 
 use axum::body::Body;
 use axum::extract::ws::WebSocketUpgrade;
-use axum::extract::{Query, Json};
+use axum::extract::{Json, Query};
 use axum::http::header;
 use axum::response::IntoResponse;
 use axum_extra::extract::Multipart;
@@ -65,9 +65,7 @@ pub async fn ws_handler(
     let shell = q.shell;
     let shell_command = q.shell_command;
     let initial_cwd = q.initial_cwd;
-    ws.on_upgrade(move |socket| {
-        local_pty::handle(socket, sid, shell, shell_command, initial_cwd)
-    })
+    ws.on_upgrade(move |socket| local_pty::handle(socket, sid, shell, shell_command, initial_cwd))
 }
 
 /// 本地终端可用性：任一后端可用即 true——x86_64 Windows 恒 true（无 ConPTY

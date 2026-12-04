@@ -10,12 +10,12 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use once_cell::sync::Lazy;
-use russh::Channel;
 use russh::client::Msg;
+use russh::Channel;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -177,9 +177,9 @@ pub async fn create(req: ForwardCreate) -> AppResult<ForwardRule> {
                 .filter(|s| !s.trim().is_empty())
                 .ok_or_else(|| AppError::BadRequest("dest_host required for local forward".into()))?
                 .to_string();
-            let dest_port = req
-                .dest_port
-                .ok_or_else(|| AppError::BadRequest("dest_port required for local forward".into()))?;
+            let dest_port = req.dest_port.ok_or_else(|| {
+                AppError::BadRequest("dest_port required for local forward".into())
+            })?;
 
             let listener = bind_listener(&bind_addr, req.bind_port).await?;
             let actual_port = listener.local_addr()?.port();
@@ -368,9 +368,7 @@ pub async fn accept_remote_channel(
             })
     };
     let Some((dest_host, dest_port, rx, tx, last_err)) = target else {
-        log::warn!(
-            "accept_remote_channel: no rule matches {bind_addr}:{bind_port} on sid={sid}"
-        );
+        log::warn!("accept_remote_channel: no rule matches {bind_addr}:{bind_port} on sid={sid}");
         return;
     };
 
@@ -388,10 +386,9 @@ pub async fn accept_remote_channel(
         *last_err.lock().await = None;
         let mut ch_stream = channel.into_stream();
         let mut local = local;
-        let (rx_b, tx_b) =
-            tokio::io::copy_bidirectional(&mut ch_stream, &mut local)
-                .await
-                .unwrap_or((0, 0));
+        let (rx_b, tx_b) = tokio::io::copy_bidirectional(&mut ch_stream, &mut local)
+            .await
+            .unwrap_or((0, 0));
         rx.fetch_add(rx_b, Ordering::Relaxed);
         tx.fetch_add(tx_b, Ordering::Relaxed);
     });
@@ -453,10 +450,9 @@ async fn run_local_listener(
             // 成功建立通道后清掉旧错误，避免一直挂着
             *last_err.lock().await = None;
             let mut ch_stream = channel.into_stream();
-            let (rx_b, tx_b) =
-                tokio::io::copy_bidirectional(&mut stream, &mut ch_stream)
-                    .await
-                    .unwrap_or((0, 0));
+            let (rx_b, tx_b) = tokio::io::copy_bidirectional(&mut stream, &mut ch_stream)
+                .await
+                .unwrap_or((0, 0));
             tx.fetch_add(rx_b, Ordering::Relaxed); // 客户端 → 远端 = upload
             rx.fetch_add(tx_b, Ordering::Relaxed); // 远端 → 客户端 = download
         });
@@ -512,10 +508,9 @@ async fn run_dynamic_listener(
             };
             *last_err.lock().await = None;
             let mut ch_stream = channel.into_stream();
-            let (rx_b, tx_b) =
-                tokio::io::copy_bidirectional(&mut stream, &mut ch_stream)
-                    .await
-                    .unwrap_or((0, 0));
+            let (rx_b, tx_b) = tokio::io::copy_bidirectional(&mut stream, &mut ch_stream)
+                .await
+                .unwrap_or((0, 0));
             tx.fetch_add(rx_b, Ordering::Relaxed);
             rx.fetch_add(tx_b, Ordering::Relaxed);
         });

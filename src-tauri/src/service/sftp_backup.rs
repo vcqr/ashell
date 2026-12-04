@@ -199,7 +199,11 @@ mod tests {
     fn parent_dirs_of_absolute_key() {
         assert_eq!(
             parent_dirs("/home/user/backup/x.json"),
-            vec!["/home".to_string(), "/home/user".to_string(), "/home/user/backup".to_string()]
+            vec![
+                "/home".to_string(),
+                "/home/user".to_string(),
+                "/home/user/backup".to_string()
+            ]
         );
     }
 
@@ -247,8 +251,10 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        let host_id: i64 =
-            sqlx::query_scalar("SELECT id FROM hosts").fetch_one(&pool).await.unwrap();
+        let host_id: i64 = sqlx::query_scalar("SELECT id FROM hosts")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
 
         let cfg = SftpConfig {
             host_id,

@@ -388,8 +388,7 @@ mod tests {
         let v: HostUpdate = serde_json::from_str(r#"{"connect_command":null}"#).unwrap();
         assert_eq!(v.connect_command, Some(None));
 
-        let v: HostUpdate =
-            serde_json::from_str(r#"{"connect_command":"tmux attach"}"#).unwrap();
+        let v: HostUpdate = serde_json::from_str(r#"{"connect_command":"tmux attach"}"#).unwrap();
         assert_eq!(v.connect_command, Some(Some("tmux attach".to_string())));
     }
 

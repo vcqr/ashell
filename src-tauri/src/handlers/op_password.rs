@@ -11,9 +11,7 @@ pub struct OpPasswordStatus {
     pub set: bool,
 }
 
-pub async fn status(
-    State(s): State<AppState>,
-) -> AppResult<Json<ApiResponse<OpPasswordStatus>>> {
+pub async fn status(State(s): State<AppState>) -> AppResult<Json<ApiResponse<OpPasswordStatus>>> {
     let set = service::op_password::is_set(&s.db).await?;
     Ok(ApiResponse::ok(OpPasswordStatus { set }))
 }

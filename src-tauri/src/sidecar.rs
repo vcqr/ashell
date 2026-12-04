@@ -111,9 +111,8 @@ fn ensure_daemon(bridge: Option<&AppEventBridge>) -> Result<u32, String> {
         return Ok(state.handle.pid);
     }
 
-    let binary_path = crate::sidecar_factory::find_sidecar_binary(
-        crate::sidecar_factory::TYPE_CLAUDE,
-    )?;
+    let binary_path =
+        crate::sidecar_factory::find_sidecar_binary(crate::sidecar_factory::TYPE_CLAUDE)?;
 
     tracing::info!("[DAEMON] spawning daemon: {:?}", binary_path);
 
@@ -129,9 +128,9 @@ fn ensure_daemon(bridge: Option<&AppEventBridge>) -> Result<u32, String> {
     spawn_stderr_reader(child.stderr.take());
 
     #[cfg(feature = "desktop")]
-    let app = bridge.cloned().ok_or_else(|| {
-        "sidecar daemon requires a Tauri AppHandle bridge".to_string()
-    })?;
+    let app = bridge
+        .cloned()
+        .ok_or_else(|| "sidecar daemon requires a Tauri AppHandle bridge".to_string())?;
 
     *guard = Some(DaemonState {
         handle: DaemonHandle {
@@ -291,7 +290,10 @@ fn handle_daemon_line(text: &str) {
                 frame.get("sid").and_then(Value::as_str),
                 frame.get("tag").and_then(Value::as_str),
             ) else {
-                tracing::warn!("[DAEMON] event frame missing sid/tag: {}", truncate_log(text));
+                tracing::warn!(
+                    "[DAEMON] event frame missing sid/tag: {}",
+                    truncate_log(text)
+                );
                 return;
             };
             // 还原为旧版行协议：`[TAG]{json}` 或 `[TAG]tail`
@@ -331,7 +333,12 @@ fn handle_daemon_line(text: &str) {
                 let Some(state) = guard.as_ref() else {
                     return;
                 };
-                state.handle.pending.lock().ok().and_then(|mut p| p.remove(&id))
+                state
+                    .handle
+                    .pending
+                    .lock()
+                    .ok()
+                    .and_then(|mut p| p.remove(&id))
             };
             if let Some(tx) = pending {
                 let _ = tx.send(result);
@@ -360,11 +367,17 @@ pub fn push_session_event(sid: &str, line: &str) {
         }
     };
     let Some(state) = guard.as_ref() else {
-        tracing::debug!("[DAEMON sid={}] synthetic event after daemon gone, dropped", sid);
+        tracing::debug!(
+            "[DAEMON sid={}] synthetic event after daemon gone, dropped",
+            sid
+        );
         return;
     };
     let Some(entry) = state.sessions.get(sid) else {
-        tracing::debug!("[DAEMON sid={}] synthetic event for unknown session, dropped", sid);
+        tracing::debug!(
+            "[DAEMON sid={}] synthetic event for unknown session, dropped",
+            sid
+        );
         return;
     };
     #[cfg(feature = "desktop")]
@@ -655,11 +668,12 @@ async fn spawn_sidecar_impl(
             let mut f = json!({ "type": "close", "sid": ssid });
             let _ = daemon_send(&state.handle, &mut f);
         }
-        state
-            .sessions
-            .insert(ssid.to_string(), SessionEntry {
+        state.sessions.insert(
+            ssid.to_string(),
+            SessionEntry {
                 events: broadcast::channel(1024).0,
-            });
+            },
+        );
 
         let mut frame = json!({
             "type": "create",

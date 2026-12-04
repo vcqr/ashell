@@ -117,7 +117,10 @@ mod tests {
         assert_eq!(key.get_string("").unwrap(), menu_text());
         let cmd = key.open("command").unwrap();
         let command = cmd.get_string("").unwrap();
-        assert!(command.starts_with('"') && command.ends_with("\" \"%V\""), "command 格式: {command}");
+        assert!(
+            command.starts_with('"') && command.ends_with("\" \"%V\""),
+            "command 格式: {command}"
+        );
 
         uninstall().unwrap();
         assert!(!installed_impl().unwrap(), "卸载后键应不存在");

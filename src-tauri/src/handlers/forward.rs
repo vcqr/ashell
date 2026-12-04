@@ -17,15 +17,11 @@ pub struct SidQuery {
     pub sid: String,
 }
 
-pub async fn list(
-    Query(q): Query<SidQuery>,
-) -> AppResult<Json<ApiResponse<Vec<ForwardRule>>>> {
+pub async fn list(Query(q): Query<SidQuery>) -> AppResult<Json<ApiResponse<Vec<ForwardRule>>>> {
     Ok(ApiResponse::ok(fwd::list(&q.sid).await))
 }
 
-pub async fn create(
-    Json(req): Json<ForwardCreate>,
-) -> AppResult<Json<ApiResponse<ForwardRule>>> {
+pub async fn create(Json(req): Json<ForwardCreate>) -> AppResult<Json<ApiResponse<ForwardRule>>> {
     let rule = fwd::create(req).await?;
     Ok(ApiResponse::ok(rule))
 }

@@ -110,14 +110,8 @@ pub fn build_router(state: AppState) -> Router {
             "/api/local/shell_preview",
             get(handlers::local::shell_preview),
         )
-        .route(
-            "/api/local/fs/list",
-            get(handlers::local::fs_list),
-        )
-        .route(
-            "/api/local/fs/roots",
-            get(handlers::local::fs_roots),
-        )
+        .route("/api/local/fs/list", get(handlers::local::fs_list))
+        .route("/api/local/fs/roots", get(handlers::local::fs_roots))
         .route(
             "/api/local/fs/download_to_local",
             post(handlers::local::fs_download_to_local),
@@ -134,14 +128,8 @@ pub fn build_router(state: AppState) -> Router {
             "/api/local/fs/read_stream",
             get(handlers::local::fs_read_stream),
         )
-        .route(
-            "/api/local/fs/trash",
-            post(handlers::local::fs_trash),
-        )
-        .route(
-            "/api/local/fs/remove",
-            post(handlers::local::fs_remove),
-        )
+        .route("/api/local/fs/trash", post(handlers::local::fs_trash))
+        .route("/api/local/fs/remove", post(handlers::local::fs_remove))
         .route("/api/local/fs/mkdir", post(handlers::local::fs_mkdir))
         .route(
             "/api/local/fs/create_file",
@@ -152,10 +140,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/local/fs/move", post(handlers::local::fs_move))
         .route("/api/local/fs/reveal", post(handlers::local::fs_reveal))
         .route("/api/local/fs/open", post(handlers::local::fs_open))
-        .route(
-            "/api/local/fs/progress",
-            post(handlers::local::fs_progress),
-        )
+        .route("/api/local/fs/progress", post(handlers::local::fs_progress))
         // Telnet 终端 WebSocket
         .route(
             "/api/telnet/terminal/{host_id}",
@@ -199,10 +184,7 @@ pub fn build_router(state: AppState) -> Router {
         // 主机系统信息（复用已建立的 sid 会话）
         .route("/api/ssh/sysinfo", get(handlers::sysinfo::get))
         // tmux 会话管理（列出 / 终止；复用已建立的 sid 会话）
-        .route(
-            "/api/ssh/tmux/sessions",
-            get(handlers::tmux::sessions),
-        )
+        .route("/api/ssh/tmux/sessions", get(handlers::tmux::sessions))
         .route("/api/ssh/tmux/kill", post(handlers::tmux::kill))
         // 端口转发（-L / -R / -D）
         .route(
@@ -249,10 +231,7 @@ pub fn build_router(state: AppState) -> Router {
             axum::routing::delete(handlers::phrase::delete),
         )
         // AI sidecar 进程管理（Web 形态替代 spawn/write/kill 等 Tauri commands）
-        .route(
-            "/api/ai/sidecar/spawn",
-            post(handlers::ai_sidecar::spawn),
-        )
+        .route("/api/ai/sidecar/spawn", post(handlers::ai_sidecar::spawn))
         .route("/api/ai/sidecar/write", post(handlers::ai_sidecar::write))
         .route("/api/ai/sidecar/kill", post(handlers::ai_sidecar::kill))
         .route("/api/ai/sidecar/{ssid}", get(handlers::ai_sidecar::status))
@@ -270,7 +249,10 @@ pub fn build_router(state: AppState) -> Router {
             "/api/ai/detect-claude-path",
             post(handlers::webapi::ai_detect_claude),
         )
-        .route("/api/ai/fetch-models", post(handlers::webapi::ai_fetch_models))
+        .route(
+            "/api/ai/fetch-models",
+            post(handlers::webapi::ai_fetch_models),
+        )
         // Web 端私钥上传（浏览器拿不到本地文件绝对路径，改为传内容落服务端）
         .route("/api/keys/upload", post(handlers::webapi::key_upload))
         // 系统字体（Web 形态替代 list_system_fonts 命令）
@@ -346,10 +328,7 @@ pub fn build_router(state: AppState) -> Router {
             post(handlers::weixin::login_cancel),
         )
         .route("/api/weixin/logout", post(handlers::weixin::logout))
-        .route(
-            "/api/weixin/config",
-            put(handlers::weixin::save_config),
-        )
+        .route("/api/weixin/config", put(handlers::weixin::save_config))
         .route("/api/weixin/test", post(handlers::weixin::test_push))
         // 上传体积上限放在 Router 级别（避免 MethodRouter::layer 类型推导歧义）
         .layer(DefaultBodyLimit::disable())

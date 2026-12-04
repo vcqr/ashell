@@ -6,9 +6,7 @@
 
 use std::sync::Arc;
 
-use russh::client::{
-    self, Handler, KeyboardInteractiveAuthResponse,
-};
+use russh::client::{self, Handler, KeyboardInteractiveAuthResponse};
 
 struct H;
 
@@ -72,10 +70,7 @@ async fn main() {
                 break;
             }
             KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
-                let ps: Vec<_> = prompts
-                    .iter()
-                    .map(|p| (p.prompt.clone(), p.echo))
-                    .collect();
+                let ps: Vec<_> = prompts.iter().map(|p| (p.prompt.clone(), p.echo)).collect();
                 println!("[p1] InfoRequest {ps:?}");
                 if prompts.iter().any(|p| !is_password(&p.prompt)) {
                     println!("[p1] 存在无法就地应答的提示,丢弃连接(模拟弹窗中止)");
@@ -83,7 +78,13 @@ async fn main() {
                 }
                 let answers: Vec<String> = prompts
                     .iter()
-                    .map(|p| if is_password(&p.prompt) { pass.clone() } else { String::new() })
+                    .map(|p| {
+                        if is_password(&p.prompt) {
+                            pass.clone()
+                        } else {
+                            String::new()
+                        }
+                    })
                     .collect();
                 resp = h1
                     .authenticate_keyboard_interactive_respond(answers)
@@ -122,10 +123,7 @@ async fn main() {
                 break;
             }
             KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
-                let ps: Vec<_> = prompts
-                    .iter()
-                    .map(|p| (p.prompt.clone(), p.echo))
-                    .collect();
+                let ps: Vec<_> = prompts.iter().map(|p| (p.prompt.clone(), p.echo)).collect();
                 println!("[p2] InfoRequest {ps:?}");
                 let answers: Vec<String> = prompts
                     .iter()
@@ -135,10 +133,7 @@ async fn main() {
                     })
                     .collect();
                 println!("[p2] respond with {answers:?}");
-                resp = match h2
-                    .authenticate_keyboard_interactive_respond(answers)
-                    .await
-                {
+                resp = match h2.authenticate_keyboard_interactive_respond(answers).await {
                     Ok(r) => r,
                     Err(e) => {
                         println!("[p2] respond 出错: {e}");

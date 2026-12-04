@@ -42,10 +42,16 @@ pub async fn login(
 
     // 锁定中的 IP 直接拒绝，不再消耗比较与失败计数
     if let Some(wait) = login_guard::check_locked(ip) {
-        log::warn!("login blocked from {ip}: locked for another {}s", wait.as_secs());
+        log::warn!(
+            "login blocked from {ip}: locked for another {}s",
+            wait.as_secs()
+        );
         return Err(err_json(
             StatusCode::TOO_MANY_REQUESTS,
-            &format!("尝试次数过多，已临时锁定，请 {} 秒后再试", wait.as_secs().max(1)),
+            &format!(
+                "尝试次数过多，已临时锁定，请 {} 秒后再试",
+                wait.as_secs().max(1)
+            ),
         ));
     }
 
@@ -60,7 +66,10 @@ pub async fn login(
                 );
                 return Err(err_json(
                     StatusCode::TOO_MANY_REQUESTS,
-                    &format!("失败次数过多，已临时锁定，请 {} 秒后再试", lockout.as_secs().max(1)),
+                    &format!(
+                        "失败次数过多，已临时锁定，请 {} 秒后再试",
+                        lockout.as_secs().max(1)
+                    ),
                 ));
             }
             None => {

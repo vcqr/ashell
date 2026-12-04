@@ -30,15 +30,13 @@ pub async fn create(pool: &DbPool, input: GroupCreate) -> AppResult<Group> {
     }
     let (path, level) = compute_path_level(pool, input.parent_id).await?;
 
-    let res = sqlx::query(
-        "INSERT INTO groups (parent_id, name, path, level) VALUES (?, ?, ?, ?)",
-    )
-    .bind(input.parent_id)
-    .bind(&input.name)
-    .bind(&path)
-    .bind(level)
-    .execute(pool)
-    .await?;
+    let res = sqlx::query("INSERT INTO groups (parent_id, name, path, level) VALUES (?, ?, ?, ?)")
+        .bind(input.parent_id)
+        .bind(&input.name)
+        .bind(&path)
+        .bind(level)
+        .execute(pool)
+        .await?;
 
     let id = res.last_insert_rowid();
     get_by_id(pool, id).await
@@ -82,13 +80,11 @@ pub async fn update(pool: &DbPool, id: i64, input: GroupUpdate) -> AppResult<Gro
         if name.trim().is_empty() {
             return Err(AppError::BadRequest("name 不能为空".into()));
         }
-        sqlx::query(
-            "UPDATE groups SET name = ?, updated_at = datetime('now') WHERE id = ?",
-        )
-        .bind(name)
-        .bind(id)
-        .execute(pool)
-        .await?;
+        sqlx::query("UPDATE groups SET name = ?, updated_at = datetime('now') WHERE id = ?")
+            .bind(name)
+            .bind(id)
+            .execute(pool)
+            .await?;
     }
 
     // 移动节点（修改 parent_id 时需重算 path/level，并级联更新所有后代）
@@ -147,12 +143,11 @@ pub async fn delete(pool: &DbPool, id: i64) -> AppResult<()> {
     let mut tx = pool.begin().await?;
 
     // 收集要删除的所有 group ids（自身 + 后代）
-    let descendants: Vec<i64> = sqlx::query_scalar::<_, i64>(
-        "SELECT id FROM groups WHERE path LIKE ? AND is_del = 0",
-    )
-    .bind(&like_pat)
-    .fetch_all(&mut *tx)
-    .await?;
+    let descendants: Vec<i64> =
+        sqlx::query_scalar::<_, i64>("SELECT id FROM groups WHERE path LIKE ? AND is_del = 0")
+            .bind(&like_pat)
+            .fetch_all(&mut *tx)
+            .await?;
 
     let mut all_ids = vec![cur.id];
     all_ids.extend(descendants);

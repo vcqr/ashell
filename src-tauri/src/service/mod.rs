@@ -1,3 +1,5 @@
+pub mod ai_provider;
+pub mod backup;
 pub mod forward;
 pub mod group;
 pub mod host;
@@ -6,22 +8,20 @@ pub mod known_host;
 pub mod local_fs;
 pub mod local_pty;
 pub mod local_pty_winpty;
+pub mod notify;
+pub mod op_password;
+pub mod phrase;
 pub mod serial;
 pub mod sftp;
+pub mod sftp_backup;
 pub mod ssh;
 pub mod ssh_config;
 pub mod sysinfo;
 pub mod telnet;
-pub mod tmux;
-pub mod ai_provider;
-pub mod op_password;
-pub mod phrase;
 pub mod template;
-pub mod backup;
-pub mod notify;
-pub mod weixin;
-pub mod sftp_backup;
+pub mod tmux;
 pub mod webdav;
+pub mod weixin;
 
 use std::sync::Arc;
 

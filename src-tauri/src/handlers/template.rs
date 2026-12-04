@@ -6,9 +6,7 @@ use crate::handlers::ApiResponse;
 use crate::models::{CommandTemplate, CommandTemplateCreate, CommandTemplateUpdate};
 use crate::service::AppState;
 
-pub async fn list(
-    State(s): State<AppState>,
-) -> AppResult<Json<ApiResponse<Vec<CommandTemplate>>>> {
+pub async fn list(State(s): State<AppState>) -> AppResult<Json<ApiResponse<Vec<CommandTemplate>>>> {
     let templates = crate::service::template::list(&s.db).await?;
     Ok(ApiResponse::ok(templates))
 }

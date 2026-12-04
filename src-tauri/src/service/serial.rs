@@ -20,8 +20,13 @@ use crate::util;
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum ClientMsg {
-    Cmd { data: String },
-    Resize { cols: u16, rows: u16 },
+    Cmd {
+        data: String,
+    },
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
     Ping,
     #[serde(rename = "sudo_fill")]
     SudoFill,

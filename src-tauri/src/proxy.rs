@@ -208,10 +208,11 @@ pub fn sidecar_env_set() -> Vec<(String, String)> {
     let EffectiveProxy::Proxy { url, no_proxy } = effective() else {
         return Vec::new();
     };
-    let mut envs: Vec<(String, String)> = ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"]
-        .iter()
-        .map(|k| (k.to_string(), url.clone()))
-        .collect();
+    let mut envs: Vec<(String, String)> =
+        ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"]
+            .iter()
+            .map(|k| (k.to_string(), url.clone()))
+            .collect();
     envs.push(("NO_PROXY".into(), no_proxy.clone()));
     envs.push(("no_proxy".into(), no_proxy));
     envs
@@ -220,10 +221,17 @@ pub fn sidecar_env_set() -> Vec<(String, String)> {
 /// sidecar 子进程需移除的代理环境变量（直连时清掉继承自父进程的设置）
 pub fn sidecar_env_unset() -> Vec<String> {
     match effective() {
-        EffectiveProxy::Direct => ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"]
-            .iter()
-            .map(|k| k.to_string())
-            .collect(),
+        EffectiveProxy::Direct => [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+        ]
+        .iter()
+        .map(|k| k.to_string())
+        .collect(),
         _ => Vec::new(),
     }
 }

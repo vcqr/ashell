@@ -13,9 +13,7 @@ pub async fn get_status(State(_s): State<AppState>) -> AppResult<Json<ApiRespons
 }
 
 /// 发起扫码登录，返回二维码 URL（前端渲染）
-pub async fn login_start(
-    State(_s): State<AppState>,
-) -> AppResult<Json<ApiResponse<LoginView>>> {
+pub async fn login_start(State(_s): State<AppState>) -> AppResult<Json<ApiResponse<LoginView>>> {
     let view = weixin::login_start().await?;
     Ok(ApiResponse::ok(view))
 }
@@ -69,7 +67,9 @@ pub async fn save_config(
 }
 
 /// 测试推送：向默认目标发一条测试消息
-pub async fn test_push(State(_s): State<AppState>) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
+pub async fn test_push(
+    State(_s): State<AppState>,
+) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
     let text = "【ashell】微信远程测试\n\n连接成功：AI 审批与提问将推送到这里";
     weixin::send_text(None, text)
         .await

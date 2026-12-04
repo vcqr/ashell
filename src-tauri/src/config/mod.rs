@@ -100,9 +100,7 @@ fn key_to_keyring(entry: &keyring::Entry, key: &[u8; 32]) -> bool {
 /// - `Ok(Some(password))` 读取成功
 /// - `Ok(None)` 条目不存在（NoEntry）
 /// - `Err(msg)` 读取错误或超时
-fn keyring_read_password(
-    timeout: std::time::Duration,
-) -> Result<Option<String>, String> {
+fn keyring_read_password(timeout: std::time::Duration) -> Result<Option<String>, String> {
     let (tx, rx) = std::sync::mpsc::channel();
     let spawned = std::thread::Builder::new()
         .name("keyring-read".into())
@@ -181,7 +179,10 @@ fn load_or_generate_crypto_key() -> Result<[u8; 32]> {
             match &entry {
                 Some(entry) if key_to_keyring(entry, &key) => {
                     if let Err(e) = fs::remove_file(&path) {
-                        log::warn!("删除旧密钥文件 {:?} 失败（{e}），钥匙串与文件可能并存", path);
+                        log::warn!(
+                            "删除旧密钥文件 {:?} 失败（{e}），钥匙串与文件可能并存",
+                            path
+                        );
                     } else {
                         log::info!("加密密钥已迁移至 OS 钥匙串，旧 secret.key 已删除");
                     }

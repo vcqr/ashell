@@ -116,8 +116,7 @@ pub fn load_config() -> AppResult<NotifyConfig> {
 
 pub fn save_config(cfg: &NotifyConfig) -> AppResult<()> {
     let path = config_path()?;
-    let json =
-        serde_json::to_string_pretty(cfg).map_err(|e| AppError::Internal(e.to_string()))?;
+    let json = serde_json::to_string_pretty(cfg).map_err(|e| AppError::Internal(e.to_string()))?;
     std::fs::write(&path, json)?;
     Ok(())
 }
@@ -203,8 +202,7 @@ fn build_client() -> Result<reqwest::Client, String> {
     match crate::proxy::effective() {
         crate::proxy::EffectiveProxy::Direct => builder = builder.no_proxy(),
         crate::proxy::EffectiveProxy::Proxy { url, no_proxy } => {
-            let mut proxy =
-                reqwest::Proxy::all(&url).map_err(|e| format!("代理地址无效: {e}"))?;
+            let mut proxy = reqwest::Proxy::all(&url).map_err(|e| format!("代理地址无效: {e}"))?;
             proxy = proxy.no_proxy(reqwest::NoProxy::from_string(&no_proxy));
             builder = builder.proxy(proxy);
         }
@@ -336,13 +334,15 @@ async fn send_custom(
             replace_vars_in_json(&mut body, &vars);
             post_json(client, &cfg.webhook, &body).await
         }
-        Err(_) => post_raw(
-            client,
-            &cfg.webhook,
-            "text/plain; charset=utf-8",
-            render_custom_text(template, &vars),
-        )
-        .await,
+        Err(_) => {
+            post_raw(
+                client,
+                &cfg.webhook,
+                "text/plain; charset=utf-8",
+                render_custom_text(template, &vars),
+            )
+            .await
+        }
     }
 }
 
@@ -452,8 +452,8 @@ fn dingtalk_signed_url(webhook: &str, secret: &str) -> Result<String, String> {
         return Ok(webhook.to_string());
     }
     let ts = unix_millis();
-    let mut mac = HmacSha256::new_from_slice(secret.as_bytes())
-        .map_err(|e| format!("加签密钥无效: {e}"))?;
+    let mut mac =
+        HmacSha256::new_from_slice(secret.as_bytes()).map_err(|e| format!("加签密钥无效: {e}"))?;
     mac.update(format!("{ts}\n{secret}").as_bytes());
     let sign = base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes());
     Ok(format!(
@@ -492,7 +492,9 @@ fn unix_millis() -> u64 {
 
 /// base64 字母表中仅 + / = 需要转义，直接替换即可满足钉钉对 sign 的 urlencode 要求
 fn percent_encode_b64(b64: &str) -> String {
-    b64.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D")
+    b64.replace('+', "%2B")
+        .replace('/', "%2F")
+        .replace('=', "%3D")
 }
 
 /// 行内代码内容清洗：反引号会截断 code 片段，换行在行内代码中不合法
@@ -578,7 +580,9 @@ mod tests {
         let (_, sign) = feishu_sign("SECabc").unwrap();
         let (_, sign2) = feishu_sign("SECabc").unwrap();
         assert_eq!(sign, sign2);
-        assert!(base64::engine::general_purpose::STANDARD.decode(&sign).is_ok());
+        assert!(base64::engine::general_purpose::STANDARD
+            .decode(&sign)
+            .is_ok());
     }
 
     fn sample_event() -> NotifyEvent {
@@ -705,8 +709,7 @@ mod tests {
 
     #[test]
     fn custom_json_template_replaces_nested_values() {
-        let template =
-            r#"{"a":{"b":["{title}","x{sid}y"]},"c":"{markdown}","d":123,"e":true}"#;
+        let template = r#"{"a":{"b":["{title}","x{sid}y"]},"c":"{markdown}","d":123,"e":true}"#;
         let mut body: serde_json::Value = serde_json::from_str(template).unwrap();
         replace_vars_in_json(&mut body, &custom_vars(&sample_event()));
         assert_eq!(body["a"]["b"][0], "AI 助手等待审批");

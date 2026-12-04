@@ -83,8 +83,7 @@ impl Entry {
     }
 
     fn expired(&self, now: Instant) -> bool {
-        self.locked_remaining(now).is_none()
-            && now.duration_since(self.window_start) >= FAIL_WINDOW
+        self.locked_remaining(now).is_none() && now.duration_since(self.window_start) >= FAIL_WINDOW
     }
 }
 
@@ -120,7 +119,11 @@ pub fn record_failure(ip: IpAddr) -> Option<Duration> {
     let now = Instant::now();
     with_registry(|map| {
         let entry = map.entry(ip).or_insert_with(|| Entry::new(now));
-        let lockout = if is_loopback(ip) { None } else { entry.on_failure(now) };
+        let lockout = if is_loopback(ip) {
+            None
+        } else {
+            entry.on_failure(now)
+        };
         if lockout.is_none() && entry.count == 0 && entry.locked_until.is_none() {
             // 未触发锁定且窗口内无计数：孤儿条目（环回豁免），避免堆积
             if entry.lockout_level == 0 {

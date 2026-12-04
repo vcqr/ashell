@@ -164,7 +164,10 @@ mod tests {
 
     #[test]
     fn strip_ansi_keeps_plain_text() {
-        assert_eq!(strip_ansi("total 120\n中文 ok\r\n"), "total 120\n中文 ok\r\n");
+        assert_eq!(
+            strip_ansi("total 120\n中文 ok\r\n"),
+            "total 120\n中文 ok\r\n"
+        );
     }
 
     #[test]

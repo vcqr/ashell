@@ -7,9 +7,7 @@ use crate::handlers::{ok_msg, ApiResponse};
 use crate::service::notify::{self, NotifyConfig, NotifyEvent, NotifyLine};
 use crate::service::AppState;
 
-pub async fn get_config(
-    State(_s): State<AppState>,
-) -> AppResult<Json<ApiResponse<NotifyConfig>>> {
+pub async fn get_config(State(_s): State<AppState>) -> AppResult<Json<ApiResponse<NotifyConfig>>> {
     Ok(ApiResponse::ok(notify::load_config()?))
 }
 

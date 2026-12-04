@@ -52,10 +52,7 @@ async fn ensure_not_bastion(pool: &DbPool, host_id: i64) -> AppResult<()> {
 
 /// get_client + execute + 硬超时。sid 不存在（会话已断开）时 get_client
 /// 返回 NotFound，前端按会话失效提示。
-async fn exec_with_timeout(
-    sid: &str,
-    cmd: &str,
-) -> AppResult<ssh_svc::CommandExecutedResult> {
+async fn exec_with_timeout(sid: &str, cmd: &str) -> AppResult<ssh_svc::CommandExecutedResult> {
     let session = ssh_svc::get_client(sid).await?;
     let res = tokio::time::timeout(TMUX_EXEC_TIMEOUT, session.execute(cmd))
         .await
@@ -67,11 +64,7 @@ async fn exec_with_timeout(
 
 /// 列出远端 tmux 会话。tmux 未安装按 BadRequest 报错（前端内联提示）；
 /// 无运行中的 tmux server 返回空列表。
-pub async fn list(
-    sid: &str,
-    host_id: i64,
-    pool: &DbPool,
-) -> AppResult<Vec<TmuxSession>> {
+pub async fn list(sid: &str, host_id: i64, pool: &DbPool) -> AppResult<Vec<TmuxSession>> {
     ensure_not_bastion(pool, host_id).await?;
     let res = exec_with_timeout(sid, LIST_CMD).await?;
     if res.stdout.contains("__NO_TMUX__") {
@@ -112,12 +105,7 @@ pub async fn list(
 
 /// 终止远端 tmux 会话。会话名经 sh_quote 防注入；失败把 tmux 的 stderr
 /// 回给前端（含截断），便于区分"会话不存在 / 权限不足"等情形。
-pub async fn kill(
-    sid: &str,
-    name: &str,
-    host_id: i64,
-    pool: &DbPool,
-) -> AppResult<()> {
+pub async fn kill(sid: &str, name: &str, host_id: i64, pool: &DbPool) -> AppResult<()> {
     ensure_not_bastion(pool, host_id).await?;
     let trimmed = name.trim();
     if trimmed.is_empty() || trimmed.len() > 256 {
@@ -130,11 +118,7 @@ pub async fn kill(
         let detail = if detail.is_empty() {
             "tmux kill-session 失败"
         } else if detail.len() > 200 {
-            &detail[..detail
-                .char_indices()
-                .nth(96)
-                .map(|(i, _)| i)
-                .unwrap_or(200)]
+            &detail[..detail.char_indices().nth(96).map(|(i, _)| i).unwrap_or(200)]
         } else {
             detail
         };

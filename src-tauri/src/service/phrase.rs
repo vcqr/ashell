@@ -17,11 +17,10 @@ pub async fn list(db: &DbPool) -> AppResult<Vec<QuickPhrase>> {
 
 /// 创建常用语；sort_order 自动取当前最大值 +1
 pub async fn create(db: &DbPool, input: QuickPhraseCreate) -> AppResult<QuickPhrase> {
-    let max_order: i64 = sqlx::query_scalar(
-        r#"SELECT COALESCE(MAX(sort_order), 0) FROM quick_phrases"#,
-    )
-    .fetch_one(db)
-    .await?;
+    let max_order: i64 =
+        sqlx::query_scalar(r#"SELECT COALESCE(MAX(sort_order), 0) FROM quick_phrases"#)
+            .fetch_one(db)
+            .await?;
 
     let row = sqlx::query_as::<_, QuickPhrase>(
         r#"INSERT INTO quick_phrases (content, sort_order)
@@ -60,12 +59,10 @@ pub async fn clear_all(db: &DbPool) -> AppResult<()> {
 /// 按 content 判断是否已存在（用于前端去重检查）
 #[allow(dead_code)]
 pub async fn exists_by_content(db: &DbPool, content: &str) -> AppResult<bool> {
-    let count: i64 = sqlx::query_scalar(
-        r#"SELECT COUNT(*) FROM quick_phrases WHERE content = ?"#,
-    )
-    .bind(content)
-    .fetch_one(db)
-    .await?;
+    let count: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM quick_phrases WHERE content = ?"#)
+        .bind(content)
+        .fetch_one(db)
+        .await?;
     Ok(count > 0)
 }
 

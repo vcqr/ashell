@@ -14,7 +14,13 @@ pub async fn write_import_history(ssid: String, content: String) -> Result<Strin
     // ssid 仅作为文件名片段：过滤非 [A-Za-z0-9_-] 字符，防路径拼接异常
     let safe_ssid: String = ssid
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)

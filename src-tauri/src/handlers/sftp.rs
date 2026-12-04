@@ -54,8 +54,7 @@ pub async fn open(
     let host =
         service::host::get_with_credentials(&state.db, &state.config.crypto_key, req.host_id)
             .await?;
-    let session =
-        ssh_svc::Session::connect(&state.db, &state.config.crypto_key, &host).await?;
+    let session = ssh_svc::Session::connect(&state.db, &state.config.crypto_key, &host).await?;
     let session_arc = Arc::new(session);
     ssh_svc::set_client(sid.clone(), session_arc.clone()).await;
     session_arc.open_sftp(&sid).await?;
@@ -166,16 +165,12 @@ pub struct PathReq {
     pub path: String,
 }
 
-pub async fn mkdir(
-    Json(req): Json<PathReq>,
-) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
+pub async fn mkdir(Json(req): Json<PathReq>) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
     sftp_svc::mkdir(&req.sid, &req.path).await?;
     Ok(ok_msg("ok"))
 }
 
-pub async fn touch(
-    Json(req): Json<PathReq>,
-) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
+pub async fn touch(Json(req): Json<PathReq>) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
     sftp_svc::touch(&req.sid, &req.path).await?;
     Ok(ok_msg("ok"))
 }
@@ -201,9 +196,7 @@ pub struct RenameReq {
     pub new_path: String,
 }
 
-pub async fn rename(
-    Json(req): Json<RenameReq>,
-) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
+pub async fn rename(Json(req): Json<RenameReq>) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
     sftp_svc::rename(&req.sid, &req.old_path, &req.new_path).await?;
     Ok(ok_msg("ok"))
 }
@@ -238,7 +231,9 @@ pub struct DownloadQuery {
 }
 
 /// 流式下载远程文件
-pub async fn download(Query(q): Query<DownloadQuery>) -> Result<axum::response::Response, AppError> {
+pub async fn download(
+    Query(q): Query<DownloadQuery>,
+) -> Result<axum::response::Response, AppError> {
     let (meta, stream) = sftp_svc::open_for_read(&q.sid, &q.filename).await?;
 
     let basename = StdPath::new(&q.filename)
@@ -314,8 +309,7 @@ pub struct SetAttrsReq {
 pub async fn chmod(
     Json(req): Json<SetAttrsReq>,
 ) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
-    sftp_svc::set_attrs(&req.sid, &req.path, req.mode, req.user, req.group)
-        .await?;
+    sftp_svc::set_attrs(&req.sid, &req.path, req.mode, req.user, req.group).await?;
     Ok(ok_msg("ok"))
 }
 
@@ -363,9 +357,7 @@ pub struct CompressResp {
 }
 
 /// 远端压缩为 .tar.gz（cd dir && tar -czf，条目以相对名入包）
-pub async fn compress(
-    Json(req): Json<CompressReq>,
-) -> AppResult<Json<ApiResponse<CompressResp>>> {
+pub async fn compress(Json(req): Json<CompressReq>) -> AppResult<Json<ApiResponse<CompressResp>>> {
     let archive = sftp_svc::compress(
         &req.sid,
         &req.dir,
@@ -393,16 +385,12 @@ pub struct ExtractResp {
 }
 
 /// 远端解压（tar 家族 / zip），解到压缩包同目录下的子目录
-pub async fn extract(
-    Json(req): Json<ExtractReq>,
-) -> AppResult<Json<ApiResponse<ExtractResp>>> {
+pub async fn extract(Json(req): Json<ExtractReq>) -> AppResult<Json<ApiResponse<ExtractResp>>> {
     let dest = sftp_svc::extract(&req.sid, &req.path, req.password.as_deref()).await?;
     Ok(ApiResponse::ok(ExtractResp { dest }))
 }
 
-pub async fn close(
-    Json(req): Json<CloseReq>,
-) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
+pub async fn close(Json(req): Json<CloseReq>) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
     ssh_svc::remove(&req.sid).await;
     Ok(ok_msg("closed"))
 }

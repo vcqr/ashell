@@ -18,8 +18,7 @@ pub async fn detail(
     State(s): State<AppState>,
     Path(id): Path<String>,
 ) -> AppResult<Json<ApiResponse<AiProvider>>> {
-    let provider =
-        crate::service::ai_provider::get_by_id(&s.db, &s.config.crypto_key, &id).await?;
+    let provider = crate::service::ai_provider::get_by_id(&s.db, &s.config.crypto_key, &id).await?;
     Ok(ApiResponse::ok(provider))
 }
 
@@ -27,8 +26,7 @@ pub async fn create(
     State(s): State<AppState>,
     Json(input): Json<AiProviderCreate>,
 ) -> AppResult<Json<ApiResponse<AiProvider>>> {
-    let provider =
-        crate::service::ai_provider::create(&s.db, &s.config.crypto_key, input).await?;
+    let provider = crate::service::ai_provider::create(&s.db, &s.config.crypto_key, input).await?;
     Ok(ApiResponse::ok(provider))
 }
 

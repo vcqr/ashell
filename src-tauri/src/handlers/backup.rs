@@ -126,7 +126,8 @@ pub async fn create_backup(
         input.frontend_prefs,
         input.password,
     )
-    .await?;    Ok(Json(ApiResponse {
+    .await?;
+    Ok(Json(ApiResponse {
         code: 0,
         message: "ok".into(),
         data: Some(serde_json::json!({ "key": key })),
@@ -218,8 +219,7 @@ pub async fn import_backup(
     Json(input): Json<ImportInput>,
 ) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
     let restored =
-        backup::import_backup(&s.db, &s.config.crypto_key, &input.content, &input.password)
-            .await?;
+        backup::import_backup(&s.db, &s.config.crypto_key, &input.content, &input.password).await?;
     Ok(Json(ApiResponse {
         code: 0,
         message: "ok".into(),

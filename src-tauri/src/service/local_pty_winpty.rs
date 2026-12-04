@@ -26,7 +26,7 @@ use axum::extract::ws::{Message, WebSocket};
 use futures_util::{SinkExt, StreamExt};
 use portable_pty::CommandBuilder;
 use tokio::sync::{broadcast, mpsc};
-use winptyrs::{PTY, PTYArgs, PTYBackend};
+use winptyrs::{PTYArgs, PTYBackend, PTY};
 
 use crate::service::local_pty::{
     apply_cwd_reporting, inherit_env, resolve_command, resolve_session_cwd, scan_cwd_osc,
@@ -74,9 +74,7 @@ pub(crate) async fn handle_winpty(
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("winpty.dll")));
     if !winpty_dll.map(|p| p.is_file()).unwrap_or(false) {
-        log::error!(
-            "local_pty_winpty: winpty.dll 缺失（应为 exe 同目录分发文件） sid={sid}"
-        );
+        log::error!("local_pty_winpty: winpty.dll 缺失（应为 exe 同目录分发文件） sid={sid}");
         let _ = ws_tx
             .send(Message::Text(
                 "\x1b[31m[ashell] winpty.dll is missing next to ashell.exe; \
@@ -211,7 +209,9 @@ pub(crate) async fn handle_winpty(
                 Err(e) => {
                     // winpty-rs 1.0.8：流结束以 Err 报告（shell 退出 / agent 管道关闭）。
                     // 也发 exit 信号兜底：若进程退出监听因故卡住，主循环仍能结束。
-                    log::info!("local_pty_winpty: 读流结束（shell 退出/管道关闭）: {e:?} sid={sid_read}");
+                    log::info!(
+                        "local_pty_winpty: 读流结束（shell 退出/管道关闭）: {e:?} sid={sid_read}"
+                    );
                     let _ = read_exit_tx.blocking_send(());
                     break;
                 }
@@ -267,12 +267,9 @@ pub(crate) async fn handle_winpty(
                 Err(_) => OsString::from(String::from_utf8_lossy(&buf[sent..]).into_owned()),
             };
             while sent < total {
-                let n = self
-                    .0
-                    .write(chunk.clone())
-                    .map_err(|e| {
-                        std::io::Error::new(std::io::ErrorKind::Other, format!("winpty write: {e:?}"))
-                    })?;
+                let n = self.0.write(chunk.clone()).map_err(|e| {
+                    std::io::Error::new(std::io::ErrorKind::Other, format!("winpty write: {e:?}"))
+                })?;
                 if n == 0 {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::Other,
@@ -422,9 +419,7 @@ pub(crate) async fn handle_winpty(
         }
         let _ = ws_tx.send(Message::Text(msg.into())).await;
     }
-    log::info!(
-        "local_pty_winpty cleanup sid={sid} exit_status={exit_status:?}"
-    );
+    log::info!("local_pty_winpty cleanup sid={sid} exit_status={exit_status:?}");
     ssh_svc::remove_terminal_channels(&sid).await;
     let _ = ws_tx.close().await;
 }
@@ -491,7 +486,11 @@ fn transcribe_command(
         let cmd_exe = resolve_program(OsStr::new("cmd.exe")).unwrap_or_default();
         // cmd 的引号剥离规则（/c 后首尾成对去除）：外层加一对，内层 quote_join
         // 已按需给含空格的参数加了引号，两层叠加后恰好还原为正确命令行
-        let wrapped = format!("{} /c \"{}\"", cmd_exe.to_string_lossy(), cmdline.to_string_lossy());
+        let wrapped = format!(
+            "{} /c \"{}\"",
+            cmd_exe.to_string_lossy(),
+            cmdline.to_string_lossy()
+        );
         (cmd_exe, OsString::from(wrapped))
     } else {
         (program.clone(), cmdline)
