@@ -43,7 +43,8 @@ export const UI_MONO_DEFAULT_STACK =
 function loadRatio(key: string): number {
   if (typeof localStorage === "undefined") return 1;
   const n = Number(localStorage.getItem(key));
-  if (!Number.isFinite(n)) return 1;
+  // getItem 未命中返回 null，Number(null) === 0，须视为无效回落 1（标准/100%）
+  if (!Number.isFinite(n) || n <= 0) return 1;
   return Math.min(UI_FONT_SCALE_MAX, Math.max(UI_FONT_SCALE_MIN, n));
 }
 
