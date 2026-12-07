@@ -24,6 +24,8 @@ export interface RemoteExecResult {
   completed: boolean;
   /** 是否因到达 wait_ms 上限而返回（输出可能不完整） */
   timedOut: boolean;
+  /** 是否因"已见输出后静默"提前返回：没拿到完成信号，命令可能仍在运行 */
+  quiesced: boolean;
   /** 收集期间会话输出流是否关闭 */
   sessionClosed: boolean;
   /** 输出是否因超上限或广播订阅 Lagged 丢失而被截断 */
@@ -37,6 +39,7 @@ function failure(status: number, text: string): RemoteExecResult {
     exitCode: null,
     completed: false,
     timedOut: false,
+    quiesced: false,
     sessionClosed: false,
     truncated: false,
   };
@@ -80,6 +83,7 @@ export async function execRemoteCommand(
         exitCode: typeof d?.exit_code === "number" ? d.exit_code : null,
         completed: d?.completed === true,
         timedOut: d?.timed_out === true,
+        quiesced: d?.quiesced === true,
         sessionClosed: d?.session_closed === true,
         truncated: d?.truncated === true,
       };

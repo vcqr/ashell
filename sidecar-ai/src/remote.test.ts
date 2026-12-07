@@ -57,6 +57,7 @@ describe("execRemoteCommand", () => {
         exitCode: 0,
         completed: true,
         timedOut: false,
+        quiesced: false,
         sessionClosed: false,
         truncated: true,
       });
@@ -100,9 +101,32 @@ describe("execRemoteCommand", () => {
         exitCode: null,
         completed: false,
         timedOut: true,
+        quiesced: false,
         sessionClosed: true,
         truncated: false,
       });
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  test("静默软兜底标记透传为 quiesced", async () => {
+    const log = silenceLog();
+    globalThis.fetch = mock(async () =>
+      new Response(
+        JSON.stringify({
+          data: { output: "partial", completed: false, quiesced: true, timed_out: false },
+        }),
+        { status: 200 },
+      ),
+    ) as unknown as typeof fetch;
+
+    try {
+      const result = await execRemoteCommand(target, "sudo -v");
+      expect(result.quiesced).toBe(true);
+      expect(result.timedOut).toBe(false);
+      expect(result.exitCode).toBeNull();
+      expect(result.output).toBe("partial");
     } finally {
       log.mockRestore();
     }
@@ -120,6 +144,7 @@ describe("execRemoteCommand", () => {
         exitCode: null,
         completed: false,
         timedOut: false,
+        quiesced: false,
         sessionClosed: false,
         truncated: false,
       });

@@ -18,15 +18,16 @@ import type { EngineContext } from "../types";
 export function createCmdExecMcpServer(ctx: EngineContext) {
   const cmdExec = tool(
     "exec",
-    "Execute a command on the remote shell and wait for it to finish",
+    "Execute a command on the remote shell and wait for it to finish. " +
+      "A status of timed_out or incomplete means the command may still be running on the shell: do not re-run it blindly, verify with a follow-up command instead.",
     {
       cmd: z.string().describe("The command to execute"),
       wait_ms: z
         .number()
         .describe(
-          "Hard cap in milliseconds for waiting on the command (default 10000). " +
+          "Hard cap in milliseconds for waiting on the command (default 30000). " +
             "Most commands return earlier, when the shell reports completion. " +
-            "Raise it for commands that legitimately run long (builds, large transfers).",
+            "Raise it for commands that legitimately run long (builds, installs, downloads, large transfers), e.g. 120000.",
         )
         .optional(),
       needs_approval: z
@@ -63,7 +64,12 @@ export function createCmdExecMcpServer(ctx: EngineContext) {
         statusLine = "session_closed: the terminal session ended during execution";
       } else if (r.timedOut) {
         statusLine =
-          "timed_out: the command did not finish within the cap; output below may be partial";
+          "timed_out: the command did not finish within the cap; output below may be partial. " +
+          "The command may still be running on the shell — do not re-run it blindly, and do not send more commands until it finishes (they would queue up behind it)";
+      } else if (r.quiesced) {
+        statusLine =
+          "incomplete: the shell returned to a prompt but no completion marker arrived; the command most likely finished, " +
+          "but the output below may be missing its tail and the exit code is unavailable";
       } else {
         statusLine = "completed: unknown (exit code unavailable for this shell type)";
       }

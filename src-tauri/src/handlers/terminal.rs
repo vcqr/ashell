@@ -900,7 +900,51 @@ impl CwdEchoStripper {
         const LOCK: usize = 8;
         /// 折行插入的 \r\n 连续字节数上限（列宽再窄一次折行也只有 2 字节）
         const MAX_WRAP_RUN: usize = 8;
-        if buf.len() < LOCK || target.len() <= LOCK {
+
+        // 短目标（< LOCK）：8 字节锁定前缀无从谈起，改用"整段匹配 + 行尾边界"。
+        // 回显在 PTY 规范模式下必紧跟回车换行，所以要求匹配后紧跟 \r/\n 才剥；
+        // 真实输出中间的同名子串（如 `true`）后面不是行尾，不误剥。
+        // 注意不能要求行首：提示符后回显（`test-sshd# true\r\n`）前面是提示符。
+        // 单字符目标误剥面不可控，直接不剥。
+        if target.len() < LOCK {
+            if target.len() < 2 {
+                return FindEcho::None;
+            }
+            let mut i = 0usize;
+            while i + target.len() <= buf.len() {
+                if &buf[i..i + target.len()] == target {
+                    let end0 = i + target.len();
+                    if end0 == buf.len() {
+                        // 目标恰好顶到块尾、行尾未见到：扣留待下一块确认，
+                        // 避免把"输出中间、后面还有内容"的子串误剥。
+                        return FindEcho::Partial { start: i };
+                    }
+                    if buf[end0] == b'\r' || buf[end0] == b'\n' {
+                        let at_line_start = if i > 0 {
+                            buf[i - 1] == b'\r' || buf[i - 1] == b'\n'
+                        } else {
+                            matches!(prev_byte, Some(b'\r') | Some(b'\n'))
+                        };
+                        let mut end = end0;
+                        if at_line_start {
+                            let mut eaten = 0usize;
+                            while end < buf.len()
+                                && eaten < 4
+                                && (buf[end] == b'\r' || buf[end] == b'\n')
+                            {
+                                end += 1;
+                                eaten += 1;
+                            }
+                        }
+                        return FindEcho::Complete { start: i, end };
+                    }
+                }
+                i += 1;
+            }
+            return FindEcho::None;
+        }
+
+        if buf.len() < LOCK {
             return FindEcho::None;
         }
         let mut i = 0usize;
@@ -2681,6 +2725,49 @@ mod tests {
     }
 
     #[test]
+    fn short_echo_target_stripped_after_prompt() {
+        // 短命令（< 8 字节）回显也要剥：否则 None 模式会把残渣当成输出，
+        // 让 sleep 类静默命令被 quiesce 提前切掉。
+        let mut s = CwdEchoStripper::new("true");
+        let out = s.feed(b"host$ true\r\noutput\r\n");
+        assert_eq!(String::from_utf8_lossy(&out), "host$ \r\noutput\r\n");
+    }
+
+    #[test]
+    fn eight_byte_echo_target_stripped() {
+        // 恰好等于锁定长度（8）的目标走长路径，同样要剥。
+        let mut s = CwdEchoStripper::new("sleep 20");
+        let out = s.feed(b"host$ sleep 20\r\n");
+        assert_eq!(String::from_utf8_lossy(&out), "host$ \r\n");
+    }
+
+    #[test]
+    fn short_echo_target_not_stripped_inside_output() {
+        // 防误剥：`true` 出现在真实输出中间、后面不是行尾时必须保留。
+        let mut s = CwdEchoStripper::new("true");
+        let out = s.feed(b"value is true here\r\n");
+        assert_eq!(out, b"value is true here\r\n");
+    }
+
+    #[test]
+    fn short_echo_target_split_across_chunks() {
+        let mut s = CwdEchoStripper::new("true");
+        let o1 = s.feed(b"host$ tr");
+        // 尾部 "tr" 是 target 前缀，扣留待续
+        assert_eq!(String::from_utf8_lossy(&o1), "host$ ");
+        let o2 = s.feed(b"ue\r\nout\r\n");
+        assert_eq!(String::from_utf8_lossy(&o2), "\r\nout\r\n");
+    }
+
+    #[test]
+    fn single_char_echo_target_never_stripped() {
+        // 单字符目标误剥面不可控，原样透传。
+        let mut s = CwdEchoStripper::new("x");
+        let out = s.feed(b"host$ x\r\n");
+        assert_eq!(out, b"host$ x\r\n");
+    }
+
+    #[test]
     fn cwd_echo_double_echo_stripped() {
         // macOS zsh 场景：注入行先被 pty 内核按规范模式回显（首个提示符
         // 之前，独占一行，自带换行一并吃掉），ZLE 就绪后又把缓冲行重显
@@ -2890,14 +2977,27 @@ pub struct SendQuery {
     pub wait_ms: u64,
 }
 
+/// 默认硬上限 30s：常见的长命令（安装、构建、拉取）多数能在 30s 内给出完成
+/// 事件；真正挂死的场景由静默软兜底（[`SEND_SOFT_QUIESCE_MS`]）提前收尾，
+/// 所以把默认值调大不会让"卡住"的命令陪跑满 30s。
 fn default_wait_ms() -> u64 {
-    10_000
+    30_000
 }
 
 /// wait_ms 硬上限：防止异常大值长时间占住请求与收集锁
 const SEND_MAX_WAIT_MS: u64 = 120_000;
 /// 无钩子会话的输出静默判定窗口：连续静默该时长视为命令结束（拿不到退出码）
 const SEND_QUIESCE_MS: u64 = 400;
+/// 有完成扫描器时的静默软兜底窗口：**确认 shell 已回到提示符**（见到每提示符
+/// 9;10）之后，等本次请求的结束命令这么久的窗口；仍等不到就按"完成信号丢失"
+/// 提前返回（`quiesced`），不再占满 wait_ms。覆盖结束命令被并入坏命令行、
+/// 事件落在广播缺口里等场景。
+///
+/// 准入必须是提示符事件而不是"输出后静默"：后者会把"先打印一行再静默跑
+/// 60s"的正常命令误判成拿不到完成信号（实测回归）。反过来说，shell 卡在等
+/// 输入（sudo 密码、read、全屏程序）时没有提示符事件，仍会等满 wait_ms——
+/// 字节流里无法区分"静默运行中"和"等输入"，只能如实报 timed_out。
+const SEND_SOFT_QUIESCE_MS: u64 = 5_000;
 /// 返回给调用方的输出字节上限，超出丢弃并置 truncated
 const SEND_OUTPUT_CAP: usize = 200_000;
 
@@ -2912,6 +3012,9 @@ pub struct SendResult {
     pub completed: bool,
     /// 是否因到达 wait_ms 上限而返回（输出可能不完整）
     pub timed_out: bool,
+    /// 是否因"已见输出后静默"而提前返回：没等到完成事件，命令可能仍在运行，
+    /// 输出可能不完整。与 timed_out 的区别是它不占满 wait_ms。
+    pub quiesced: bool,
     /// 收集期间输出流是否关闭（会话已结束）
     pub session_closed: bool,
     /// 输出是否超上限被截断
@@ -2929,6 +3032,9 @@ struct CompletionScanner {
     request_id: Option<String>,
     count: usize,
     last_exit: Option<u32>,
+    /// 是否见过任意每提示符 9;10 事件。只对请求级扫描器有意义：它证明
+    /// shell 已回到提示符（命令不再静默运行），即使本次请求的 9;11 丢了。
+    prompt_seen: bool,
 }
 
 impl CompletionScanner {
@@ -2938,6 +3044,7 @@ impl CompletionScanner {
             request_id: None,
             count: 0,
             last_exit: None,
+            prompt_seen: false,
         }
     }
 
@@ -2966,6 +3073,12 @@ impl CompletionScanner {
                     last_esc = None;
                     continue;
                 }
+                // 请求级扫描器顺带识别每提示符 9;10：只作为"shell 已回到
+                // 提示符"的证据，不计入完成、不改退出码（本次请求只认自己
+                // 的 9;11）。marker 模式的 9;10 本身就是完成事件，走上面分支。
+                if self.request_id.is_some() && parse_completion_at(&buf, i).is_some() {
+                    self.prompt_seen = true;
+                }
                 last_esc = Some(i);
             }
             i += 1;
@@ -2985,6 +3098,11 @@ impl CompletionScanner {
 
     fn completed(&self) -> bool {
         self.count > 0
+    }
+
+    /// 是否见过每提示符 9;10 事件——shell 已回到提示符的证据。
+    fn prompt_seen(&self) -> bool {
+        self.prompt_seen
     }
 
     /// broadcast Lagged 表示字节流出现缺口，丢弃缺口前的半个事件，禁止与
@@ -3115,32 +3233,54 @@ fn append_output_capped(raw: &mut String, text: &str) -> bool {
     end < text.len()
 }
 
-/// 收集一次注入的广播输出。完成扫描器存在时只由匹配事件结束；不存在时才
-/// 启用 quiesce。悬空输入/空白 body 的软定时器从 injected_at 起算，即使毫无
-/// 输出也会返回；完整 body 的 None 模式保持先见输出再静默，无输出等硬上限。
+/// 收集的时间参数：注入时刻、硬上限与静默窗口
+struct CollectTiming {
+    injected_at: tokio::time::Instant,
+    wait: Duration,
+    quiesce: Duration,
+}
+
+/// 收集一次注入的广播输出。完成扫描器存在时优先等匹配事件；等不到时也不
+/// 死等上限——但只在**确认 shell 已回到提示符**（见到每提示符 9;10）之后才
+/// 允许静默收尾：光看"输出后静默"会把"先打印一行再静默跑 60s"的正常命令
+/// 误判成拿不到完成信号。无扫描器的请求沿用更短的静默窗口。悬空输入/空白
+/// body 的静默判定从注入起算，即使毫无输出也会返回；完整 body 的无扫描器
+/// 模式保持先见输出再静默，无输出等硬上限（静默的长命令不该被提前切掉）。
 async fn collect_send_output(
     mut rx: broadcast::Receiver<String>,
     echo_target: &str,
     mut scanner: Option<CompletionScanner>,
     quiesce_from_injection: bool,
-    injected_at: tokio::time::Instant,
-    wait: Duration,
-    quiesce_dur: Duration,
+    timing: CollectTiming,
+    label: &str,
 ) -> SendResult {
     let mut echo_stripper = CwdEchoStripper::new(echo_target);
-    let quiesce_enabled = scanner.is_none();
     let mut got_output = false;
+    let mut prompt_seen = false;
     let mut raw = String::new();
     let mut truncated = false;
     let mut session_closed = false;
     let mut timed_out = false;
+    let mut quiesced = false;
 
+    let CollectTiming {
+        injected_at,
+        wait,
+        quiesce: quiesce_dur,
+    } = timing;
     let deadline = tokio::time::sleep_until(injected_at + wait);
     tokio::pin!(deadline);
     let quiesce = tokio::time::sleep_until(injected_at + quiesce_dur);
     tokio::pin!(quiesce);
 
     loop {
+        // 静默收尾的准入条件：有扫描器时必须是"shell 已回到提示符"（硬证据），
+        // 无扫描器时退化为"已见输出"。只看输出会把静默运行中的长命令切掉。
+        let soft_ready = if scanner.is_some() {
+            prompt_seen
+        } else {
+            got_output
+        };
         tokio::select! {
             msg = rx.recv() => {
                 match msg {
@@ -3149,23 +3289,38 @@ async fn collect_send_output(
                         if cleaned.is_empty() {
                             continue;
                         }
-                        if quiesce_enabled {
-                            got_output = true;
-                            quiesce.as_mut().reset(tokio::time::Instant::now() + quiesce_dur);
-                        }
                         let text = String::from_utf8_lossy(&cleaned);
-                        let completed = scanner.as_mut().is_some_and(|s| {
-                            s.feed(text.as_bytes());
-                            s.completed()
-                        });
+                        // quiesce 准入只看**可见输出**：回显剥净后剩下的换行
+                        // （实测 tcsh 回显剥后剩 \r\r\n）、提示符重绘的纯 ANSI
+                        // 残渣都不算命令输出。否则 None 模式下 sleep 类静默
+                        // 命令会被残渣误判成"有输出"而 400ms 提前收尾。
+                        if !util::strip_ansi(&text).trim().is_empty() {
+                            got_output = true;
+                        }
+                        // 任何输出活动都推迟静默判定（含残渣），但准入看可见输出。
+                        quiesce.as_mut().reset(tokio::time::Instant::now() + quiesce_dur);
+                        let (completed, prompt) = match scanner.as_mut() {
+                            Some(s) => {
+                                s.feed(text.as_bytes());
+                                (s.completed(), s.prompt_seen())
+                            }
+                            None => (false, false),
+                        };
                         if append_output_capped(&mut raw, &text) {
                             truncated = true;
                         }
                         if completed {
                             break;
                         }
+                        if prompt && !prompt_seen {
+                            // shell 回到了提示符：从此刻起给结束命令一个窗口，
+                            // 窗口内仍等不到本次请求的 9;11 就按"完成信号丢失"
+                            // 收尾。结束命令紧跟提示符执行，毫秒级就会到。
+                            prompt_seen = true;
+                            quiesce.as_mut().reset(tokio::time::Instant::now() + quiesce_dur);
+                        }
                     }
-                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                    Err(broadcast::error::RecvError::Lagged(missed)) => {
                         // broadcast 已丢弃消息，即使后续字节未超 200KB 也不完整。
                         truncated = true;
                         // 缺口两侧不能继续拼回显或 OSC；丢掉各自不完整尾部。
@@ -3177,6 +3332,9 @@ async fn collect_send_output(
                         // 定时器立即收尾，也覆盖此前只有半个回显、尚未转发的情况。
                         got_output = true;
                         quiesce.as_mut().reset(tokio::time::Instant::now() + quiesce_dur);
+                        log::warn!(
+                            "[{label}] send collect lagged: {missed} chunk(s) dropped, output marked truncated"
+                        );
                     }
                     Err(broadcast::error::RecvError::Closed) => {
                         session_closed = true;
@@ -3186,11 +3344,19 @@ async fn collect_send_output(
             }
             _ = &mut deadline => {
                 timed_out = true;
+                log::warn!(
+                    "[{label}] send collect timed out after {wait:?}: bytes={} completion_seen={} \
+                     prompt_seen={prompt_seen} truncated={truncated} got_output={got_output} scanner={}",
+                    raw.len(),
+                    scanner.as_ref().is_some_and(|s| s.completed()),
+                    if scanner.is_some() { "yes" } else { "no" },
+                );
                 break;
             }
-            // 只有无完成事件的请求使用静默判定；悬空/空白从注入起算，完整
-            // None body 则必须已见输出（Lagged 也算有输出到过）。
-            _ = &mut quiesce, if quiesce_enabled && (quiesce_from_injection || got_output) => {
+            // 静默收尾：悬空/空白从注入起算；其余须 soft_ready（扫描器模式 =
+            // 已见提示符事件，无扫描器 = 已见输出）。Lagged 也算有输出到过。
+            _ = &mut quiesce, if quiesce_from_injection || soft_ready => {
+                quiesced = true;
                 break;
             }
         }
@@ -3206,6 +3372,7 @@ async fn collect_send_output(
         exit_code,
         completed,
         timed_out,
+        quiesced,
         session_closed,
         truncated,
     }
@@ -3215,8 +3382,13 @@ async fn collect_send_output(
 ///
 /// 向已有终端会话注入命令并收集输出。bash/zsh 的完整 body 后追加请求内唯一的
 /// OSC 9;11 独立结束命令；dash/ash/ksh 等 POSIX sh 家族追加/并入 9;10 marker。
-/// 无尾 `\n`、空白 body 与 None 模式才使用输出静默判定。`wait_ms` 为所有场景
-/// 的硬上限，同一会话的并发收集按 sid 串行化。
+/// 无尾 `\n`、空白 body 与 None 模式只靠输出静默判定；带完成扫描器的请求优先
+/// 等事件，等不到时同样以静默软兜底收尾。`wait_ms` 为所有场景的硬上限，同一
+/// 会话的并发收集按 sid 串行化。
+///
+/// 拿不到完成事件时不再一律等满上限：已见输出后静默
+/// [`SEND_SOFT_QUIESCE_MS`] 即以 `quiesced` 返回（命令可能仍在运行）。只有
+/// 毫无输出的长命令才会真正占满 `wait_ms`。
 pub async fn send_handler(
     Path(sid): Path<String>,
     Query(query): Query<SendQuery>,
@@ -3242,14 +3414,25 @@ pub async fn send_handler(
     }
 
     // 原始命令回显仅在收集副本中剥离；marker 回显由中继层独立剥离。
+    // 有完成扫描器时用软兜底窗口（只在见到提示符事件后生效），无扫描器沿用
+    // 短静默窗口。
+    let wait_ms = query.wait_ms.clamp(1, SEND_MAX_WAIT_MS);
+    let quiesce_dur = if prepared.scanner.is_some() {
+        SEND_SOFT_QUIESCE_MS
+    } else {
+        SEND_QUIESCE_MS
+    };
     let result = collect_send_output(
         rx,
         body.trim_end_matches('\n'),
         prepared.scanner,
         prepared.quiesce_from_injection,
-        injected_at,
-        Duration::from_millis(query.wait_ms.clamp(1, SEND_MAX_WAIT_MS)),
-        Duration::from_millis(SEND_QUIESCE_MS),
+        CollectTiming {
+            injected_at,
+            wait: Duration::from_millis(wait_ms),
+            quiesce: Duration::from_millis(quiesce_dur),
+        },
+        &sid,
     )
     .await;
     Ok(handlers::ApiResponse::ok(result))
@@ -3368,12 +3551,16 @@ mod send_tests {
             "",
             None,
             true,
-            tokio::time::Instant::now(),
-            Duration::from_millis(500),
-            Duration::from_millis(10),
+            CollectTiming {
+                injected_at: tokio::time::Instant::now(),
+                wait: Duration::from_millis(500),
+                quiesce: Duration::from_millis(10),
+            },
+            "t",
         )
         .await;
         assert!(!result.timed_out, "无输出悬空输入不应占满 wait");
+        assert!(result.quiesced);
         assert!(!result.completed);
         assert_eq!(result.exit_code, None);
         assert!(!result.session_closed);
@@ -3387,18 +3574,67 @@ mod send_tests {
             "sleep 1",
             None,
             false,
-            tokio::time::Instant::now(),
-            Duration::from_millis(30),
-            Duration::from_millis(1),
+            CollectTiming {
+                injected_at: tokio::time::Instant::now(),
+                wait: Duration::from_millis(30),
+                quiesce: Duration::from_millis(1),
+            },
+            "t",
         )
         .await;
         assert!(result.timed_out);
+        assert!(!result.quiesced, "无输出的长命令不该被静默兜底切掉");
         assert!(!result.completed);
         assert_eq!(result.exit_code, None);
     }
 
     #[tokio::test]
-    async fn marker_disables_quiesce_and_completes_immediately() {
+    async fn none_mode_newline_only_residue_does_not_quiesce() {
+        // tcsh 回显剥净后剩 \r\r\n：纯换行残渣不算可见输出，不得触发 quiesce，
+        // 否则 sleep 类静默命令会被 400ms 提前切掉。
+        let (tx, rx) = broadcast::channel(4);
+        tx.send("\r\r\n".to_string()).unwrap();
+        let result = collect_send_output(
+            rx,
+            "",
+            None,
+            false,
+            CollectTiming {
+                injected_at: tokio::time::Instant::now(),
+                wait: Duration::from_millis(40),
+                quiesce: Duration::from_millis(5),
+            },
+            "t",
+        )
+        .await;
+        assert!(result.timed_out, "纯换行残渣不应触发静默收尾");
+        assert!(!result.quiesced);
+    }
+
+    #[tokio::test]
+    async fn none_mode_visible_output_still_quiesces() {
+        // 可见输出正常触发静默判定（不被上面的残渣过滤误伤）。
+        let (tx, rx) = broadcast::channel(4);
+        tx.send("real output\r\n".to_string()).unwrap();
+        let result = collect_send_output(
+            rx,
+            "",
+            None,
+            false,
+            CollectTiming {
+                injected_at: tokio::time::Instant::now(),
+                wait: Duration::from_millis(2_000),
+                quiesce: Duration::from_millis(20),
+            },
+            "t",
+        )
+        .await;
+        assert!(result.quiesced);
+        assert!(!result.timed_out);
+    }
+
+    #[tokio::test]
+    async fn completion_event_wins_over_soft_quiesce() {
         let (tx, rx) = broadcast::channel(4);
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(30)).await;
@@ -3409,15 +3645,94 @@ mod send_tests {
             "",
             Some(CompletionScanner::new()),
             false,
-            tokio::time::Instant::now(),
-            Duration::from_millis(500),
-            Duration::from_millis(5),
+            CollectTiming {
+                injected_at: tokio::time::Instant::now(),
+                wait: Duration::from_millis(500),
+                quiesce: Duration::from_millis(5),
+            },
+            "t",
         )
         .await;
-        assert!(result.completed, "quiesce 不得在 marker 到达前抢跑");
+        assert!(result.completed, "静默软兜底不得在 marker 到达前抢跑");
+        assert!(!result.quiesced);
         assert_eq!(result.exit_code, Some(42));
         assert_eq!(result.output, "done\r\n");
         assert!(!result.timed_out);
+    }
+
+    #[tokio::test]
+    async fn prompt_event_without_request_marker_soft_quiesces() {
+        // shell 回到了提示符（9;10）但本次请求的结束命令丢了（被并入坏命令行 /
+        // 落在广播缺口里）：给一个窗口后按"完成信号丢失"收尾，不占满 wait_ms。
+        let (tx, rx) = broadcast::channel(4);
+        tx.send("done\r\n\x1b]9;10;0\x07".to_string()).unwrap();
+        let result = collect_send_output(
+            rx,
+            "",
+            Some(CompletionScanner::for_request("mine")),
+            false,
+            CollectTiming {
+                injected_at: tokio::time::Instant::now(),
+                wait: Duration::from_millis(2_000),
+                quiesce: Duration::from_millis(20),
+            },
+            "t",
+        )
+        .await;
+        assert!(result.quiesced);
+        assert!(!result.timed_out);
+        assert!(!result.completed);
+        assert_eq!(result.exit_code, None, "非本次请求的事件不得泄漏为退出码");
+        assert_eq!(result.output, "done\r\n");
+    }
+
+    #[tokio::test]
+    async fn silent_long_command_after_output_still_waits_for_deadline() {
+        // 回归：先打印一行再静默跑 60s（echo 开始时间; sleep 60）。没有提示符
+        // 事件就说明命令还在跑，绝不能被"输出后静默"提前切掉。
+        let (tx, rx) = broadcast::channel(4);
+        tx.send("测试开始: 21:43:15\r\n".to_string()).unwrap();
+        let result = collect_send_output(
+            rx,
+            "",
+            Some(CompletionScanner::for_request("mine")),
+            false,
+            CollectTiming {
+                injected_at: tokio::time::Instant::now(),
+                wait: Duration::from_millis(60),
+                quiesce: Duration::from_millis(5),
+            },
+            "t",
+        )
+        .await;
+        assert!(result.timed_out, "静默运行中的长命令必须等满上限");
+        assert!(!result.quiesced);
+        assert!(!result.completed);
+        assert_eq!(result.exit_code, None);
+        assert_eq!(result.output, "测试开始: 21:43:15\r\n");
+    }
+
+    #[tokio::test]
+    async fn scanner_mode_without_any_output_still_waits_for_deadline() {
+        // 静默长命令（sleep、大文件 tar）不能被软兜底提前切掉。
+        let (_tx, rx) = broadcast::channel(4);
+        let result = collect_send_output(
+            rx,
+            "sleep 30",
+            Some(CompletionScanner::for_request("mine")),
+            false,
+            CollectTiming {
+                injected_at: tokio::time::Instant::now(),
+                wait: Duration::from_millis(30),
+                quiesce: Duration::from_millis(5),
+            },
+            "t",
+        )
+        .await;
+        assert!(result.timed_out);
+        assert!(!result.quiesced);
+        assert!(!result.completed);
+        assert_eq!(result.exit_code, None);
     }
 
     #[tokio::test]
@@ -3430,12 +3745,16 @@ mod send_tests {
             "",
             Some(CompletionScanner::for_request("mine")),
             false,
-            tokio::time::Instant::now(),
-            Duration::from_millis(20),
-            Duration::from_millis(5),
+            CollectTiming {
+                injected_at: tokio::time::Instant::now(),
+                wait: Duration::from_millis(2_000),
+                quiesce: Duration::from_millis(5),
+            },
+            "t",
         )
         .await;
-        assert!(result.timed_out);
+        assert!(result.quiesced);
+        assert!(!result.timed_out);
         assert!(!result.completed);
         assert_eq!(result.exit_code, None);
         assert_eq!(result.output, "old");
@@ -3452,9 +3771,12 @@ mod send_tests {
             "",
             Some(CompletionScanner::new()),
             false,
-            tokio::time::Instant::now(),
-            Duration::from_millis(500),
-            Duration::from_millis(5),
+            CollectTiming {
+                injected_at: tokio::time::Instant::now(),
+                wait: Duration::from_millis(500),
+                quiesce: Duration::from_millis(5),
+            },
+            "t",
         )
         .await;
         assert!(result.truncated);
@@ -3472,9 +3794,12 @@ mod send_tests {
             "",
             Some(CompletionScanner::new()),
             false,
-            tokio::time::Instant::now(),
-            Duration::from_millis(500),
-            Duration::from_millis(5),
+            CollectTiming {
+                injected_at: tokio::time::Instant::now(),
+                wait: Duration::from_millis(500),
+                quiesce: Duration::from_millis(5),
+            },
+            "t",
         )
         .await;
         assert!(result.truncated);
