@@ -676,13 +676,14 @@ fn merge_marker(body: &str) -> Option<String> {
 }
 
 /// 单次注入的回显剥离目标：sh 后缀并入式取后缀本身（保留命令文本可见），
-/// sh 独立上报行与 bash/zsh 请求级结束命令取整行；其余注入（悬空半行等）
-/// 返回 None，保持现有剥离器不动。
+/// sh 独立上报行取整行；其余注入（悬空半行等）返回 None，保持现有剥离器不动。
+/// bash/zsh 的请求级 9;11 marker 不在此处理——其回显可能延迟到后一次注入之后
+/// 才出现，按 uuid 精确剥离必然漏，改由常驻的 [`RequestMarkerFilter`] 认形态剥。
 fn marker_strip_target(data: &str) -> Option<&str> {
     let last = data.trim_end_matches('\n').lines().last()?;
     let line = last.trim();
     if is_request_marker_line(line) {
-        Some(line)
+        None
     } else if last.ends_with(MARKER_SUFFIX) {
         Some(MARKER_SUFFIX)
     } else if line == SH_MARKER_LINE.trim() {
@@ -1000,16 +1001,23 @@ impl CwdEchoStripper {
     }
 
     /// buf 尾部与 target 前缀重叠的最长长度（上限 40，且不含完整目标）。
-    /// 下限从 2 起：单个尾字节（典型是提示符结尾的空格）不值得扣留——
-    /// 注入行是整块写入整块回显的，不会在 1 字节处被分包。
+    /// 单字节前缀也要扣留：readline 接管 tty 后注入行是**逐字符回显**的
+    /// （实测第二条注入起 marker 行以 "p"/"r"/"i"… 单字节块到达），前缀
+    /// 若不扣住就永远凑不齐锁定前缀，剥离失败、回显残渣泄进 AI 输出。
+    /// 但空白尾字节（提示符结尾的空格/换行）不值得扣留，避免误拖正常输出。
     fn holdback_len(buf: &[u8], target: &[u8]) -> usize {
         if target.is_empty() {
             return 0;
         }
         let max = buf.len().min(target.len() - 1).min(40);
-        (2..=max)
+        (1..=max)
             .rev()
-            .find(|&l| buf[buf.len() - l..] == target[..l])
+            .find(|&l| {
+                if l == 1 && matches!(buf[buf.len() - 1], b' ' | b'\t' | b'\r' | b'\n') {
+                    return false;
+                }
+                buf[buf.len() - l..] == target[..l]
+            })
             .unwrap_or(0)
     }
 }
@@ -1128,6 +1136,143 @@ impl LooseEchoFilter {
         }
         out
     }
+}
+
+/// 请求级 marker（OSC 9;11）回显的常驻宽松剥离器：认形态不认 request id。
+///
+/// 匹配 `printf '\033]9;11;` + 32 位 hex + 固定后缀 `;%s\007' "$?"` 的注入行
+/// 回显并剥掉。不能用"按本次注入 uuid 精确匹配"的 [`CwdEchoStripper`]：排队
+/// 场景下前一条的 marker 回显会**延迟到后一条注入之后才出现**（marker 行在
+/// body 前台运行期间留在 tty 缓冲，readline 重启才回显），那时 stripper 的
+/// target 已被换成后一条的 uuid，旧回显匹配不上、残渣泄进 AI 输出。认形态
+/// 后任何一次注入的 9;11 回显都能剥，且常驻、无需随注入重置。
+struct RequestMarkerFilter {
+    /// 跨块扣留：可能是半个 marker 前缀/形态的字节
+    pending: Vec<u8>,
+    /// 最近一次转发的字节：跨块判断命中是否起于行首用
+    last_forwarded: Option<u8>,
+}
+
+enum MarkerMatch {
+    Complete { start: usize, end: usize },
+    Partial { start: usize },
+    None,
+}
+
+impl RequestMarkerFilter {
+    /// `printf '\033]9;11;`（\033 为字面反斜杠序列）
+    const PREFIX: &'static [u8] = b"printf '\\033]9;11;";
+    /// 32 位 hex id 之后的固定尾巴 `;%s\007' "$?"`
+    const SUFFIX: &'static [u8] = b";%s\\007' \"$?\"";
+    const ID_LEN: usize = 32;
+
+    fn new() -> Self {
+        Self {
+            pending: Vec::new(),
+            last_forwarded: None,
+        }
+    }
+
+    fn feed(&mut self, data: &[u8]) -> Vec<u8> {
+        let mut buf = std::mem::take(&mut self.pending);
+        buf.extend_from_slice(data);
+        let mut out = Vec::with_capacity(buf.len());
+        loop {
+            match Self::find_marker(&buf, self.last_forwarded) {
+                MarkerMatch::Complete { start, end } => {
+                    out.extend_from_slice(&buf[..start]);
+                    buf.drain(..end);
+                }
+                MarkerMatch::Partial { start } => {
+                    out.extend_from_slice(&buf[..start]);
+                    self.pending = buf.split_off(start);
+                    break;
+                }
+                MarkerMatch::None => {
+                    // 扣留尾部可能是 PREFIX 开头的字节（含单字节：readline
+                    // 逐字符回显时前缀会被拆到前面的块里）
+                    let hold = Self::prefix_holdback(&buf);
+                    let split = buf.len() - hold;
+                    out.extend_from_slice(&buf[..split]);
+                    self.pending = buf.split_off(split);
+                    break;
+                }
+            }
+        }
+        if let Some(&b) = out.last() {
+            self.last_forwarded = Some(b);
+        }
+        out
+    }
+
+    fn find_marker(buf: &[u8], prev_byte: Option<u8>) -> MarkerMatch {
+        let mut search = 0usize;
+        while search + Self::PREFIX.len() <= buf.len() {
+            let Some(rel) = find_subslice(&buf[search..], Self::PREFIX) else {
+                return MarkerMatch::None;
+            };
+            let i = search + rel;
+            let id_start = i + Self::PREFIX.len();
+            let end = id_start + Self::ID_LEN + Self::SUFFIX.len();
+            if end > buf.len() {
+                // 形态未走完。id 已见部分若含非 hex，必不是 marker（真 id 是
+                // 32 位 hex），立即放行——否则非 marker 会被当跨块永久扣住。
+                let id_avail = &buf[id_start..buf.len().min(id_start + Self::ID_LEN)];
+                if id_avail.iter().any(|b| !b.is_ascii_hexdigit()) {
+                    search = i + 1;
+                    continue;
+                }
+                // id 部分目前全 hex：可能是真 marker 跨块，扣留待续。若下一块
+                // 证明后缀不符，会继续扫描并放行，不误剥。
+                return MarkerMatch::Partial { start: i };
+            }
+            let id_ok = buf[id_start..id_start + Self::ID_LEN]
+                .iter()
+                .all(|b| b.is_ascii_hexdigit());
+            let suffix_ok = &buf[id_start + Self::ID_LEN..end] == Self::SUFFIX;
+            if id_ok && suffix_ok {
+                // 只有起于行首的命中才顺带吃掉紧随的回车换行（同 CwdEchoStripper：
+                // 提示符后回显须保留换行供上移擦除定位）
+                let at_line_start = if i > 0 {
+                    buf[i - 1] == b'\r' || buf[i - 1] == b'\n'
+                } else {
+                    matches!(prev_byte, Some(b'\r') | Some(b'\n'))
+                };
+                let mut e = end;
+                if at_line_start {
+                    let mut eaten = 0usize;
+                    while e < buf.len() && eaten < 4 && (buf[e] == b'\r' || buf[e] == b'\n') {
+                        e += 1;
+                        eaten += 1;
+                    }
+                }
+                return MarkerMatch::Complete { start: i, end: e };
+            }
+            // 不是 marker 形态，从下一个字节继续找
+            search = i + 1;
+        }
+        MarkerMatch::None
+    }
+
+    fn prefix_holdback(buf: &[u8]) -> usize {
+        let max = buf.len().min(Self::PREFIX.len() - 1).min(40);
+        (1..=max)
+            .rev()
+            .find(|&l| {
+                if l == 1 && matches!(buf[buf.len() - 1], b' ' | b'\t' | b'\r' | b'\n') {
+                    return false;
+                }
+                buf[buf.len() - l..] == Self::PREFIX[..l]
+            })
+            .unwrap_or(0)
+    }
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack.windows(needle.len()).position(|w| w == needle)
 }
 
 /// 去掉终端输出里的 ANSI 控制序列，让 sudo 提示识别不被颜色/光标序列打断。
@@ -1843,6 +1988,9 @@ async fn run_terminal(
     // 剥离器：后者按注入形态重置，前者仍须继续处理慢启动 shell 的迟到回显。
     let mut hook_echo_strip: Option<CwdEchoStripper> = None;
     let mut marker_echo_strip: Option<CwdEchoStripper> = None;
+    // 请求级 9;11 marker 回显的常驻剥离器：认形态不认 uuid，覆盖排队场景下
+    // 延迟到后一次注入之后才出现的旧 marker 回显。
+    let mut request_marker_filter = RequestMarkerFilter::new();
     let mut loose_echo_filter: Option<LooseEchoFilter> = None;
     // 远端 tmux 可用性（随 shell 探测同一次 exec 顺带得出）；None = 未知
     // （堡垒机跳过探测 / exec 失败或超时 / 输出整体不可用）
@@ -2110,6 +2258,13 @@ async fn run_terminal(
                                 Some(s) => s.feed(&bytes),
                                 None => bytes,
                             }
+                        };
+                        // 请求级 9;11 回显常驻剥离（认形态不认 uuid），覆盖排队
+                        // 场景下延迟到达的旧 marker 回显；ZMODEM 期间同样旁路。
+                        let bytes = if zmodem_active {
+                            bytes
+                        } else {
+                            request_marker_filter.feed(&bytes)
                         };
                         // 先完成对 bytes 的全部借用（sudo 检测缓冲 + 有订阅者时的
                         // 广播副本），再把它整体移入 WS 帧——每 chunk 省一次全量
@@ -2765,6 +2920,76 @@ mod tests {
         let mut s = CwdEchoStripper::new("x");
         let out = s.feed(b"host$ x\r\n");
         assert_eq!(out, b"host$ x\r\n");
+    }
+
+    #[test]
+    fn marker_echo_stripped_byte_by_byte() {
+        // readline 接管 tty 后注入行逐字符回显（实测第二条注入起如此）：
+        // 单字节前缀必须扣留，否则锁定前缀凑不齐、回显残渣泄进 AI 输出。
+        let target = "printf '\\033]9;11;abc123;%s\\007' \"$?\"";
+        let mut s = CwdEchoStripper::unbounded(target);
+        let line = format!("host$ {target}\r\nout\r\n");
+        let mut all = Vec::new();
+        for b in line.as_bytes() {
+            all.extend_from_slice(&s.feed(&[*b]));
+        }
+        let text = String::from_utf8_lossy(&all);
+        assert!(!text.contains("printf"), "逐字节回显应剥净，实际: {text:?}");
+        assert!(text.contains("out"));
+    }
+
+    #[test]
+    fn short_echo_stripped_byte_by_byte() {
+        // 短命令逐字节回显同样要剥（短目标分支 + 单字节扣留配合）。
+        let mut s = CwdEchoStripper::new("true");
+        let mut all = Vec::new();
+        for b in b"host$ true\r\nout\r\n" {
+            all.extend_from_slice(&s.feed(&[*b]));
+        }
+        let text = String::from_utf8_lossy(&all);
+        assert!(!text.contains("true"), "短命令逐字节回显应剥净: {text:?}");
+    }
+
+    #[test]
+    fn request_marker_filter_strips_delayed_old_echo() {
+        // 排队场景：前一条的 9;11 回显（uuid 与本次无关）延迟到达，也要剥。
+        let mut f = RequestMarkerFilter::new();
+        let old = "printf '\\033]9;11;aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;%s\\007' \"$?\"";
+        let out = f.feed(format!("host$ {old}\r\nout\r\n").as_bytes());
+        let text = String::from_utf8_lossy(&out);
+        assert!(!text.contains("printf"), "旧 marker 回显应剥: {text:?}");
+        assert!(text.contains("out"));
+    }
+
+    #[test]
+    fn request_marker_filter_byte_by_byte() {
+        let mut f = RequestMarkerFilter::new();
+        let m = "printf '\\033]9;11;bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb;%s\\007' \"$?\"";
+        let line = format!("host$ {m}\r\nout\r\n");
+        let mut all = Vec::new();
+        for b in line.as_bytes() {
+            all.extend_from_slice(&f.feed(&[*b]));
+        }
+        let text = String::from_utf8_lossy(&all);
+        assert!(!text.contains("printf"), "逐字节回显应剥: {text:?}");
+        assert!(text.contains("out"));
+    }
+
+    #[test]
+    fn request_marker_filter_ignores_normal_output() {
+        let mut f = RequestMarkerFilter::new();
+        let data = b"printf 'hello'\r\nnormal output\r\n";
+        assert_eq!(f.feed(data), data);
+    }
+
+    #[test]
+    fn request_marker_filter_passes_through_non_marker_prefix() {
+        // 含 9;11 前缀但 id 非 hex：先扣留，下一块证明非 marker 后放行，不误剥。
+        let mut f = RequestMarkerFilter::new();
+        let o1 = f.feed(b"printf '\\033]9;11;not-hex");
+        let o2 = f.feed(b";%s\\007' \"$?\"\r\n");
+        let all = [o1, o2].concat();
+        assert!(String::from_utf8_lossy(&all).contains("not-hex"));
     }
 
     #[test]

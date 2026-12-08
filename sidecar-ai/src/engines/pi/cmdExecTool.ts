@@ -20,10 +20,12 @@ export function createCmdExecTool(
     description:
       "Execute a command on the remote shell and wait for it to finish. " +
       "Returns the command output and its exit code when available. " +
-      "wait_ms is a hard cap (default 30000); commands return as soon as the shell reports completion. " +
-      "Set it explicitly for commands that legitimately run long (builds, installs, downloads, large transfers), e.g. wait_ms=120000 for a long build — a command that outlives the cap is reported as timed_out with partial output. " +
-      "A status of timed_out or incomplete means the command may still be running on the shell: do not re-run it blindly, verify with a follow-up command instead. " +
-      "Do not run interactive full-screen programs (top, vim, etc.) or commands that never exit (tail -f, servers): they always run until the cap. " +
+      "The shell is stateful across calls: cd/export/set/source persist, so track the current working directory (prefer `cd /dir && cmd` in one line or absolute paths); `source ~/.bashrc` or `exec bash` can break completion detection. " +
+      "wait_ms is a hard cap (default 30000); commands return as soon as the shell reports completion. Set it explicitly for long commands (builds, installs, downloads), e.g. 120000. " +
+      "For tasks longer than ~2 minutes, run them in the background (e.g. `nohup cmd > /tmp/task.log 2>&1 &`) and poll the log with later calls instead of waiting. " +
+      "Never run interactive or full-screen commands (REPLs, top, vim, less, mysql, tail -f, watch): they wait for input you cannot provide. Use non-interactive forms (apt-get -y, ssh -o BatchMode=yes, tail -n 200, docker logs --tail 200). " +
+      "Keep output small with head/tail/grep; output over the size cap is truncated. " +
+      "A status of timed_out or incomplete means the command may still be running: do not re-run it blindly, verify with a follow-up command. " +
       "For destructive operations (rm, kill, shutdown, reboot, chmod, etc.), set needs_approval=true to request user confirmation before execution.",
     promptSnippet: "cmd_exec: execute a command on the remote shell and get its output and exit code",
     parameters: Type.Object({

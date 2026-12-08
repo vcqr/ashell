@@ -19,6 +19,10 @@ export function createCmdExecMcpServer(ctx: EngineContext) {
   const cmdExec = tool(
     "exec",
     "Execute a command on the remote shell and wait for it to finish. " +
+      "The shell is stateful across calls: cd/export/set/source persist, so track the current working directory (prefer `cd /dir && cmd` in one line); `source ~/.bashrc` or `exec bash` can break completion detection. " +
+      "For tasks longer than ~2 minutes, run them in the background (e.g. `nohup cmd > /tmp/task.log 2>&1 &`) and poll the log with later calls. " +
+      "Never run interactive or full-screen commands (REPLs, top, vim, less, mysql, tail -f, watch): use non-interactive forms (apt-get -y, ssh -o BatchMode=yes, tail -n 200, docker logs --tail 200). " +
+      "Keep output small with head/tail/grep; output over the size cap is truncated. " +
       "A status of timed_out or incomplete means the command may still be running on the shell: do not re-run it blindly, verify with a follow-up command instead.",
     {
       cmd: z.string().describe("The command to execute"),
