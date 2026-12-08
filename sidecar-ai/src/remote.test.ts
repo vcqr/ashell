@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { execRemoteCommand, type SshTarget } from "./remote";
+import {
+  backgroundStatusLine,
+  buildBackgroundCommand,
+  execRemoteCommand,
+  parseBackgroundPid,
+  type SshTarget,
+} from "./remote";
 
 const target: SshTarget = {
   addr: "127.0.0.1:8080",
@@ -151,5 +157,44 @@ describe("execRemoteCommand", () => {
     } finally {
       log.mockRestore();
     }
+  });
+});
+
+describe("background task", () => {
+  test("包装命令包含 nohup、重定向、PID 标记与同 id 路径", () => {
+    const t = buildBackgroundCommand("make -j4");
+    expect(t.wrapped.startsWith("nohup sh -c '")).toBe(true);
+    expect(t.wrapped).toContain("make -j4");
+    expect(t.wrapped).toContain(`> ${t.log} 2>&1 < /dev/null &`);
+    expect(t.wrapped).toContain(`printf "%s\\n" "$?" > ${t.exitFile}`);
+    expect(t.wrapped).toContain("ASHELL_BG_PID=%s");
+    const idFromLog = t.log.match(/ashell-ai-([0-9a-f]+)\.log/)?.[1];
+    expect(t.exitFile).toBe(`/tmp/ashell-ai-${idFromLog}.exit`);
+  });
+
+  test("命令里的单引号被安全转义", () => {
+    const t = buildBackgroundCommand("echo 'a b'");
+    expect(t.wrapped).toContain("echo '\\''a b'\\''");
+  });
+
+  test("多次构造生成不同 id，避免任务互相覆盖", () => {
+    const a = buildBackgroundCommand("true");
+    const b = buildBackgroundCommand("true");
+    expect(a.log).not.toBe(b.log);
+  });
+
+  test("解析后台 PID", () => {
+    expect(parseBackgroundPid("noise\nASHELL_BG_PID=12345\n")).toBe(12345);
+    expect(parseBackgroundPid("no pid here")).toBeNull();
+  });
+
+  test("状态行包含 pid 与轮询/停止指引", () => {
+    const t = buildBackgroundCommand("true");
+    const s = backgroundStatusLine(777, t);
+    expect(s).toContain("background_started");
+    expect(s).toContain("777");
+    expect(s).toContain(t.log);
+    expect(s).toContain(t.exitFile);
+    expect(s).toContain("kill -- -777");
   });
 });

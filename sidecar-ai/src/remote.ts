@@ -93,3 +93,55 @@ export async function execRemoteCommand(
   }
   return failure(status, text);
 }
+
+/** 后台任务的句柄：包装后的启动命令 + 输出日志 + 退出码文件路径 */
+export interface BackgroundTask {
+  /** 注入到 shell 的后台启动命令（瞬间完成，走正常完成事件） */
+  wrapped: string;
+  /** 任务 stdout/stderr 日志文件 */
+  log: string;
+  /** 任务结束后写入退出码的文件（存在即结束） */
+  exitFile: string;
+}
+
+/**
+ * 把命令包装成后台执行：`nohup sh -c '<cmd>; 写退出码' > log 2>&1 < /dev/null &`。
+ *
+ * 关键点：
+ * - `nohup` 防止 shell 退出时 SIGHUP 杀掉任务；
+ * - `< /dev/null` 把任务 stdin 重定向走，**避免它跟前台 shell 抢 tty 输入**
+ *   （否则后续注入的命令/结束 marker 会被后台任务吃掉）；
+ * - 退出码写入独立文件，AI 用 `test -f` 判断结束、`cat` 读退出码；
+ * - `ASHELL_BG_PID=` 前缀让 PID 解析不被提示符/回显残渣干扰。
+ *
+ * 命令文本用单引号包裹（内部 `'` 转义为 `'\''`），`$?`、反引号、`$()` 等
+ * 由 sh -c 子 shell 在执行时才展开，不会在注入的交互 shell 里提前展开。
+ */
+export function buildBackgroundCommand(cmd: string): BackgroundTask {
+  const id = crypto.randomUUID().replace(/-/g, "");
+  const log = `/tmp/ashell-ai-${id}.log`;
+  const exitFile = `/tmp/ashell-ai-${id}.exit`;
+  const escaped = cmd.replace(/'/g, `'\\''`);
+  const wrapped =
+    `nohup sh -c '${escaped}; printf "%s\\n" "$?" > ${exitFile}' ` +
+    `> ${log} 2>&1 < /dev/null & printf 'ASHELL_BG_PID=%s\\n' "$!"`;
+  return { wrapped, log, exitFile };
+}
+
+/** 从后台启动命令的输出里解析 PID；解析不到（启动失败等）返回 null */
+export function parseBackgroundPid(output: string): number | null {
+  const m = output.match(/ASHELL_BG_PID=(\d+)/);
+  return m ? Number(m[1]) : null;
+}
+
+/** 后台任务启动成功后返回给模型的说明文本 */
+export function backgroundStatusLine(pid: number, task: BackgroundTask): string {
+  return (
+    `background_started: the command is running in the background (pid ${pid}).\n` +
+    `log: ${task.log}\n` +
+    `exit_file: ${task.exitFile} (created when the command finishes; contains the exit code)\n` +
+    `Check completion: test -f ${task.exitFile} && cat ${task.exitFile}\n` +
+    `Read output: tail -n 100 ${task.log}\n` +
+    `Stop it: kill -- -${pid} (negative pid kills the whole process group, including child processes)`
+  );
+}

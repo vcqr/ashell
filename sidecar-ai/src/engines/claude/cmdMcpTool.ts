@@ -2,7 +2,12 @@ import { tool, createSdkMcpServer } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { detectDanger } from "../../dangerCheck";
 import { emitToolConfirm } from "../../protocol";
-import { execRemoteCommand } from "../../remote";
+import {
+  backgroundStatusLine,
+  buildBackgroundCommand,
+  execRemoteCommand,
+  parseBackgroundPid,
+} from "../../remote";
 import { STOP_SENTINEL } from "../../stdin";
 import type { EngineContext } from "../types";
 
@@ -20,7 +25,7 @@ export function createCmdExecMcpServer(ctx: EngineContext) {
     "exec",
     "Execute a command on the remote shell and wait for it to finish. " +
       "The shell is stateful across calls: cd/export/set/source persist, so track the current working directory (prefer `cd /dir && cmd` in one line); `source ~/.bashrc` or `exec bash` can break completion detection. " +
-      "For tasks longer than ~2 minutes, run them in the background (e.g. `nohup cmd > /tmp/task.log 2>&1 &`) and poll the log with later calls. " +
+      "For long tasks (builds, deployments, test suites), set background=true to run without blocking: it returns a pid, a log file and an exit-code file you can poll with later calls. " +
       "Never run interactive or full-screen commands (REPLs, top, vim, less, mysql, tail -f, watch): use non-interactive forms (apt-get -y, ssh -o BatchMode=yes, tail -n 200, docker logs --tail 200). " +
       "Keep output small with head/tail/grep; output over the size cap is truncated. " +
       "A status of timed_out or incomplete means the command may still be running on the shell: do not re-run it blindly, verify with a follow-up command instead.",
@@ -41,6 +46,13 @@ export function createCmdExecMcpServer(ctx: EngineContext) {
             "or risky actions static detection cannot see, e.g. restarting production services). Default: false.",
         )
         .optional(),
+      background: z
+        .boolean()
+        .describe(
+          "Run the command in the background and return immediately with a pid, a log file and an exit-code file. " +
+            "Use for long tasks (builds, deployments, test suites) instead of blocking on wait_ms. Default: false.",
+        )
+        .optional(),
     },
     async (args) => {
       const verdict = detectDanger(args.cmd);
@@ -57,7 +69,28 @@ export function createCmdExecMcpServer(ctx: EngineContext) {
         }
       }
 
-      const r = await execRemoteCommand(ctx, args.cmd, args.wait_ms);
+      // 后台任务只构造一次：启动命令与返回给模型的日志/退出码路径必须同 id
+      const task = args.background ? buildBackgroundCommand(args.cmd) : null;
+      const r = await execRemoteCommand(ctx, task ? task.wrapped : args.cmd, args.wait_ms);
+
+      if (task) {
+        const pid = parseBackgroundPid(r.output);
+        if (r.status === 200 && pid !== null) {
+          return {
+            content: [{ type: "text" as const, text: backgroundStatusLine(pid, task) }],
+          };
+        }
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text:
+                `background_start_failed: could not read the background pid ` +
+                `(http ${r.status}, exit ${r.exitCode ?? "n/a"}).\n\n${r.output}`,
+            },
+          ],
+        };
+      }
 
       let statusLine: string;
       if (r.status !== 200) {
