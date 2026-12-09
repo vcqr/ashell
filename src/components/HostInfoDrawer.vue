@@ -64,6 +64,7 @@ const semantic = useSemanticColors()
 const iconStore = useIconStore()
 onMounted(() => {
   void iconStore.ensureLoaded()
+  document.addEventListener("visibilitychange", onVisibilityChange)
 })
 
 const hostIconUrl = computed(() => iconStore.urlOf(props.hostIcon))
@@ -99,6 +100,15 @@ const POLL_INTERVAL = 1500
 /** 连续失败后的退避轮询间隔：瞬时故障自动恢复，面板不永久停摆 */
 const ERROR_POLL_INTERVAL = 5000
 let consecutiveErrors = 0
+/** 组件已卸载：卸载时可能有请求在途，其 finally 不能再排下一次轮询 */
+let disposed = false
+/** 窗口不可见（最小化 / 切到别的应用）：暂停采集，回到前台再恢复 */
+let hidden = typeof document !== "undefined" ? document.hidden : false
+
+/** 当前是否该继续轮询：面板开着、有会话、窗口可见、组件未卸载 */
+function shouldPoll(): boolean {
+  return !disposed && !hidden && props.open && !!props.sid
+}
 
 const drawerTitle = computed(() => {
   const host = props.hostName ?? t("hostInfo.title")
@@ -313,7 +323,7 @@ function updateSample(
 }
 
 async function refresh() {
-  if (!props.sid) return
+  if (!props.sid || disposed) return
   // 上一次请求在途时忽略重复触发：轮询与手动刷新互斥，复合采集脚本较重不并发跑
   if (refreshing.value) return
   const sid = props.sid
@@ -357,8 +367,9 @@ async function refresh() {
   } finally {
     loading.value = false
     refreshing.value = false
-    // 成功回到常规节奏，失败退避慢速重试；面板已关/sid 已清则不再排程
-    if (props.open && props.sid) {
+    // 成功回到常规节奏，失败退避慢速重试；
+    // 面板已关 / sid 已清 / 窗口不可见 / 组件已卸载则不再排程
+    if (shouldPoll()) {
       scheduleNext(consecutiveErrors > 0 ? ERROR_POLL_INTERVAL : POLL_INTERVAL)
     }
   }
@@ -391,6 +402,20 @@ function resetSeries() {
   nicSamples.value = new Map()
   lastSampleAt.value = 0
   selectedNic.value = ALL_KEY
+}
+
+/** 窗口可见性变化：不可见时停轮询（远端不再跑采集脚本），回到前台立即补一次 */
+function onVisibilityChange() {
+  hidden = document.hidden
+  if (hidden) {
+    stopPolling()
+    return
+  }
+  if (!shouldPoll()) return
+  // 离开期间采样间隔已失效：重置基线，恢复后首个样本只记基准，
+  // 避免把几分钟的累计流量摊成一个"假速率"点
+  lastSampleAt.value = 0
+  startPolling()
 }
 
 function onClose() {
@@ -435,7 +460,8 @@ watch(
       resetSeries()
       info.value = null
       error.value = null
-      startPolling()
+      // 窗口不可见时先不采，等 onVisibilityChange 回到前台再启动
+      if (!hidden) startPolling()
     } else {
       stopPolling()
     }
@@ -443,7 +469,12 @@ watch(
   { immediate: true },
 )
 
-onBeforeUnmount(stopPolling)
+onBeforeUnmount(() => {
+  // 卸载时可能有请求在途：置 disposed 让它的 finally 不再排程
+  disposed = true
+  document.removeEventListener("visibilitychange", onVisibilityChange)
+  stopPolling()
+})
 
 /* ---------- 拖拽改变面板宽度 ---------- */
 const { width, resizing, onResizeStart } = useDrawerWidth({
