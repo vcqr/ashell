@@ -757,6 +757,7 @@ fn parse_temps(lines: &[&str]) -> Vec<TempZone> {
             temp_c: (temp_c * 10.0).round() / 10.0,
         });
     }
+    unique_temp_labels(&mut out);
     // 按温度从高到低，最热的排前面
     out.sort_by(|a, b| {
         b.temp_c
@@ -764,6 +765,35 @@ fn parse_temps(lines: &[&str]) -> Vec<TempZone> {
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     out
+}
+
+/// 给重复出现的 label 加序号后缀（`nvme` / `nvme #2` / `nvme #3`）。
+///
+/// 多个传感器共用一个 label 很常见：每块 NVMe 的 hwmon name 都是 `nvme`，
+/// 主板上多个 ACPI 温区的 type 都是 `acpitz`。前端按 label 做 v-for key，
+/// 重复 key 会让 Vue 的 keyed diff 把两个旧节点 patch 到同一个新 vnode 上，
+/// 另一个元素变成孤儿留在容器里，表现为每次刷新温度标签多出一个。
+/// 编号按输入顺序（shell glob 顺序）分配，刷新之间保持稳定。
+fn unique_temp_labels(temps: &mut [TempZone]) {
+    let mut counts: HashMap<String, u32> = HashMap::new();
+    let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for t in temps.iter_mut() {
+        let base = t.label.clone();
+        let n = counts.entry(base.clone()).or_insert(0);
+        *n += 1;
+        let mut seq = *n;
+        let mut label = if seq == 1 {
+            base.clone()
+        } else {
+            format!("{base} #{seq}")
+        };
+        // 极端情况：真有传感器就叫 "nvme #2"，继续往后排到不撞为止
+        while !used.insert(label.clone()) {
+            seq += 1;
+            label = format!("{base} #{seq}");
+        }
+        t.label = label;
+    }
 }
 
 /// 解析 GPU 段：每行 `NV\t<name>\t<util%>\t<used MiB>\t<total MiB>\t<°C>\t[<fan%>\t<W>\t<上限W>\t<P态>]`
@@ -1371,6 +1401,118 @@ mod tests {
         assert!((nvme.temp_c - 38.5).abs() < 0.01);
         // 按温度降序
         assert!(temps.windows(2).all(|w| w[0].temp_c >= w[1].temp_c));
+    }
+
+    #[test]
+    fn test_parse_temps_duplicate_labels_are_unique() {
+        // 多块 NVMe 的 hwmon name 都是 nvme、多个 ACPI 温区都是 acpitz：label 必须唯一，
+        // 否则前端 v-for 的重复 key 会让标签每次刷新多出一个
+        let lines = vec![
+            "HW\tnvme\t\t41000",
+            "HW\tnvme\t\t38500",
+            "HW\tnvme\t\t40000",
+            "TZ\tacpitz\t45000",
+            "TZ\tacpitz\t44000",
+        ];
+        let temps = parse_temps(&lines);
+        let labels: Vec<&str> = temps.iter().map(|t| t.label.as_str()).collect();
+        let mut uniq = labels.clone();
+        uniq.sort_unstable();
+        uniq.dedup();
+        assert_eq!(uniq.len(), labels.len(), "label 必须唯一: {labels:?}");
+        assert_eq!(temps.len(), 5);
+        assert!(labels.contains(&"nvme"));
+        assert!(labels.contains(&"nvme #2"));
+        assert!(labels.contains(&"nvme #3"));
+        assert!(labels.contains(&"acpitz"));
+        assert!(labels.contains(&"acpitz #2"));
+        // 排序后仍按温度降序
+        assert!(temps.windows(2).all(|w| w[0].temp_c >= w[1].temp_c));
+    }
+
+    #[test]
+    fn test_parse_temps_label_collision_with_suffix() {
+        // 真有传感器就叫 "nvme #2" 时不能撞车
+        let lines = vec!["HW\tnvme\t\t41000", "HW\tnvme\t\t40000", "HW\tx\tnvme #2\t39000"];
+        let temps = parse_temps(&lines);
+        let labels: Vec<&str> = temps.iter().map(|t| t.label.as_str()).collect();
+        let mut uniq = labels.clone();
+        uniq.sort_unstable();
+        uniq.dedup();
+        assert_eq!(uniq.len(), labels.len(), "label 必须唯一: {labels:?}");
+    }
+
+    #[test]
+    fn test_parse_gpus_macos_apple_silicon() {
+        // 本机实测：system_profiler 给型号，vendor-id 小端补零后与 (0x106b) 数值相等
+        let lines = vec![
+            "MACGPU\tApple M4\tApple\t0x106b\t",
+            "MACACC\t0x0000106b\t15\t487\t1184",
+        ];
+        let gpus = parse_gpus(&lines);
+        assert_eq!(gpus.len(), 1);
+        assert_eq!(gpus[0].index, 0);
+        assert_eq!(gpus[0].vendor, "apple");
+        assert_eq!(gpus[0].name, "Apple M4");
+        assert!((gpus[0].util_percent - 15.0).abs() < 0.01);
+        assert_eq!(gpus[0].mem_used_mb, 487);
+        assert_eq!(gpus[0].mem_total_mb, 1184);
+        // 温度 / 功耗 / 风扇非 root 拿不到，前端按缺省隐藏
+        assert_eq!(gpus[0].temp_c, 0.0);
+        assert_eq!(gpus[0].power_watts, None);
+        assert_eq!(gpus[0].fan_percent, None);
+    }
+
+    #[test]
+    fn test_parse_gpus_macos_pairs_by_vendor_id() {
+        // 双显卡：ioreg 顺序与 system_profiler 不一致时按厂商号配对，不能串台
+        let lines = vec![
+            "MACGPU\tRadeon Pro 5500 XT\tAMD\t0x1002\t8192",
+            "MACGPU\tIntel UHD Graphics 630\tIntel\t0x8086\t1536",
+            "MACACC\t0x8086\t7\t120\t1536",
+            "MACACC\t0x1002\t42\t2048\t8192",
+        ];
+        let gpus = parse_gpus(&lines);
+        assert_eq!(gpus.len(), 2);
+        assert_eq!(gpus[0].vendor, "amd");
+        assert!((gpus[0].util_percent - 42.0).abs() < 0.01);
+        assert_eq!(gpus[0].mem_used_mb, 2048);
+        assert_eq!(gpus[0].mem_total_mb, 8192);
+        assert_eq!(gpus[1].vendor, "intel");
+        assert!((gpus[1].util_percent - 7.0).abs() < 0.01);
+        assert_eq!(gpus[1].mem_used_mb, 120);
+    }
+
+    #[test]
+    fn test_parse_gpus_macos_fallbacks() {
+        // system_profiler 不可用：只用 ioreg 出卡，型号退化为厂商名
+        let lines = vec!["MACACC\t0x10de\t30\t1024\t6144"];
+        let gpus = parse_gpus(&lines);
+        assert_eq!(gpus.len(), 1);
+        assert_eq!(gpus[0].vendor, "nvidia");
+        assert_eq!(gpus[0].name, "NVIDIA GPU");
+        assert_eq!(gpus[0].mem_total_mb, 6144);
+
+        // ioreg 拿不到总量：退回 system_profiler 的显存总量，利用率置 0
+        let lines = vec!["MACGPU\tRadeon Pro 5300\tAMD\t0x1002\t4096"];
+        let gpus = parse_gpus(&lines);
+        assert_eq!(gpus.len(), 1);
+        assert_eq!(gpus[0].name, "Radeon Pro 5300");
+        assert_eq!(gpus[0].util_percent, 0.0);
+        assert_eq!(gpus[0].mem_total_mb, 4096);
+
+        // 厂商号缺失：按出现顺序配对
+        let lines = vec![
+            "MACGPU\tApple M2\tApple\t\t",
+            "MACACC\t\t18\t300\t900",
+        ];
+        let gpus = parse_gpus(&lines);
+        assert_eq!(gpus.len(), 1);
+        assert_eq!(gpus[0].vendor, "apple");
+        assert!((gpus[0].util_percent - 18.0).abs() < 0.01);
+
+        // MAC 行不能被 NV / AM 分支误解析
+        assert!(parse_gpus(&[]).is_empty());
     }
 
     #[test]

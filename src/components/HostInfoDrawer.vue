@@ -631,9 +631,11 @@ const panelStyle = computed(() => {
                 </div>
 
                 <div v-if="displayTemps.length > 0" class="temp-block">
+                  <!-- key 必须唯一：label 重复时 Vue 的 keyed diff 会留下孤儿节点，
+                       每次刷新多出一个标签（后端已给重复 label 加了序号后缀） -->
                   <span
-                    v-for="tp in displayTemps"
-                    :key="tp.label"
+                    v-for="(tp, i) in displayTemps"
+                    :key="`${tp.label}-${i}`"
                     class="temp-chip"
                     :class="tempClass(tp.temp_c)"
                     :title="tp.label"
