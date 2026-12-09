@@ -23,9 +23,12 @@ pub struct DiskUsage {
     pub mount: String,
     pub total_bytes: u64,
     pub used_bytes: u64,
-    /// 硬盘型号（sysfs 匹配失败时为 None，序列化时省略）
+    /// 硬盘型号（sysfs / SPStorageDataType 匹配失败时为 None，序列化时省略）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// 卷名（macOS，如 "Macintosh HD"），未知时省略
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -95,6 +98,9 @@ pub struct GpuInfo {
     /// 健康状态（昇腾 npu-smi 的 OK/Warning/Error）；非昇腾省略
     #[serde(skip_serializing_if = "Option::is_none")]
     pub health: Option<String>,
+    /// GPU 核心数（macOS "Total Number of Cores"），未知时省略
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cores: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -134,6 +140,21 @@ pub struct SysInfo {
     pub temps: Vec<TempZone>,
     /// 显卡信息（NVIDIA via nvidia-smi，AMD via amdgpu sysfs），无显卡时为空
     pub gpus: Vec<GpuInfo>,
+    /// 机型名称（macOS，如 "Mac mini"），其他平台省略
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_name: Option<String>,
+    /// 型号标识符（macOS hw.model，如 "Mac16,10"），其他平台省略
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+    /// 性能核数（Apple Silicon），未知时省略
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_perf_cores: Option<u32>,
+    /// 能效核数（Apple Silicon），未知时省略
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_eff_cores: Option<u32>,
+    /// 系统完整性保护（macOS SIP）是否启用，取不到时省略
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sip_enabled: Option<bool>,
 }
 
 /// 采集脚本（单一来源）。运行时按 `===SECTION:<name>===` 切成块，再按层挑块拼成
@@ -152,11 +173,13 @@ echo '===SECTION:hostname==='
 hostname 2>/dev/null
 echo '===SECTION:os==='
 if [ "$IS_DARWIN" = 1 ]; then
-  # macOS：sw_vers 拼成 PRETTY_NAME，复用 Linux 解析
+  # macOS：sw_vers 拼成 PRETTY_NAME，复用 Linux 解析；带上 build 号（如 26B131），
+  # 营销名（Golden Gate / Sequoia 之类）没有公开命令能取到，只能给版本号 + build
   P=$(sw_vers -productName 2>/dev/null)
   [ -n "$P" ] || P=macOS
   V=$(sw_vers -productVersion 2>/dev/null)
-  printf 'PRETTY_NAME="%s%s"\n' "$P" "${V:+ $V}"
+  B=$(sw_vers -buildVersion 2>/dev/null)
+  printf 'PRETTY_NAME="%s%s%s"\n' "$P" "${V:+ $V}" "${B:+ ($B)}"
 else
   cat /etc/os-release 2>/dev/null
 fi
@@ -461,8 +484,8 @@ if [ "$IS_DARWIN" = 1 ]; then
   system_profiler SPDisplaysDataType 2>/dev/null | LC_ALL=C awk '
     function flush() {
       if (name == "") return
-      printf "MACGPU\t%s\t%s\t%s\t%s\n", name, vendor, vid, vram
-      name = ""; vendor = ""; vid = ""; vram = ""
+      printf "MACGPU\t%s\t%s\t%s\t%s\t%s\n", name, vendor, vid, vram, cores
+      name = ""; vendor = ""; vid = ""; vram = ""; cores = ""
     }
     {
       ind = match($0, /[^ ]/)
@@ -483,6 +506,9 @@ if [ "$IS_DARWIN" = 1 ]; then
         # Intel 独显给 "VRAM (Total): 8192 MB"，核显给 "VRAM (Dynamic, Max): 1536 MB"
         if (match(line, /[0-9]+/)) v = substr(line, RSTART, RLENGTH)
         if (line ~ /^VRAM \(Total\)/ || vram == "") vram = v
+      } else if (line ~ /^Total Number of Cores:/) {
+        # Apple Silicon 统一内存架构下 GPU 核心数（如 "Apple M4（10 核心）"）
+        if (match(line, /[0-9]+/)) cores = substr(line, RSTART, RLENGTH)
       }
     }
     END { flush() }
@@ -523,6 +549,45 @@ for b in /sys/block/sd* /sys/block/nvme* /sys/block/vd* /sys/block/mmcblk*; do
   [ -n "$m" ] || continue
   printf 'BLK\t%s\t%s\n' "$dev" "$m"
 done
+echo '===SECTION:apple_hw==='
+# macOS 专属静态信息：机型 / 型号标识符 / 性能核与能效核 / SIP / 卷名与物理盘型号。
+# 全部归静态层只采一次；序列号与硬件 UUID 刻意不采（可唯一识别设备的敏感信息）
+if [ "$IS_DARWIN" = 1 ]; then
+  # 机型名称（Mac mini / MacBook Pro …）+ 型号标识符（Mac16,10）
+  MN=$(system_profiler SPHardwareDataType 2>/dev/null | awk -F': ' '/^      Model Name:/{print $2; exit}')
+  MI=$(sysctl -n hw.model 2>/dev/null)
+  printf 'AWHW\t%s\t%s\n' "$MN" "$MI"
+  # Apple Silicon 的性能核 / 能效核数（Intel 机型没有 perflevel，取不到就留空）
+  printf 'AWCORES\t%s\t%s\n' \
+    "$(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null)" \
+    "$(sysctl -n hw.perflevel1.physicalcpu 2>/dev/null)"
+  # 系统完整性保护状态（csrutil 不需要 root）
+  csrutil status 2>/dev/null | awk '
+    /status:/ {
+      if ($0 ~ /enabled/)  { print "AWSIP\tenabled"; exit }
+      if ($0 ~ /disabled/) { print "AWSIP\tdisabled"; exit }
+    }'
+  # 卷名 + 物理盘型号：SPStorageDataType 的卷名行是 4 空格缩进 + 冒号结尾，
+  # 其下 6 空格是键，Physical Drive 的子键缩进更深；BSD Name 与 Mount Point 用来
+  # 回填到 df 的盘点上
+  system_profiler SPStorageDataType 2>/dev/null | LC_ALL=C awk '
+    function flush() {
+      if (bsd != "" || mp != "") printf "AWVOL\t%s\t%s\t%s\t%s\n", bsd, mp, vol, dev
+      bsd = ""; mp = ""; vol = ""; dev = ""
+    }
+    {
+      ind = match($0, /[^ ]/)
+      if (ind == 0) next
+      line = $0; sub(/^ +/, "", line)
+      if (ind == 5 && line ~ /:$/) { flush(); vol = line; sub(/:$/, "", vol); next }
+      if (vol == "") next
+      if (line ~ /^BSD Name:/)    { bsd = line; sub(/^BSD Name: */, "", bsd); next }
+      if (line ~ /^Mount Point:/) { mp  = line; sub(/^Mount Point: */, "", mp); next }
+      if (line ~ /^Device Name:/) { dev = line; sub(/^Device Name: */, "", dev); next }
+    }
+    END { flush() }
+  '
+fi
 echo '===SECTION:end==='
 "#;
 
@@ -544,6 +609,7 @@ const STATIC_SECTIONS: &[&str] = &[
     "dmi_mem",
     "blkmod",
     "gpu_static",
+    "apple_hw",
 ];
 const SLOW_SECTIONS: &[&str] = &["temp_disk", "gpu_pcie"];
 const DYNAMIC_SECTIONS: &[&str] = &[
@@ -905,8 +971,10 @@ fn parse(static_text: &str, slow_text: &str, dynamic_text: &str) -> (SysInfo, Op
     let cpu_model = parse_cpu_model(&take("cpuinfo"));
     let (mem_type, mem_speed, dimm_count) = parse_dmi_mem(&take("dmi_mem"));
 
+    let apple = parse_apple_hw(&take("apple_hw"));
     let mut disks = parse_disks(&take("disk"));
     attach_disk_models(&mut disks, parse_blk_models(&take("blkmod")));
+    attach_disk_labels(&mut disks, &apple.volumes);
     let (mem_total_kb, mem_used_kb, swap_total_kb, swap_used_kb) = parse_mem(&take("mem"));
     let nics = parse_nics(&take("net"));
     let net_rx_bytes = nics.iter().map(|n| n.rx_bytes).sum();
@@ -953,6 +1021,11 @@ fn parse(static_text: &str, slow_text: &str, dynamic_text: &str) -> (SysInfo, Op
             top_mem,
             temps,
             gpus,
+            model_name: apple.model_name,
+            model_id: apple.model_id,
+            cpu_perf_cores: apple.perf_cores,
+            cpu_eff_cores: apple.eff_cores,
+            sip_enabled: apple.sip_enabled,
         },
         cpu_ticks,
     )
@@ -1027,6 +1100,86 @@ fn parse_blk_models(lines: &[&str]) -> Vec<(String, String)> {
         out.push((cols[1].to_string(), model));
     }
     out
+}
+
+/// macOS 静态硬件信息（apple_hw 段）：机型 / 核心分布 / SIP / 卷
+#[derive(Debug, Default)]
+struct AppleHw {
+    model_name: Option<String>,
+    model_id: Option<String>,
+    perf_cores: Option<u32>,
+    eff_cores: Option<u32>,
+    sip_enabled: Option<bool>,
+    /// (BSD 名, 挂载点, 卷名, 物理盘型号)
+    volumes: Vec<(String, String, String, String)>,
+}
+
+fn nonempty(s: &str) -> Option<String> {
+    let t = s.trim();
+    if t.is_empty() {
+        None
+    } else {
+        Some(t.to_string())
+    }
+}
+
+/// 解析 apple_hw 段：
+/// `AWHW\t<机型名称>\t<型号标识符>` / `AWCORES\t<性能核>\t<能效核>` /
+/// `AWSIP\t<enabled|disabled>` / `AWVOL\t<BSD 名>\t<挂载点>\t<卷名>\t<物理盘型号>`。
+/// 空字段一律当"取不到"（Intel 机型没有 perflevel，csrutil 可能输出 unknown）。
+fn parse_apple_hw(lines: &[&str]) -> AppleHw {
+    let mut hw = AppleHw::default();
+    for l in lines {
+        let cols: Vec<&str> = l.split('\t').collect();
+        match cols.as_slice() {
+            ["AWHW", name, id] => {
+                hw.model_name = nonempty(name);
+                hw.model_id = nonempty(id);
+            }
+            ["AWCORES", perf, eff] => {
+                hw.perf_cores = perf.trim().parse().ok();
+                hw.eff_cores = eff.trim().parse().ok();
+            }
+            ["AWSIP", state] => match state.trim() {
+                "enabled" => hw.sip_enabled = Some(true),
+                "disabled" => hw.sip_enabled = Some(false),
+                _ => {}
+            },
+            ["AWVOL", bsd, mp, label, dev] => hw.volumes.push((
+                bsd.trim().to_string(),
+                mp.trim().to_string(),
+                label.trim().to_string(),
+                dev.trim().to_string(),
+            )),
+            _ => {}
+        }
+    }
+    hw
+}
+
+/// 把 macOS 的卷名与物理盘型号回填到 df 盘点上：先按 BSD 名（df 的 filesystem 形如
+/// /dev/disk3s1s1），再按挂载点。已有型号（Linux sysfs 路径）不覆盖。
+fn attach_disk_labels(disks: &mut [DiskUsage], volumes: &[(String, String, String, String)]) {
+    if volumes.is_empty() {
+        return;
+    }
+    for d in disks.iter_mut() {
+        let bsd = d.filesystem.strip_prefix("/dev/");
+        let hit = volumes
+            .iter()
+            .find(|(b, _, _, _)| bsd.is_some_and(|x| x == b))
+            .or_else(|| {
+                volumes
+                    .iter()
+                    .find(|(_, mp, _, _)| !mp.is_empty() && *mp == d.mount)
+            });
+        if let Some((_, _, label, dev)) = hit {
+            d.label = nonempty(label);
+            if d.model.is_none() {
+                d.model = nonempty(dev);
+            }
+        }
+    }
 }
 
 /// 把 sysfs 设备型号按设备名前缀匹配回填到 df 盘点上。
@@ -1238,6 +1391,7 @@ fn parse_gpus(lines: &[&str]) -> Vec<GpuInfo> {
                     perf_state,
                     pcie,
                     health: None,
+                    cores: None,
                 }
             }
             "AM" => {
@@ -1266,23 +1420,25 @@ fn parse_gpus(lines: &[&str]) -> Vec<GpuInfo> {
                     perf_state: None,
                     pcie: None,
                     health: None,
+                    cores: None,
                 }
             }
             _ => continue,
         };
         out.push(gpu);
     }
-    // MACGPU / MACACC 只有 5 列，不会命中上面的 NV / AM 分支，单独解析后追加
+    // MACGPU / MACACC 只有 5~6 列，不会命中上面的 NV / AM 分支，单独解析后追加
     out.extend(parse_mac_gpus(lines));
     out
 }
 
-/// macOS 显卡行（system_profiler）：型号 / 厂商名 / PCI 厂商号 / 显存总量
+/// macOS 显卡行（system_profiler）：型号 / 厂商名 / PCI 厂商号 / 显存总量 / 核心数
 struct MacGpuLine {
     name: String,
     vendor: String,
     vid: Option<u32>,
     vram_mb: u64,
+    cores: Option<u32>,
 }
 
 /// macOS 加速器行（ioreg PerformanceStatistics）：厂商号 / 利用率 / 显存占用
@@ -1340,6 +1496,7 @@ fn mac_gpu_info(
     vendor: &str,
     vid: Option<u32>,
     vram_mb: u64,
+    cores: Option<u32>,
     acc: Option<&MacAccLine>,
 ) -> GpuInfo {
     let vendor = mac_vendor(vid, vendor);
@@ -1377,6 +1534,7 @@ fn mac_gpu_info(
         perf_state: None,
         pcie: None,
         health: None,
+        cores,
     }
 }
 
@@ -1388,20 +1546,24 @@ fn parse_mac_gpus(lines: &[&str]) -> Vec<GpuInfo> {
     let mut acc_lines: Vec<MacAccLine> = Vec::new();
     for l in lines {
         let cols: Vec<&str> = l.split('\t').collect();
-        match cols.as_slice() {
-            ["MACGPU", name, vendor, vid, vram] => gpu_lines.push(MacGpuLine {
-                name: name.trim().to_string(),
-                vendor: vendor.trim().to_string(),
-                vid: parse_vendor_id(vid),
-                vram_mb: vram.trim().parse().unwrap_or(0),
-            }),
-            ["MACACC", vid, util, used, total] => acc_lines.push(MacAccLine {
-                vid: parse_vendor_id(vid),
-                util: util.trim().parse().unwrap_or(0.0),
-                used_mb: used.trim().parse().unwrap_or(0),
-                total_mb: total.trim().parse().unwrap_or(0),
-            }),
-            _ => {}
+        // MACGPU 的第 6 列（核心数）是后加的，老脚本 / 兜底只有 5 列，按前缀匹配并容缺
+        if cols.first() == Some(&"MACGPU") && cols.len() >= 5 {
+            gpu_lines.push(MacGpuLine {
+                name: cols[1].trim().to_string(),
+                vendor: cols[2].trim().to_string(),
+                vid: parse_vendor_id(cols[3]),
+                vram_mb: cols[4].trim().parse().unwrap_or(0),
+                cores: cols.get(5).and_then(|s| s.trim().parse().ok()),
+            });
+            continue;
+        }
+        if cols.first() == Some(&"MACACC") && cols.len() >= 5 {
+            acc_lines.push(MacAccLine {
+                vid: parse_vendor_id(cols[1]),
+                util: cols[2].trim().parse().unwrap_or(0.0),
+                used_mb: cols[3].trim().parse().unwrap_or(0),
+                total_mb: cols[4].trim().parse().unwrap_or(0),
+            });
         }
     }
 
@@ -1430,12 +1592,13 @@ fn parse_mac_gpus(lines: &[&str]) -> Vec<GpuInfo> {
             &g.vendor,
             g.vid,
             g.vram_mb,
+            g.cores,
             acc,
         ));
     }
     for (j, a) in acc_lines.iter().enumerate() {
         if !acc_used[j] {
-            out.push(mac_gpu_info(out.len() as u32, "", "", a.vid, 0, Some(a)));
+            out.push(mac_gpu_info(out.len() as u32, "", "", a.vid, 0, None, Some(a)));
         }
     }
     out
@@ -1579,6 +1742,7 @@ fn ascend_table_line(
                 } else {
                     Some(health)
                 },
+                cores: None,
             })
         }
         None => {
@@ -1684,6 +1848,7 @@ fn parse_disks(lines: &[&str]) -> Vec<DiskUsage> {
             total_bytes: total_kb.saturating_mul(1024),
             used_bytes: used_kb.saturating_mul(1024),
             model: None,
+            label: None,
         });
     }
     out.retain(|d| !is_pseudo_mount(&d.mount));
@@ -2294,6 +2459,7 @@ mod tests2 {
             total_bytes: 1,
             used_bytes: 0,
             model: None,
+            label: None,
         }];
         attach_disk_models(&mut disks, models);
         assert_eq!(disks[0].model.as_deref(), Some("SD SDSC"));
@@ -2320,6 +2486,7 @@ mod tests2 {
                 total_bytes: 1,
                 used_bytes: 0,
                 model: None,
+                label: None,
             },
             DiskUsage {
                 filesystem: "/dev/nvme0n1p2".into(),
@@ -2327,6 +2494,7 @@ mod tests2 {
                 total_bytes: 1,
                 used_bytes: 0,
                 model: None,
+                label: None,
             },
             DiskUsage {
                 filesystem: "/dev/mapper/vg-root".into(),
@@ -2334,6 +2502,7 @@ mod tests2 {
                 total_bytes: 1,
                 used_bytes: 0,
                 model: None,
+                label: None,
             },
         ];
         attach_disk_models(&mut disks, models);
@@ -2517,6 +2686,114 @@ MACACC\t0x0000106b\t15\t487\t1184
         assert_eq!(info.gpus[0].name, "Apple M4");
         assert!((info.gpus[0].util_percent - 15.0).abs() < 0.01);
         assert_eq!(info.gpus[0].mem_total_mb, 1184);
+    }
+
+    #[test]
+    fn test_parse_apple_hw() {
+        // 本机实测输出：机型 / P-E 核 / SIP / 两个卷
+        let lines = vec![
+            "AWHW\tMac mini\tMac16,10",
+            "AWCORES\t4\t6",
+            "AWSIP\tenabled",
+            "AWVOL\tdisk3s5\t/System/Volumes/Data\tData\tAPPLE SSD AP0256Z",
+            "AWVOL\tdisk3s1s1\t/\tMacintosh HD\tAPPLE SSD AP0256Z",
+        ];
+        let hw = parse_apple_hw(&lines);
+        assert_eq!(hw.model_name.as_deref(), Some("Mac mini"));
+        assert_eq!(hw.model_id.as_deref(), Some("Mac16,10"));
+        assert_eq!(hw.perf_cores, Some(4));
+        assert_eq!(hw.eff_cores, Some(6));
+        assert_eq!(hw.sip_enabled, Some(true));
+        assert_eq!(hw.volumes.len(), 2);
+
+        // Intel 机型没有 perflevel、csrutil 可能报 unknown：空字段一律当取不到
+        let hw = parse_apple_hw(&["AWHW\tiMac\tMac19,1", "AWCORES\t\t", "AWSIP\tunknown"]);
+        assert_eq!(hw.model_name.as_deref(), Some("iMac"));
+        assert_eq!(hw.perf_cores, None);
+        assert_eq!(hw.eff_cores, None);
+        assert_eq!(hw.sip_enabled, None);
+
+        assert_eq!(parse_apple_hw(&["AWSIP\tdisabled"]).sip_enabled, Some(false));
+        assert!(parse_apple_hw(&[]).volumes.is_empty());
+    }
+
+    #[test]
+    fn test_attach_disk_labels() {
+        let volumes = vec![
+            (
+                "disk3s5".to_string(),
+                "/System/Volumes/Data".to_string(),
+                "Data".to_string(),
+                "APPLE SSD AP0256Z".to_string(),
+            ),
+            (
+                "disk3s1s1".to_string(),
+                "/".to_string(),
+                "Macintosh HD".to_string(),
+                "APPLE SSD AP0256Z".to_string(),
+            ),
+        ];
+        let mut disks = parse_disks(&[
+            "/dev/disk3s1s1 239362496 13436620 68838892 17% /",
+            "/dev/disk3s6 239362496 2097172 68838892 3% /System/Volumes/VM",
+            "/dev/disk3s5 239362496 143950900 68838892 68% /System/Volumes/Data",
+        ]);
+        attach_disk_labels(&mut disks, &volumes);
+        // 按 BSD 名匹配：/dev/disk3s1s1 → Macintosh HD
+        let root = disks.iter().find(|d| d.mount == "/").unwrap();
+        assert_eq!(root.label.as_deref(), Some("Macintosh HD"));
+        assert_eq!(root.model.as_deref(), Some("APPLE SSD AP0256Z"));
+        // 系统卷（VM）SPStorageDataType 不列，没有卷名与型号
+        let vm = disks
+            .iter()
+            .find(|d| d.mount == "/System/Volumes/VM")
+            .unwrap();
+        assert_eq!(vm.label, None);
+        assert_eq!(vm.model, None);
+        // 挂载点兜底：BSD 名对不上时按挂载点匹配
+        let data = disks
+            .iter()
+            .find(|d| d.mount == "/System/Volumes/Data")
+            .unwrap();
+        assert_eq!(data.label.as_deref(), Some("Data"));
+    }
+
+    #[test]
+    fn test_attach_disk_labels_keeps_existing_model() {
+        // Linux sysfs 已回填的型号不被 macOS 卷信息覆盖
+        let mut disks = vec![DiskUsage {
+            filesystem: "/dev/disk0s1".into(),
+            mount: "/".into(),
+            total_bytes: 1,
+            used_bytes: 0,
+            model: Some("SAMSUNG".into()),
+            label: None,
+        }];
+        let volumes = vec![(
+            "disk0s1".to_string(),
+            "/".to_string(),
+            "Macintosh HD".to_string(),
+            "APPLE SSD".to_string(),
+        )];
+        attach_disk_labels(&mut disks, &volumes);
+        assert_eq!(disks[0].label.as_deref(), Some("Macintosh HD"));
+        assert_eq!(disks[0].model.as_deref(), Some("SAMSUNG"));
+    }
+
+    #[test]
+    fn test_parse_gpus_macos_cores() {
+        // 第 6 列核心数（Apple M4（10 核心））；老 5 列行仍可解析
+        let lines = vec![
+            "MACGPU\tApple M4\tApple\t0x106b\t\t10",
+            "MACACC\t0x0000106b\t15\t487\t1184",
+        ];
+        let gpus = parse_gpus(&lines);
+        assert_eq!(gpus.len(), 1);
+        assert_eq!(gpus[0].cores, Some(10));
+
+        let lines = vec!["MACGPU\tApple M4\tApple\t0x106b\t"];
+        let gpus = parse_gpus(&lines);
+        assert_eq!(gpus[0].cores, None);
     }
 
     #[test]

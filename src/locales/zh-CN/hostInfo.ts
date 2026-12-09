@@ -39,8 +39,17 @@ export default {
     swap: "交换",
     swapDisabled: "未启用",
     cores: "{count} 核",
+    /** Apple Silicon 的性能核 / 能效核拆分 */
+    coresDetail: "{count} 核（{perf} 性能 + {eff} 能效）",
     dimmCount: "{count} 条",
     cpuModel: "CPU 型号",
+    /** macOS 机型名称 + 型号标识符，如 "Mac mini · Mac16,10" */
+    model: "机型",
+    sip: "系统完整性保护",
+    sipEnabled: "已启用",
+    sipDisabled: "已关闭",
+    /** 显卡核心数，拼在型号后，如 "Apple M4（10 核心）" */
+    gpuCores: "（{count} 核心）",
     allNics: "全部（{count} 张网卡合计）",
   },
   tabs: {

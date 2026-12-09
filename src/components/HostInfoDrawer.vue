@@ -156,6 +156,22 @@ const cpuPercent = computed(() =>
   info.value ? clamp(info.value.cpu_percent) : 0,
 )
 
+/** CPU 核数明细：Apple Silicon 给出性能核 / 能效核拆分，其余只报总数 */
+const cpuCoresLabel = computed(() => {
+  if (!info.value) return "-"
+  const { cpu_cores: total, cpu_perf_cores: perf, cpu_eff_cores: eff } = info.value
+  if (perf != null && eff != null) {
+    return t("hostInfo.labels.coresDetail", { count: total, perf, eff })
+  }
+  return t("hostInfo.labels.cores", { count: total })
+})
+
+/** 机型：macOS 给出机型名称 + 型号标识符（如 "Mac mini · Mac16,10"） */
+const modelLabel = computed(() => {
+  if (!info.value) return ""
+  return [info.value.model_name, info.value.model_id].filter(Boolean).join(" · ")
+})
+
 const rootDisk = computed(() => {
   if (!info.value || info.value.disks.length === 0) return null
   return info.value.disks.find((d) => d.mount === "/") ?? info.value.disks[0]!
@@ -619,12 +635,32 @@ const panelStyle = computed(() => {
                   <span class="info-value mono">{{ info?.kernel || "-" }}</span>
                 </NDescriptionsItem>
                 <NDescriptionsItem
+                  v-if="modelLabel"
+                  :label="t('hostInfo.labels.model')"
+                  :span="2"
+                >
+                  <span class="info-value">{{ modelLabel }}</span>
+                </NDescriptionsItem>
+                <NDescriptionsItem
                   v-if="info?.cpu_model"
                   :label="t('hostInfo.labels.cpuModel')"
                   :span="2"
                 >
                   <span class="info-value mono" :title="info.cpu_model">
                     {{ info.cpu_model }}
+                  </span>
+                </NDescriptionsItem>
+                <NDescriptionsItem
+                  v-if="info?.sip_enabled != null"
+                  :label="t('hostInfo.labels.sip')"
+                  :span="2"
+                >
+                  <span class="info-value">
+                    {{
+                      info.sip_enabled
+                        ? t("hostInfo.labels.sipEnabled")
+                        : t("hostInfo.labels.sipDisabled")
+                    }}
                   </span>
                 </NDescriptionsItem>
                 <NDescriptionsItem :label="t('hostInfo.labels.uptime')" :span="2">
@@ -646,7 +682,7 @@ const panelStyle = computed(() => {
                         {{ cpuPercent.toFixed(1) }}%
                       </span>
                       <span class="metric-row-detail">
-                        {{ info ? t("hostInfo.labels.cores", { count: info.cpu_cores }) : "-" }}
+                        {{ cpuCoresLabel }}
                       </span>
                     </span>
                   </div>
@@ -729,7 +765,8 @@ const panelStyle = computed(() => {
                 <div class="metric-row">
                   <div class="metric-row-head">
                     <span class="metric-row-label">
-                      {{ t("hostInfo.disk", { count: rootDisk?.mount ?? "/" }) }}
+                      <!-- macOS 有卷名（Macintosh HD）时优先显示，否则退回挂载点 -->
+                      {{ t("hostInfo.disk", { count: rootDisk?.label || rootDisk?.mount || "/" }) }}
                     </span>
                     <span class="metric-row-value">
                       <span class="metric-row-pct">
@@ -796,7 +833,10 @@ const panelStyle = computed(() => {
                     <span v-if="gpus.length > 1" class="gpu-index mono">
                       #{{ g.index }}
                     </span>
-                    {{ g.name }}
+                    {{ g.name
+                    }}<template v-if="g.cores">{{
+                      t("hostInfo.labels.gpuCores", { count: g.cores })
+                    }}</template>
                   </span>
                   <span class="gpu-head-tags">
                     <span

@@ -432,6 +432,8 @@ export interface DiskUsage {
   used_bytes: number
   /** 硬盘型号，匹配不到时缺省 */
   model?: string
+  /** 卷名（macOS，如 "Macintosh HD"），取不到时缺省 */
+  label?: string
 }
 
 export interface NicStat {
@@ -488,6 +490,8 @@ export interface GpuInfo {
   pcie?: string
   /** 健康状态（昇腾 OK/Warning/Error）；非 OK 时前端展示告警徽标 */
   health?: string
+  /** GPU 核心数（macOS，如 Apple M4 的 10 核心），取不到时缺省 */
+  cores?: number
 }
 
 export interface SysInfo {
@@ -526,6 +530,16 @@ export interface SysInfo {
   temps: TempZone[]
   /** 显卡信息，无显卡 / 无驱动时为空数组 */
   gpus: GpuInfo[]
+  /** 机型名称（macOS，如 "Mac mini"），取不到时缺省 */
+  model_name?: string
+  /** 型号标识符（macOS hw.model，如 "Mac16,10"），取不到时缺省 */
+  model_id?: string
+  /** 性能核数（Apple Silicon），取不到时缺省 */
+  cpu_perf_cores?: number
+  /** 能效核数（Apple Silicon），取不到时缺省 */
+  cpu_eff_cores?: number
+  /** 系统完整性保护（macOS SIP）是否启用，取不到时缺省 */
+  sip_enabled?: boolean
 }
 
 /** 端口转发类型 */

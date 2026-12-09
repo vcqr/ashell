@@ -39,8 +39,17 @@ export default {
     swap: "Swap",
     swapDisabled: "Not enabled",
     cores: "{count} cores",
+    /** Apple Silicon performance / efficiency core split */
+    coresDetail: "{count} cores ({perf} performance + {eff} efficiency)",
     dimmCount: "{count} DIMMs",
     cpuModel: "CPU Model",
+    /** macOS model name + identifier, e.g. "Mac mini · Mac16,10" */
+    model: "Model",
+    sip: "System Integrity Protection",
+    sipEnabled: "Enabled",
+    sipDisabled: "Disabled",
+    /** GPU core count, appended to the model name, e.g. "Apple M4 (10 cores)" */
+    gpuCores: " ({count} cores)",
     allNics: "All ({count} NICs total)",
   },
   tabs: {
