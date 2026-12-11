@@ -1,0 +1,441 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from "vue"
+import {
+  NButton,
+  NSpace,
+  NTag,
+  NModal,
+  NCard,
+  NInput,
+  NSelect,
+  NText,
+  useMessage,
+  useDialog,
+} from "naive-ui"
+import { useI18n } from "vue-i18n"
+import { ApiError } from "@/api/client"
+import {
+  listAgentTokens,
+  listAgentAudit,
+  revokeAgentToken,
+  type AgentAuditLog,
+  type AgentToken,
+} from "@/api/agentTokens"
+import { copyText } from "@/utils/clipboard"
+import AgentTokenModal from "@/components/AgentTokenModal.vue"
+import OpPasswordModal from "@/components/OpPasswordModal.vue"
+
+const { t } = useI18n()
+const message = useMessage()
+const dialog = useDialog()
+
+const tokens = ref<AgentToken[]>([])
+const loading = ref(false)
+
+const modalShow = ref(false)
+const modalMode = ref<"create" | "edit">("create")
+const editing = ref<AgentToken | null>(null)
+
+// 创建成功后的一次性明文
+const secretShow = ref(false)
+const secret = ref("")
+
+// 撤销：二次确认 → 操作密码校验
+const pendingRevoke = ref<AgentToken | null>(null)
+const verifyShow = ref(false)
+
+const audit = ref<AgentAuditLog[]>([])
+const auditLoading = ref(false)
+const auditTokenId = ref<number | null>(null)
+
+const tokenOptions = computed(() => [
+  { label: t("settings.agentTokens.auditAllTokens"), value: 0 },
+  ...tokens.value.map((tk) => ({ label: tk.name, value: tk.id })),
+])
+
+function errMsg(e: unknown): string {
+  if (e instanceof ApiError) return e.message
+  return String(e)
+}
+
+async function refresh() {
+  loading.value = true
+  try {
+    tokens.value = await listAgentTokens()
+  } catch (e) {
+    message.error(errMsg(e))
+  } finally {
+    loading.value = false
+  }
+}
+
+async function refreshAudit() {
+  auditLoading.value = true
+  try {
+    audit.value = await listAgentAudit({
+      token_id: auditTokenId.value || undefined,
+      limit: 200,
+    })
+  } catch (e) {
+    message.error(errMsg(e))
+  } finally {
+    auditLoading.value = false
+  }
+}
+
+onMounted(() => {
+  void refresh()
+  void refreshAudit()
+})
+
+function onCreate() {
+  modalMode.value = "create"
+  editing.value = null
+  modalShow.value = true
+}
+
+function onEdit(tok: AgentToken) {
+  modalMode.value = "edit"
+  editing.value = tok
+  modalShow.value = true
+}
+
+function onCreated(plain: string) {
+  secret.value = plain
+  secretShow.value = true
+}
+
+async function copySecret() {
+  try {
+    await copyText(secret.value)
+    message.success(t("common.copySuccess"))
+  } catch {
+    message.error(t("common.copyFailed"))
+  }
+}
+
+function onRevoke(tok: AgentToken) {
+  dialog.warning({
+    title: t("settings.agentTokens.revokeTitle"),
+    content: t("settings.agentTokens.revokeConfirm", { name: tok.name }),
+    positiveText: t("settings.agentTokens.revokeBtn"),
+    negativeText: t("common.cancel"),
+    onPositiveClick: () => {
+      pendingRevoke.value = tok
+      verifyShow.value = true
+    },
+  })
+}
+
+async function onVerified(password: string) {
+  const tok = pendingRevoke.value
+  pendingRevoke.value = null
+  if (!tok) return
+  try {
+    await revokeAgentToken(tok.id, password)
+    message.success(t("settings.agentTokens.revoked"))
+    await refresh()
+    await refreshAudit()
+  } catch (e) {
+    message.error(errMsg(e))
+  }
+}
+
+/** 范围摘要：目录数（含子树）+ 单台主机数 + 是否放行危险命令 */
+function scopeText(tok: AgentToken): string {
+  try {
+    const s = JSON.parse(tok.scopes) as {
+      groups?: number[]
+      hosts?: number[]
+      allow_dangerous?: boolean
+    }
+    const parts = [
+      t("settings.agentTokens.scopeGroupsCount", { count: s.groups?.length ?? 0 }),
+      t("settings.agentTokens.scopeHostsCount", { count: s.hosts?.length ?? 0 }),
+    ]
+    if (s.allow_dangerous) parts.push(t("settings.agentTokens.allowDangerousTag"))
+    return parts.join(" · ")
+  } catch {
+    return t("common.unknown")
+  }
+}
+
+function statusOf(tok: AgentToken): "revoked" | "expired" | "active" {
+  if (tok.revoked_at) return "revoked"
+  if (tok.expires_at) {
+    // 后端存 UTC `YYYY-MM-DD HH:MM:SS`，补成 ISO 再比较
+    const ts = Date.parse(tok.expires_at.replace(" ", "T") + "Z")
+    if (Number.isFinite(ts) && ts <= Date.now()) return "expired"
+  }
+  return "active"
+}
+
+function outcomeType(outcome: string): "success" | "error" | "warning" | "default" {
+  if (outcome === "ok") return "success"
+  if (outcome === "denied") return "error"
+  if (outcome === "timeout") return "warning"
+  return "default"
+}
+</script>
+
+<template>
+  <section class="settings-section">
+    <div class="settings-section-title">{{ t("settings.agentTokens.title") }}</div>
+
+    <div class="settings-subgroup">{{ t("settings.agentTokens.tokens") }}</div>
+    <div class="settings-block">
+      <div class="agent-tokens-body">
+        <div class="agent-tokens-toolbar">
+          <NButton size="small" type="primary" @click="onCreate">
+            {{ t("settings.agentTokens.createBtn") }}
+          </NButton>
+          <NButton size="small" quaternary :loading="loading" @click="refresh">
+            {{ t("common.refresh") }}
+          </NButton>
+        </div>
+
+        <div v-if="tokens.length === 0" class="agent-tokens-empty">
+          {{ t("settings.agentTokens.empty") }}
+        </div>
+        <div v-else class="agent-tokens-list">
+          <div v-for="tok in tokens" :key="tok.id" class="agent-token-row">
+            <div class="agent-token-main">
+              <div class="agent-token-head">
+                <span class="agent-token-name">{{ tok.name }}</span>
+                <NTag size="tiny" :bordered="true">{{ tok.prefix }}…</NTag>
+                <NTag
+                  size="tiny"
+                  round
+                  :type="
+                    statusOf(tok) === 'active'
+                      ? 'success'
+                      : statusOf(tok) === 'expired'
+                        ? 'warning'
+                        : 'default'
+                  "
+                >
+                  {{
+                    statusOf(tok) === "active"
+                      ? t("settings.agentTokens.statusActive")
+                      : statusOf(tok) === "expired"
+                        ? t("settings.agentTokens.statusExpired")
+                        : t("settings.agentTokens.statusRevoked")
+                  }}
+                </NTag>
+              </div>
+              <div class="agent-token-meta">
+                <span>{{ scopeText(tok) }}</span>
+                <span>{{
+                  t("settings.agentTokens.lastUsed", {
+                    at: tok.last_used_at ?? t("settings.agentTokens.neverUsed"),
+                  })
+                }}</span>
+                <span v-if="tok.expires_at">{{
+                  t("settings.agentTokens.expiresAt", { at: tok.expires_at })
+                }}</span>
+              </div>
+            </div>
+            <NSpace :size="4">
+              <NButton
+                size="tiny"
+                quaternary
+                :disabled="!!tok.revoked_at"
+                @click="onEdit(tok)"
+              >
+                {{ t("common.edit") }}
+              </NButton>
+              <NButton
+                size="tiny"
+                quaternary
+                type="error"
+                :disabled="!!tok.revoked_at"
+                @click="onRevoke(tok)"
+              >
+                {{ t("settings.agentTokens.revokeBtn") }}
+              </NButton>
+            </NSpace>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="settings-hint">{{ t("settings.agentTokens.hint") }}</p>
+
+    <div class="settings-subgroup">{{ t("settings.agentTokens.audit") }}</div>
+    <div class="settings-block">
+      <div class="agent-tokens-body">
+        <div class="agent-tokens-toolbar">
+          <NSelect
+            v-model:value="auditTokenId"
+            :options="tokenOptions"
+            style="width: 200px"
+            @update:value="refreshAudit"
+          />
+          <NButton size="small" quaternary :loading="auditLoading" @click="refreshAudit">
+            {{ t("common.refresh") }}
+          </NButton>
+        </div>
+
+        <div v-if="audit.length === 0" class="agent-tokens-empty">
+          {{ t("settings.agentTokens.auditEmpty") }}
+        </div>
+        <div v-else class="agent-audit-list">
+          <div v-for="row in audit" :key="row.id" class="agent-audit-row">
+            <span class="agent-audit-time">{{ row.created_at }}</span>
+            <NTag size="tiny" :type="outcomeType(row.outcome)">{{ row.outcome }}</NTag>
+            <span class="agent-audit-token">{{ row.token_name ?? "-" }}</span>
+            <span class="agent-audit-host">{{ row.host_name ?? "-" }}</span>
+            <code class="agent-audit-cmd" :title="row.command">{{ row.command }}</code>
+            <span class="agent-audit-exit">
+              {{ row.exit_status === null ? "" : `exit ${row.exit_status}` }}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="settings-hint">{{ t("settings.agentTokens.auditHint") }}</p>
+
+    <AgentTokenModal
+      v-model:show="modalShow"
+      :mode="modalMode"
+      :token="editing"
+      @created="onCreated"
+      @done="refresh"
+    />
+
+    <OpPasswordModal v-model:show="verifyShow" mode="verify" @verified="onVerified" />
+
+    <!-- 一次性明文：关闭后无法再次查看 -->
+    <NModal :show="secretShow" :mask-closable="false" @update:show="(v: boolean) => (secretShow = v)">
+      <NCard
+        style="width: 520px; max-width: 92vw"
+        :title="t('settings.agentTokens.secretTitle')"
+        size="small"
+        :bordered="false"
+        role="dialog"
+        aria-modal="true"
+      >
+        <NText
+          depth="3"
+          style="display: block; margin-bottom: 12px; font-size: calc(13px * var(--ashell-ui-font-scale, 1))"
+        >
+          {{ t("settings.agentTokens.secretHint") }}
+        </NText>
+        <NInput :value="secret" type="textarea" readonly :autosize="{ minRows: 2, maxRows: 4 }" />
+        <NSpace justify="end" style="margin-top: 14px">
+          <NButton @click="copySecret">{{ t("common.copy") }}</NButton>
+          <NButton type="primary" @click="secretShow = false">{{ t("common.close") }}</NButton>
+        </NSpace>
+      </NCard>
+    </NModal>
+  </section>
+</template>
+
+<style scoped>
+/* 分组标题、页面骨架样式已抽到 src/assets/main.css 统一维护 */
+
+.agent-tokens-body {
+  padding: 12px 0;
+}
+
+.agent-tokens-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.agent-tokens-empty {
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
+  color: var(--ashell-text-muted, #98a2b3);
+  padding: 4px 0;
+}
+
+.agent-tokens-list,
+.agent-audit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.agent-token-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+
+.agent-token-row:hover,
+.agent-audit-row:hover {
+  background: var(--ashell-hover);
+}
+
+.agent-token-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.agent-token-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.agent-token-name {
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
+  color: var(--ashell-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-token-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 2px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
+  color: var(--ashell-text-muted, #98a2b3);
+}
+
+.agent-audit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
+  color: var(--ashell-text-muted, #98a2b3);
+}
+
+.agent-audit-time {
+  flex: 0 0 auto;
+  font-family: var(--ashell-mono, monospace);
+}
+
+.agent-audit-token,
+.agent-audit-host {
+  flex: 0 0 auto;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-audit-cmd {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--ashell-mono, monospace);
+  color: var(--ashell-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-audit-exit {
+  flex: 0 0 auto;
+  font-family: var(--ashell-mono, monospace);
+}
+</style>

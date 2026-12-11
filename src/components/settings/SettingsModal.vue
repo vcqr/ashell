@@ -7,6 +7,7 @@ import {
   RiEqualizerLine,
   RiInboxLine,
   RiInformationLine,
+  RiKey2Line,
   RiKeyboardLine,
   RiNotification3Line,
   RiPaletteLine,
@@ -43,6 +44,7 @@ import AiProvidersSection from "./AiProvidersSection.vue";
 import NotificationSection from "./NotificationSection.vue";
 import RemoteSection from "./RemoteSection.vue";
 import SecuritySection from "./SecuritySection.vue";
+import AgentTokensSection from "./AgentTokensSection.vue";
 import AboutSection from "./AboutSection.vue";
 import BackupSection from "./BackupSection.vue";
 
@@ -63,6 +65,7 @@ type SettingsTab =
   | "remote"
   | "backup"
   | "security"
+  | "agent-tokens"
   | "about";
 
 const props = defineProps<{
@@ -128,6 +131,7 @@ const navGroups = computed<
     label: t("settings.groups.data"),
     items: [
       { key: "security", icon: RiShieldCheckLine },
+      { key: "agent-tokens", icon: RiKey2Line },
       { key: "backup", icon: RiCloudLine },
     ],
   },
@@ -428,6 +432,7 @@ watch(
             <NotificationSection v-else-if="activeTab === 'notify'" />
             <RemoteSection v-else-if="activeTab === 'remote'" />
             <SecuritySection v-else-if="activeTab === 'security'" />
+            <AgentTokensSection v-else-if="activeTab === 'agent-tokens'" />
             <BackupSection v-else-if="activeTab === 'backup'" />
             <AboutSection v-else-if="activeTab === 'about'" />
           </div>

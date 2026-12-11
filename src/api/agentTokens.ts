@@ -1,0 +1,94 @@
+import { request } from './client'
+
+/** 令牌授权范围（与后端 AgentScopes 一一对应） */
+export interface AgentScopes {
+  /** 授权目录 id，含整棵子树 */
+  groups: number[]
+  /** 单台主机白名单（gid = 0 的根目录主机只能走这里） */
+  hosts: number[]
+  /** 能力位，第一版只有 exec */
+  caps: string[]
+  /** 是否放行危险命令检测命中的命令（默认 false = 拦截） */
+  allow_dangerous: boolean
+}
+
+export interface AgentToken {
+  id: number
+  name: string
+  /** 令牌前缀，仅展示用 */
+  prefix: string
+  /** scopes 的 JSON 字符串（后端原样透出） */
+  scopes: string
+  expires_at: string | null
+  last_used_at: string | null
+  revoked_at: string | null
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface AgentTokenCreated {
+  token: AgentToken
+  /** 明文令牌：仅创建时返回一次 */
+  plain: string
+}
+
+export interface AgentAuditLog {
+  id: number
+  token_id: number | null
+  token_name: string | null
+  host_id: number | null
+  host_name: string | null
+  sid: string | null
+  command: string
+  exit_status: number | null
+  /** ok / denied / error / timeout / reaped */
+  outcome: string
+  detail: string | null
+  created_at: string | null
+}
+
+export function listAgentTokens(): Promise<AgentToken[]> {
+  return request<AgentToken[]>('/api/agent-tokens')
+}
+
+export function createAgentToken(input: {
+  name: string
+  scopes: AgentScopes
+  expires_at?: string | null
+  op_password: string
+}): Promise<AgentTokenCreated> {
+  return request<AgentTokenCreated>('/api/agent-tokens', {
+    method: 'POST',
+    json: input,
+  })
+}
+
+export function updateAgentToken(
+  id: number,
+  input: {
+    name?: string
+    scopes?: AgentScopes
+    /** 缺省 = 不修改；显式 null = 永不过期 */
+    expires_at?: string | null
+    op_password: string
+  },
+): Promise<AgentToken> {
+  return request<AgentToken>(`/api/agent-tokens/${id}`, {
+    method: 'PUT',
+    json: input,
+  })
+}
+
+export function revokeAgentToken(id: number, opPassword: string): Promise<AgentToken> {
+  return request<AgentToken>(`/api/agent-tokens/${id}`, {
+    method: 'DELETE',
+    json: { op_password: opPassword },
+  })
+}
+
+export function listAgentAudit(params?: {
+  token_id?: number
+  limit?: number
+}): Promise<AgentAuditLog[]> {
+  return request<AgentAuditLog[]>('/api/agent-audit', { params })
+}

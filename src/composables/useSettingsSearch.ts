@@ -23,6 +23,7 @@ const TAB_NAMESPACES: Record<string, string[]> = {
   remote: ["remote"],
   backup: ["backup"],
   security: ["security"],
+  "agent-tokens": ["agentTokens"],
   about: ["about"],
 };
 
