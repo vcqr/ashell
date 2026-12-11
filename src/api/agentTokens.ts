@@ -88,6 +88,8 @@ export function revokeAgentToken(id: number, opPassword: string): Promise<AgentT
 
 export function listAgentAudit(params?: {
   token_id?: number
+  /** keyset 分页：取 id 小于该值的更早记录（首页不传） */
+  before_id?: number
   limit?: number
 }): Promise<AgentAuditLog[]> {
   return request<AgentAuditLog[]>('/api/agent-audit', { params })

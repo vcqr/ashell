@@ -506,6 +506,7 @@ export default {
     auditEmpty: "暂无记录",
     auditHint: "记录每次建连、执行与拦截（保留 90 天 / 最多 1 万条）。",
     auditAllTokens: "全部令牌",
+    auditLoadMore: "加载更多",
   },
   about: {
     title: "关于 ASHELL",

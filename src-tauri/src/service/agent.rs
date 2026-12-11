@@ -218,15 +218,28 @@ pub async fn prune_audit(pool: &DbPool) -> AppResult<()> {
     Ok(())
 }
 
-/// 查询审计记录（按时间倒序）。`token_id` 缺省 = 全部令牌。
+/// 查询审计记录（按 id 倒序 + keyset 分页）。
+///
+/// `token_id` 缺省 = 全部令牌；`before_id` 缺省 = 第一页，传上一页最小 id 即
+/// 取更早的一页——审计表上限 1 万条，keyset 与前端「加载更多」语义天然对齐，
+/// 且深翻不会像 OFFSET 一样越翻越慢。
 pub async fn list_audit(
     pool: &DbPool,
     token_id: Option<i64>,
+    before_id: Option<i64>,
     limit: i64,
 ) -> AppResult<Vec<AgentAuditLog>> {
     let limit = limit.clamp(1, 1000);
-    let rows = match token_id {
-        Some(id) => {
+    let rows = match (token_id, before_id) {
+        (Some(id), Some(before)) => sqlx::query_as::<_, AgentAuditLog>(
+            "SELECT * FROM agent_audit_logs WHERE token_id = ? AND id < ? ORDER BY id DESC LIMIT ?",
+        )
+        .bind(id)
+        .bind(before)
+        .bind(limit)
+        .fetch_all(pool)
+        .await?,
+        (Some(id), None) => {
             sqlx::query_as::<_, AgentAuditLog>(
                 "SELECT * FROM agent_audit_logs WHERE token_id = ? ORDER BY id DESC LIMIT ?",
             )
@@ -235,7 +248,16 @@ pub async fn list_audit(
             .fetch_all(pool)
             .await?
         }
-        None => {
+        (None, Some(before)) => {
+            sqlx::query_as::<_, AgentAuditLog>(
+                "SELECT * FROM agent_audit_logs WHERE id < ? ORDER BY id DESC LIMIT ?",
+            )
+            .bind(before)
+            .bind(limit)
+            .fetch_all(pool)
+            .await?
+        }
+        (None, None) => {
             sqlx::query_as::<_, AgentAuditLog>(
                 "SELECT * FROM agent_audit_logs ORDER BY id DESC LIMIT ?",
             )
@@ -576,5 +598,59 @@ mod tests {
         assert!(v.dangerous);
         assert!(v.reason.is_some());
         assert_eq!(v.segment.as_deref(), Some("rm -rf /var"));
+    }
+
+    /// keyset 分页：id 倒序、before_id 取更早一页、页尾为边界、token 过滤可组合
+    #[tokio::test]
+    async fn audit_keyset_pagination_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::models::init_pool(&dir.path().join("audit.db"))
+            .await
+            .unwrap();
+
+        for i in 1..=7 {
+            write_audit(
+                &pool,
+                AuditEntry {
+                    token_id: Some(1),
+                    token_name: Some(format!("t{i}")),
+                    host_id: None,
+                    host_name: None,
+                    sid: None,
+                    command: format!("cmd-{i}"),
+                    exit_status: None,
+                    outcome: "ok",
+                    detail: None,
+                },
+            )
+            .await
+            .unwrap();
+        }
+
+        // 第一页：最新 3 条
+        let page1 = list_audit(&pool, None, None, 3).await.unwrap();
+        let ids: Vec<i64> = page1.iter().map(|r| r.id).collect();
+        assert_eq!(ids, [7, 6, 5]);
+
+        // 以页尾 id 为游标翻下一页
+        let page2 = list_audit(&pool, None, Some(*ids.last().unwrap()), 3)
+            .await
+            .unwrap();
+        let ids2: Vec<i64> = page2.iter().map(|r| r.id).collect();
+        assert_eq!(ids2, [4, 3, 2]);
+
+        // 最后一页不足页大小：前端据此隐藏「加载更多」
+        let page3 = list_audit(&pool, None, Some(*ids2.last().unwrap()), 3)
+            .await
+            .unwrap();
+        assert_eq!(page3.iter().map(|r| r.id).collect::<Vec<_>>(), [1]);
+
+        // token 过滤与 keyset 组合
+        let filtered = list_audit(&pool, Some(1), Some(*ids.last().unwrap()), 3)
+            .await
+            .unwrap();
+        assert_eq!(filtered.iter().map(|r| r.id).collect::<Vec<_>>(), [4, 3, 2]);
+
+        pool.close().await;
     }
 }

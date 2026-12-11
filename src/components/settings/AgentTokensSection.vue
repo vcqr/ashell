@@ -49,6 +49,9 @@ const verifyShow = ref(false)
 const audit = ref<AgentAuditLog[]>([])
 const auditLoading = ref(false)
 const auditTokenId = ref<number | null>(null)
+/** 审计每页条数；返回不足一页 = 已到最早记录，隐藏「加载更多」 */
+const AUDIT_PAGE_SIZE = 50
+const auditExhausted = ref(false)
 
 const tokenOptions = computed(() => [
   { label: t("settings.agentTokens.auditAllTokens"), value: 0 },
@@ -74,10 +77,32 @@ async function refresh() {
 async function refreshAudit() {
   auditLoading.value = true
   try {
-    audit.value = await listAgentAudit({
+    const rows = await listAgentAudit({
       token_id: auditTokenId.value || undefined,
-      limit: 200,
+      limit: AUDIT_PAGE_SIZE,
     })
+    audit.value = rows
+    auditExhausted.value = rows.length < AUDIT_PAGE_SIZE
+  } catch (e) {
+    message.error(errMsg(e))
+  } finally {
+    auditLoading.value = false
+  }
+}
+
+/** keyset 加载更早一页：before_id 取当前列表最小 id，追加到尾部 */
+async function loadMoreAudit() {
+  const last = audit.value[audit.value.length - 1]
+  if (auditExhausted.value || !last) return
+  auditLoading.value = true
+  try {
+    const rows = await listAgentAudit({
+      token_id: auditTokenId.value || undefined,
+      before_id: last.id,
+      limit: AUDIT_PAGE_SIZE,
+    })
+    audit.value = [...audit.value, ...rows]
+    auditExhausted.value = rows.length < AUDIT_PAGE_SIZE
   } catch (e) {
     message.error(errMsg(e))
   } finally {
@@ -321,6 +346,12 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
             </span>
           </div>
         </div>
+        <!-- 返回不足一页即已翻到最早记录，隐藏入口 -->
+        <div v-if="audit.length > 0 && !auditExhausted" class="agent-audit-more">
+          <NButton size="small" quaternary :loading="auditLoading" @click="loadMoreAudit">
+            {{ t("settings.agentTokens.auditLoadMore") }}
+          </NButton>
+        </div>
       </div>
     </div>
     <p class="settings-hint">{{ t("settings.agentTokens.auditHint") }}</p>
@@ -388,6 +419,12 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
   gap: 2px;
   max-height: 280px;
   overflow-y: auto;
+}
+
+.agent-audit-more {
+  display: flex;
+  justify-content: center;
+  padding-top: 4px;
 }
 
 .agent-token-row {

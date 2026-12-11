@@ -508,6 +508,7 @@ export default {
     auditEmpty: "No records",
     auditHint: "Records every connection, execution and blocked command (kept 90 days / 10,000 entries).",
     auditAllTokens: "All tokens",
+    auditLoadMore: "Load more",
   },
   about: {
     title: "About ASHELL",
