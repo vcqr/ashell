@@ -497,7 +497,7 @@ export default {
     neverUsed: "never",
     expiresAt: "Expires: {at}",
     scopeGroupsCount: "{count} folder(s) (with subtrees)",
-    scopeHostsCount: "{count} host(s)",
+    scopeCoveredHosts: "covers {count} host(s)",
     revokeTitle: "Revoke Token",
     revokeConfirm: "Revoke \"{name}\"? Requests using it stop working immediately and its live sessions are closed.",
     revokeBtn: "Revoke",

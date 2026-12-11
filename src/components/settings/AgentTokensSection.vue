@@ -14,6 +14,7 @@ import {
 } from "naive-ui"
 import { useI18n } from "vue-i18n"
 import { ApiError } from "@/api/client"
+import { useHostStore } from "@/stores/hosts"
 import {
   listAgentTokens,
   listAgentAudit,
@@ -28,6 +29,7 @@ import OpPasswordModal from "@/components/OpPasswordModal.vue"
 const { t } = useI18n()
 const message = useMessage()
 const dialog = useDialog()
+const hostStore = useHostStore()
 
 const tokens = ref<AgentToken[]>([])
 const loading = ref(false)
@@ -86,6 +88,10 @@ async function refreshAudit() {
 onMounted(() => {
   void refresh()
   void refreshAudit()
+  // 覆盖主机数按当前分组/主机树计算，确保树已加载
+  void hostStore.refresh().catch(() => {
+    // 加载失败不影响列表展示，仅覆盖数按 0 处理
+  })
 })
 
 function onCreate() {
@@ -141,7 +147,30 @@ async function onVerified(password: string) {
   }
 }
 
-/** 范围摘要：目录数（含子树）+ 单台主机数 + 是否放行危险命令 */
+/**
+ * 计算令牌范围内实际可访问的主机数（授权目录含整棵子树 + 单台白名单）。
+ *
+ * 与后端 `service::agent_token::host_in_scope` 同一套语义：目录 g 覆盖自身
+ * 与全部后代——主机所在目录的 path 以 "{g.path}{g.id}/" 开头即被覆盖；
+ * `gid = 0`（根目录）的主机只能走单台白名单。
+ */
+function coveredHostCount(groups: number[], hosts: number[]): number {
+  const groupById = new Map(hostStore.groups.map((g) => [g.id, g]))
+  const authorized = new Set(groups)
+  return hostStore.hosts.filter((h) => {
+    if (hosts.includes(h.id)) return true
+    const g = groupById.get(h.gid)
+    if (!g) return false
+    if (authorized.has(g.id)) return true
+    for (const gid of authorized) {
+      const a = groupById.get(gid)
+      if (a && g.path.startsWith(`${a.path}${a.id}/`)) return true
+    }
+    return false
+  }).length
+}
+
+/** 范围摘要：目录数（含子树）+ 覆盖主机数 + 是否放行危险命令 */
 function scopeText(tok: AgentToken): string {
   try {
     const s = JSON.parse(tok.scopes) as {
@@ -151,7 +180,9 @@ function scopeText(tok: AgentToken): string {
     }
     const parts = [
       t("settings.agentTokens.scopeGroupsCount", { count: s.groups?.length ?? 0 }),
-      t("settings.agentTokens.scopeHostsCount", { count: s.hosts?.length ?? 0 }),
+      t("settings.agentTokens.scopeCoveredHosts", {
+        count: coveredHostCount(s.groups ?? [], s.hosts ?? []),
+      }),
     ]
     if (s.allow_dangerous) parts.push(t("settings.agentTokens.allowDangerousTag"))
     return parts.join(" · ")

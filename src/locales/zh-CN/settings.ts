@@ -495,7 +495,7 @@ export default {
     neverUsed: "从未使用",
     expiresAt: "过期：{at}",
     scopeGroupsCount: "目录 {count} 个（含子树）",
-    scopeHostsCount: "主机 {count} 台",
+    scopeCoveredHosts: "覆盖主机 {count} 台",
     revokeTitle: "撤销令牌",
     revokeConfirm: "撤销「{name}」？撤销后该令牌的请求立即失效，并断开它已建立的会话。",
     revokeBtn: "撤销",
