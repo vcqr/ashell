@@ -196,6 +196,66 @@ docker compose up -d --build
 - **Caution**: don't run the server and the desktop app at the same time when they share a data directory (SQLite).
 
 ---
+
+## Agent API (CLI / MCP)
+
+AShell exposes an interface for AI agents and scripts: list the hosts you are authorized for → open a
+session → run a command → disconnect. Access is governed by tokens issued under
+*Settings → Data & Security → Agent Access Tokens* (authorized folders including their subtrees, plus a
+per-host allowlist). A token can only run commands — never host credentials, files or backups — every
+command is audited, and tokens can expire and be revoked.
+
+### Getting ashell-cli
+
+- **Bundled with the desktop app**: next to the main executable (macOS: `AShell.app/Contents/MacOS/ashell-cli`; Windows / Linux: alongside `ashell`)
+- **Standalone release archive**: `ashell-cli_<version>_<os>_<arch>.tar.gz` / `.zip` (binary + short readme)
+- **Docker image**: already installed at `/usr/local/bin/ashell-cli`
+- **From source**:
+
+  ```bash
+  cargo install --path src-tauri --bin ashell-cli --no-default-features --features server
+  ```
+
+### Usage
+
+```bash
+export ASHELL_SERVER=http://127.0.0.1:8090
+export ASHELL_TOKEN=ash_xxx        # or write it to ~/.ashell/cli-token
+
+ashell-cli hosts                          # hosts in this token's scope
+ashell-cli exec 12 -- uptime              # connect → run → disconnect; exit code is the remote one
+ashell-cli exec prod-web -- 'cd /srv/app && git pull'
+ashell-cli sessions
+ashell-cli disconnect <sid>
+```
+
+### As an MCP server
+
+```json
+{
+  "mcpServers": {
+    "ashell": {
+      "command": "ashell-cli",
+      "args": ["mcp"],
+      "env": {
+        "ASHELL_SERVER": "http://127.0.0.1:8090",
+        "ASHELL_TOKEN": "ash_xxx"
+      }
+    }
+  }
+}
+```
+
+Tools: `list_hosts` / `connect` / `exec` / `disconnect` / `list_sessions`.
+
+### Notes
+
+- The target host's SSH host key must already be trusted in the AShell UI (agents have no confirmation step and never auto-trust).
+- `exec` uses an exec channel: no TTY, and the shell is not stateful (`cd` / `export` do not persist across calls).
+- Dangerous commands (`rm -rf`, shutdown/reboot, raw block-device writes, …) are blocked server-side by default; a token can opt out.
+- `ashell-cli mcp` is built on rust-mcp-sdk 2.x (MCP 2026-07-28, stateless, no `initialize` handshake); clients that only speak the older handshake get `-32601` and need rust-mcp-sdk 1.x.
+
+---
 ## License
 
 MIT

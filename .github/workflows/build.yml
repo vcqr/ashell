@@ -125,6 +125,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # beforeBuildCommand 里的 npm run cli:build 拿不到 tauri-action 传的
+          # --target，由这里注入，保证 sidecar 产物三元组与打包目标一致
+          ASHELL_CLI_TARGET: ${{ matrix.target }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "${{ github.ref_name }}"
@@ -133,7 +136,7 @@ jobs:
           prerelease: false
           args: ${{ matrix.args }}
 
-      # Windows 便携版（免安装压缩包）：主程序 + AI sidecar + ConPTY 三件套，
+      # Windows 便携版（免安装压缩包）：主程序 + AI sidecar + ashell-cli + ConPTY，
       # 与 NSIS 安装包同一批构建产物；WebView2 运行时依赖系统自带的 Evergreen
       # （Win11 内置，Win10 缺失时需手动装），安装包会自动补装而便携包不会。
       # Linux 便携等价物是 AppImage（当前未启用），macOS 用 .app/DMG 即可。
@@ -149,7 +152,7 @@ jobs:
           $zip = "AShell_${version}_windows_${arch}_portable.zip"
           $stage = "portable-staging/AShell"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item "$dir\ashell.exe", "$dir\app-ai.exe", "$dir\OpenConsole.exe", "$dir\conpty.dll" -Destination $stage
+          Copy-Item "$dir\ashell.exe", "$dir\app-ai.exe", "$dir\ashell-cli.exe", "$dir\OpenConsole.exe", "$dir\conpty.dll" -Destination $stage
           if ($arch -eq "x64") {
             # winpty 回退后端（老系统本地终端）随包；ARM64 无 winpty 上游
             # 二进制，构建不含也不需要这两个文件
@@ -174,3 +177,66 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
         run: gh release upload "$env:GITHUB_REF_NAME" "$env:PORTABLE_ZIP" --clobber
+
+      # ashell-cli 独立压缩包（只含二进制 + 简要说明）：给不装桌面端、只想要
+      # Agent 命令行 / MCP 服务端的用户，与安装包里的 sidecar 是同一个产物
+      - name: build standalone CLI archive (unix)
+        if: startsWith(matrix.platform, 'ubuntu') || startsWith(matrix.platform, 'macos')
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="src-tauri/target/${{ matrix.target }}/release/ashell-cli"
+          [[ -f "$bin" ]] || { echo "ashell-cli not found: $bin"; exit 1; }
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          case "${{ matrix.target }}" in
+            *linux*) os=linux ;;
+            *darwin*) os=macos ;;
+            *) echo "unknown target"; exit 1 ;;
+          esac
+          case "${{ matrix.target }}" in
+            x86_64*) arch=x64 ;;
+            aarch64*) arch=arm64 ;;
+            *) echo "unknown arch"; exit 1 ;;
+          esac
+          stage="cli-staging/ashell-cli"
+          mkdir -p "$stage"
+          cp "$bin" "$stage/ashell-cli"
+          chmod +x "$stage/ashell-cli"
+          sed "s/{{VERSION}}/$version/g" .github/cli-readme.txt > "$stage/README.txt"
+          name="ashell-cli_${version}_${os}_${arch}.tar.gz"
+          tar -czf "$name" -C cli-staging ashell-cli
+          echo "CLI_ARCHIVE=$name" >> "$GITHUB_ENV"
+
+      - name: build standalone CLI archive (windows)
+        if: startsWith(matrix.platform, 'windows')
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bin = "src-tauri/target/${{ matrix.target }}/release/ashell-cli.exe"
+          if (-not (Test-Path $bin)) { throw "ashell-cli.exe not found: $bin" }
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $arch = if ("${{ matrix.target }}".StartsWith("x86_64")) { "x64" } else { "arm64" }
+          $stage = "cli-staging/ashell-cli"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item $bin -Destination "$stage/ashell-cli.exe"
+          $readme = (Get-Content .github/cli-readme.txt -Raw -Encoding utf8).Replace("{{VERSION}}", $version)
+          Set-Content -Path "$stage/README.txt" -Value $readme -Encoding utf8
+          $zip = "ashell-cli_${version}_windows_${arch}.zip"
+          Compress-Archive -Path "cli-staging\ashell-cli" -DestinationPath $zip -Force
+          "CLI_ARCHIVE=$zip" >> $env:GITHUB_ENV
+
+      - name: upload CLI archive (artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ashell-cli-${{ matrix.target }}
+          path: |
+            ashell-cli_*.tar.gz
+            ashell-cli_*.zip
+          if-no-files-found: error
+
+      - name: upload CLI archive to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: gh release upload "$GITHUB_REF_NAME" "$CLI_ARCHIVE" --clobber

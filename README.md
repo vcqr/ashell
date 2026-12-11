@@ -203,6 +203,65 @@ docker compose up -d --build
 
 ---
 
+## Agent 接口（CLI / MCP）
+
+AShell 提供一组面向 AI Agent / 脚本的接口：列出授权范围内的主机 → 建立会话 → 执行命令 → 断连。
+权限由「设置 → 数据与安全 → Agent 访问令牌」签发的令牌决定（授权目录含整棵子树 + 单台主机白名单）：
+令牌只能执行命令，拿不到主机凭证、文件、备份等能力；每条命令都记审计，令牌可过期、可撤销。
+
+### 获取 ashell-cli
+
+- **随桌面安装包**：与主程序同目录（macOS：`AShell.app/Contents/MacOS/ashell-cli`；Windows / Linux：与 `ashell` 同级）
+- **Release 独立压缩包**：`ashell-cli_<版本>_<os>_<arch>.tar.gz` / `.zip`（只含二进制 + 说明）
+- **Docker 镜像**：镜像内已内置 `/usr/local/bin/ashell-cli`
+- **源码安装**：
+
+  ```bash
+  cargo install --path src-tauri --bin ashell-cli --no-default-features --features server
+  ```
+
+### 用法
+
+```bash
+export ASHELL_SERVER=http://127.0.0.1:8090
+export ASHELL_TOKEN=ash_xxx        # 或写进 ~/.ashell/cli-token
+
+ashell-cli hosts                          # 授权范围内的主机
+ashell-cli exec 12 -- uptime              # 建连 → 执行 → 断开，退出码透传远端
+ashell-cli exec prod-web -- 'cd /srv/app && git pull'
+ashell-cli sessions
+ashell-cli disconnect <sid>
+```
+
+### 作为 MCP 服务端
+
+```json
+{
+  "mcpServers": {
+    "ashell": {
+      "command": "ashell-cli",
+      "args": ["mcp"],
+      "env": {
+        "ASHELL_SERVER": "http://127.0.0.1:8090",
+        "ASHELL_TOKEN": "ash_xxx"
+      }
+    }
+  }
+}
+```
+
+工具：`list_hosts` / `connect` / `exec` / `disconnect` / `list_sessions`。
+
+### 说明
+
+- 目标主机的 SSH 主机密钥需先在 AShell 界面里信任（Agent 侧没有确认环节，不会自动信任）。
+- `exec` 走 exec 通道：无 TTY、shell 无状态（`cd` / `export` 不跨调用保留）。
+- `rm -rf`、关机重启、写块设备等高危命令默认被服务端拦截（令牌可单独放行）。
+- `ashell-cli mcp` 基于 rust-mcp-sdk 2.x（MCP 2026-07-28 无状态协议，无 `initialize` 握手）；
+  只支持旧协议握手的客户端会收到 `-32601`，需要改用 rust-mcp-sdk 1.x。
+
+---
+
 ## 自动更新配置（开发者）
 
 AShell 集成了 Tauri 2 Updater，通过 GitHub Releases 分发更新。首次启用需要完成以下一次性配置：

@@ -4,9 +4,9 @@
   "version": "0.11.0",
   "identifier": "com.vcqr.ashell",
   "build": {
-    "beforeDevCommand": "node scripts/sidecar-guard.mjs && npm run dev",
+    "beforeDevCommand": "node scripts/sidecar-guard.mjs && node scripts/cli-guard.mjs && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run sidecar:build && npm run build",
+    "beforeBuildCommand": "npm run sidecar:build && npm run cli:build && npm run build",
     "beforeBundleCommand": "node scripts/sign-macos.mjs",
     "frontendDist": "../dist"
   },
@@ -39,7 +39,7 @@
     "publisher": "vcqr",
     "homepage": "https://github.com/vcqr/ashell",
     "targets": ["deb", "rpm", "dmg", "app", "nsis"],
-    "externalBin": ["binaries/app-ai"],
+    "externalBin": ["binaries/app-ai", "binaries/ashell-cli"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

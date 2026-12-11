@@ -4,7 +4,7 @@ name: docker
 # 触发：推送 v* 标签（发布版本）或手动 workflow_dispatch。
 # 产物标签：{version}、{major}.{minor}、latest
 # 与 scripts/build-server-image.sh 同一套产物流程：
-#   前端 dist + ashell-server（cross musl 静态）+ sidecar app-ai（bun musl）
+#   前端 dist + ashell-server / ashell-cli（musl 静态）+ sidecar app-ai（bun musl）
 # → 极简 COPY 镜像（docker/Dockerfile）
 #
 # 使用发布的镜像（免本地交叉编译）：
@@ -69,7 +69,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y musl-tools musl-dev cmake perl pkg-config
-      - name: 编译 ashell-server（musl 静态）
+      - name: 编译 ashell-server / ashell-cli（musl 静态）
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -85,12 +85,13 @@ jobs:
           CC_AARCH64_UNKNOWN_LINUX_MUSL: musl-gcc
           AR_X86_64_UNKNOWN_LINUX_MUSL: musl-ar
           AR_AARCH64_UNKNOWN_LINUX_MUSL: musl-ar
-        run: cargo build --release --bin ashell-server --no-default-features --features server --target ${{ matrix.target }}
+        run: cargo build --release --bin ashell-server --bin ashell-cli --no-default-features --features server --target ${{ matrix.target }}
 
       - name: 组装镜像构建上下文
         run: |
           mkdir -p docker
           cp src-tauri/target/${{ matrix.target }}/release/ashell-server docker/ashell-server
+          cp src-tauri/target/${{ matrix.target }}/release/ashell-cli docker/ashell-cli
           rm -rf docker/dist && cp -R dist docker/dist
 
       - uses: docker/setup-buildx-action@v3

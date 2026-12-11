@@ -3,6 +3,7 @@
 #
 # 产物布局：
 #   docker/ashell-server   musl 静态二进制
+#   docker/ashell-cli      Agent 命令行 / MCP 服务端（musl 静态二进制）
 #   docker/dist            前端构建产物
 #   docker/Dockerfile      极简 COPY 式镜像
 #
@@ -23,7 +24,7 @@ npm run build
 
 echo "==> 2/5 交叉编译 ${TARGET}（musl 静态链接）"
 cd src-tauri
-cross build --release --bin ashell-server --no-default-features --features server --target "$TARGET"
+cross build --release --bin ashell-server --bin ashell-cli --no-default-features --features server --target "$TARGET"
 cd ..
 
 # sidecar（AI 引擎，bun 单文件可执行）同样交叉编译；musl 目标 alpine 直接可跑
@@ -39,6 +40,7 @@ echo "==> 3/5 交叉编译 sidecar（${BUN_TARGET}）"
 echo "==> 4/5 组装 docker/ 构建上下文"
 mkdir -p docker
 cp "src-tauri/target/$TARGET/release/ashell-server" docker/ashell-server
+cp "src-tauri/target/$TARGET/release/ashell-cli" docker/ashell-cli
 rm -rf docker/dist
 cp -R dist docker/dist
 

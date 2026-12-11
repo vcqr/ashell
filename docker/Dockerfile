@@ -27,6 +27,10 @@ COPY ashell-server /app/ashell-server
 # AI sidecar（bun 单文件可执行，引擎全内嵌）；sidecar_factory 按可执行文件同目录查找
 COPY app-ai /app/app-ai
 RUN chmod +x /app/app-ai
+# Agent 命令行 / MCP 服务端（与 ashell-server 同一次 musl 静态编译）：
+# 容器内可直接 `ashell-cli hosts` / `ashell-cli mcp`
+COPY ashell-cli /usr/local/bin/ashell-cli
+RUN chmod +x /usr/local/bin/ashell-cli
 COPY dist /app/dist
 
 # HOME 指向挂载点父目录：app_dir() = $HOME/.ashell = /data/.ashell，
