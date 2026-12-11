@@ -771,8 +771,10 @@ pub async fn collect(sid: &str) -> AppResult<SysInfo> {
             Some(v) => {
                 v.last_used = now;
                 (
-                    v.static_at.is_none_or(|t| now.duration_since(t) >= STATIC_TTL),
-                    v.slow_at.is_none_or(|t| now.duration_since(t) >= SLOW_INTERVAL),
+                    v.static_at
+                        .is_none_or(|t| now.duration_since(t) >= STATIC_TTL),
+                    v.slow_at
+                        .is_none_or(|t| now.duration_since(t) >= SLOW_INTERVAL),
                 )
             }
             None => (true, true),
@@ -1598,7 +1600,15 @@ fn parse_mac_gpus(lines: &[&str]) -> Vec<GpuInfo> {
     }
     for (j, a) in acc_lines.iter().enumerate() {
         if !acc_used[j] {
-            out.push(mac_gpu_info(out.len() as u32, "", "", a.vid, 0, None, Some(a)));
+            out.push(mac_gpu_info(
+                out.len() as u32,
+                "",
+                "",
+                a.vid,
+                0,
+                None,
+                Some(a),
+            ));
         }
     }
     out
@@ -2120,7 +2130,11 @@ mod tests {
     #[test]
     fn test_parse_temps_label_collision_with_suffix() {
         // 真有传感器就叫 "nvme #2" 时不能撞车
-        let lines = vec!["HW\tnvme\t\t41000", "HW\tnvme\t\t40000", "HW\tx\tnvme #2\t39000"];
+        let lines = vec![
+            "HW\tnvme\t\t41000",
+            "HW\tnvme\t\t40000",
+            "HW\tx\tnvme #2\t39000",
+        ];
         let temps = parse_temps(&lines);
         let labels: Vec<&str> = temps.iter().map(|t| t.label.as_str()).collect();
         let mut uniq = labels.clone();
@@ -2189,10 +2203,7 @@ mod tests {
         assert_eq!(gpus[0].mem_total_mb, 4096);
 
         // 厂商号缺失：按出现顺序配对
-        let lines = vec![
-            "MACGPU\tApple M2\tApple\t\t",
-            "MACACC\t\t18\t300\t900",
-        ];
+        let lines = vec!["MACGPU\tApple M2\tApple\t\t", "MACACC\t\t18\t300\t900"];
         let gpus = parse_gpus(&lines);
         assert_eq!(gpus.len(), 1);
         assert_eq!(gpus[0].vendor, "apple");
@@ -2713,7 +2724,10 @@ MACACC\t0x0000106b\t15\t487\t1184
         assert_eq!(hw.eff_cores, None);
         assert_eq!(hw.sip_enabled, None);
 
-        assert_eq!(parse_apple_hw(&["AWSIP\tdisabled"]).sip_enabled, Some(false));
+        assert_eq!(
+            parse_apple_hw(&["AWSIP\tdisabled"]).sip_enabled,
+            Some(false)
+        );
         assert!(parse_apple_hw(&[]).volumes.is_empty());
     }
 
