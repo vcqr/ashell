@@ -34,10 +34,17 @@ path = "src/bin/ashell-server.rs"
 # 与桌面产物物理隔离，避免 target/release 里两个 exe 被混淆
 required-features = ["server"]
 
+[[bin]]
+name = "ashell-cli"
+path = "src/bin/ashell-cli.rs"
+# Agent 授权接口的命令行客户端；与 ashell-server 同属 server 形态，不进桌面产物
+required-features = ["server"]
+
 [features]
 default = ["desktop"]
-# Web 服务器形态（ashell-server 二进制）；交叉编译/CI 构建时传 --features server
-server = []
+# Web 服务器形态（ashell-server 二进制 + ashell-cli）；交叉编译/CI 构建时传 --features server
+# clap / rust-mcp-sdk 只有 ashell-cli 用，optional + dep: 引用避免桌面目标报 unused_dependencies
+server = ["dep:clap", "dep:rust-mcp-sdk", "dep:async-trait"]
 # Tauri 壳及其插件仅在桌面目标启用；Web server 只依赖纯 Rust 业务层
 desktop = [
     "dep:tauri",
@@ -170,6 +177,21 @@ portable-pty = "0.9"
 serialport = { version = "4", default-features = false }
 
 libc = "0.2"
+
+# ashell-cli 的参数解析（仅 server 形态；见 [features] 的 dep: 引用）
+clap = { version = "4", features = ["derive", "env"], optional = true }
+
+# rust-mcp-sdk 的 ServerHandler 是 #[async_trait] trait，实现侧需要同名宏
+async-trait = { version = "0.1", optional = true }
+
+# ashell-cli mcp 子命令：MCP stdio 服务端（仅 server 形态）。
+# 只开 server + macros + stdio：默认特性还会带 sse / streamable-http / auth / client，
+# 对本地 stdio 场景是纯负担
+rust-mcp-sdk = { version = "2.1", default-features = false, features = [
+    "server",
+    "macros",
+    "stdio",
+], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # 必须钉住 0.61（HANDLE 为指针类型，is_null 可用）：裸 "0" 会在共享 Cargo.lock
