@@ -6,7 +6,7 @@ Agent 授权接口的命令行客户端，同时可作为 MCP（stdio）服务�
 
 用法
   ashell-cli hosts                          列出令牌授权范围内的主机
-  ashell-cli exec <host> -- <command>       建连 → 执行一条命令 → 断开
+  ashell-cli exec <host> -- <command>       执行一条命令（默认复用该主机会话并保留）
   ashell-cli sessions                       列出本令牌名下的会话
   ashell-cli disconnect <sid>               断开会话
   ashell-cli mcp                            以 stdio 方式启动 MCP 服务端
@@ -14,11 +14,19 @@ Agent 授权接口的命令行客户端，同时可作为 MCP（stdio）服务�
   主机可写 id 或名称；`--` 之后的内容原样作为远端命令执行。
   exec 的退出码透传远端命令退出码，超时为 124。
 
+会话复用
+  同一台主机已有会话时默认直接复用连接（复用前先探活，连接已断自动重建），
+  多轮命令不必每次重新 SSH 握手。会话 30 分钟空闲自动回收，每个令牌最多 16 条。
+  --fresh  强制新建会话
+  --close  执行完立即断开（即用即断）
+
 选项
   --server <URL>     服务地址（默认 ASHELL_SERVER，再默认 http://127.0.0.1:8090）
   --token <TOKEN>    Agent 令牌（默认 ASHELL_TOKEN，再默认 ~/.ashell/cli-token）
   --timeout <SEC>    exec 超时秒数（默认 30，上限 120）
-  --json             输出 JSON
+  --fresh            exec：强制新建会话，不复用
+  --close            exec：执行完立即断开会话
+  --json             输出 JSON（exec 额外带 sid / reused / kept_alive）
 
 MCP 客户端配置示例
   {
@@ -34,8 +42,9 @@ MCP 客户端配置示例
     }
   }
 
-  工具：list_hosts / connect / exec / disconnect / list_sessions。
-  前提：目标主机的 SSH 主机密钥需已在 AShell 界面里信任（Agent 侧不会自动信任）。
+工具：list_hosts / connect / exec / disconnect / list_sessions。
+connect 同样默认复用该主机已有会话（探活后复用），传 fresh=true 强制新建。
+前提：目标主机的 SSH 主机密钥需已在 AShell 界面里信任（Agent 侧不会自动信任）。
 
 注意
   - exec 走 exec 通道：无 TTY、shell 无状态（cd/export 不跨调用保留）。

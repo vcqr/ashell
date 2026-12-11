@@ -70,6 +70,8 @@ pub async fn hosts(
 #[derive(Debug, Deserialize)]
 pub struct CreateSessionReq {
     pub host_id: i64,
+    /// 复用该令牌在该主机上已有的会话（默认 true）。false = 强制新建一条。
+    pub reuse: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -77,9 +79,15 @@ pub struct CreateSessionResp {
     pub sid: String,
     pub host_id: i64,
     pub host_name: String,
+    /// true = 复用了已有会话（未新建 SSH 连接）
+    pub reused: bool,
 }
 
 /// `POST /api/agent/sessions` — 无 UI 建立 SSH 会话
+///
+/// Agent 是多轮命令场景，默认**复用**该令牌在该主机上已有的会话：复用前先探活
+/// （开通道立即关闭），连接已断就丢弃陈旧会话并重建，避免把死 sid 交给调用方。
+/// 传 `reuse: false` 强制新建。
 ///
 /// 主机密钥未信任时 `Session::connect` 返回 `HostKeyVerify`（409），**不做自动信任**：
 /// Agent 侧没有人工确认环节，必须先在 UI 里信任该指纹。2FA / 密码过期同理直接失败。
@@ -146,6 +154,29 @@ pub async fn create_session(
         }
     }
 
+    // 复用：校验全部通过后再查已有会话（范围收窄 / 主机变堡垒机等都要先拦下）。
+    // 复用前探活，连接已断就丢弃陈旧会话并往下走正常建连。
+    if req.reuse.unwrap_or(true) {
+        if let Some((sid, _)) = agent_svc::find_for_host(principal.token_id, host.id).await {
+            let alive = match ssh_svc::get_client(&sid).await {
+                Ok(client) => client.probe().await.is_ok(),
+                Err(_) => false,
+            };
+            if alive {
+                // get_owned 顺带刷新 last_used，避免活跃会话被空闲回收
+                let _ = agent_svc::get_owned(&sid, principal.token_id).await;
+                log::info!("agent session {sid} reused for host {}", host.id);
+                return Ok(ApiResponse::ok(CreateSessionResp {
+                    sid,
+                    host_id: host.id,
+                    host_name: host.name,
+                    reused: true,
+                }));
+            }
+            agent_svc::drop_session(&state.db, &sid, principal.token_id, "stale on reuse").await;
+        }
+    }
+
     let with_creds =
         service::host::get_with_credentials(&state.db, &state.config.crypto_key, host.id).await?;
 
@@ -186,6 +217,8 @@ pub async fn create_session(
         },
     )
     .await;
+    // 强制新建 / 失控循环可能堆连接：收敛到每令牌上限（刚建的这条不会被丢）
+    agent_svc::enforce_session_cap(&state.db, principal.token_id).await;
 
     audit(
         &state,
@@ -203,6 +236,7 @@ pub async fn create_session(
         sid,
         host_id: host.id,
         host_name: host.name,
+        reused: false,
     }))
 }
 

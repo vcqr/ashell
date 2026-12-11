@@ -58,7 +58,7 @@ enum Command {
     /// 列出令牌授权范围内的主机
     Hosts,
 
-    /// 建连 → 执行一条命令 → 断开（退出码透传远端）
+    /// 执行一条命令（默认复用该主机会话并保留，退出码透传远端）
     Exec {
         /// 主机 id 或名称
         host: String,
@@ -70,6 +70,14 @@ enum Command {
             value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS)
         )]
         timeout: u64,
+
+        /// 强制新建会话（默认复用该主机上已有的会话）
+        #[arg(long)]
+        fresh: bool,
+
+        /// 执行完立即断开会话（默认保留，供后续命令复用连接）
+        #[arg(long)]
+        close: bool,
 
         /// 要在远端执行的命令（写在 `--` 之后，原样传递）
         #[arg(last = true, required = true, num_args = 1..)]
@@ -201,12 +209,18 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             }
             Ok(0)
         }
-        Command::Exec { host, timeout, cmd } => {
+        Command::Exec {
+            host,
+            timeout,
+            fresh,
+            close,
+            cmd,
+        } => {
             let cmd = cmd.join(" ");
             if cmd.trim().is_empty() {
                 bail!("exec needs a command, e.g. `ashell-cli exec 1 -- uptime`");
             }
-            exec(&client, opts, &host, &cmd, timeout).await
+            exec(&client, opts, &host, &cmd, timeout, fresh, close).await
         }
         Command::Mcp => {
             mcp::serve(opts.clone()).await?;
@@ -221,16 +235,20 @@ async fn exec(
     target: &str,
     cmd: &str,
     timeout_secs: u64,
+    fresh: bool,
+    close: bool,
 ) -> Result<i32> {
     let hosts = call(client, opts, reqwest::Method::GET, "/api/agent/hosts", None).await?;
     let host = resolve_host(&hosts, target)?;
 
+    // 默认复用该主机上已有的会话（服务端复用前会探活，连接已断就重建），
+    // 多轮命令因此不必每次重新 SSH 握手
     let created = call(
         client,
         opts,
         reqwest::Method::POST,
         "/api/agent/sessions",
-        Some(json!({ "host_id": host })),
+        Some(json!({ "host_id": host, "reuse": !fresh })),
     )
     .await
     .context("connect")?;
@@ -239,8 +257,11 @@ async fn exec(
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow!("connect response has no sid"))?
         .to_string();
+    let reused = created
+        .get("reused")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
 
-    // 无论执行成败都要断开：短连接语义，不给服务端留空闲会话
     let result = call(
         client,
         opts,
@@ -250,16 +271,20 @@ async fn exec(
     )
     .await;
 
-    if let Err(e) = call(
-        client,
-        opts,
-        reqwest::Method::DELETE,
-        &format!("/api/agent/sessions/{sid}"),
-        None,
-    )
-    .await
-    {
-        eprintln!("ashell-cli: warning: disconnect {sid} failed: {e:#}");
+    // 默认保留会话供后续命令复用（服务端 30 分钟空闲自动回收）；
+    // --close 才是即用即断。无论执行成败，--close 都要断开
+    if close {
+        if let Err(e) = call(
+            client,
+            opts,
+            reqwest::Method::DELETE,
+            &format!("/api/agent/sessions/{sid}"),
+            None,
+        )
+        .await
+        {
+            eprintln!("ashell-cli: warning: disconnect {sid} failed: {e:#}");
+        }
     }
 
     let data = result.context("exec")?;
@@ -275,6 +300,8 @@ async fn exec(
         let mut out = data.clone();
         if let Some(obj) = out.as_object_mut() {
             obj.insert("sid".into(), json!(sid));
+            obj.insert("reused".into(), json!(reused));
+            obj.insert("kept_alive".into(), json!(!close));
         }
         println!("{out}");
     } else {

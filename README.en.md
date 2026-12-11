@@ -223,11 +223,16 @@ export ASHELL_SERVER=http://127.0.0.1:8090
 export ASHELL_TOKEN=ash_xxx        # or write it to ~/.ashell/cli-token
 
 ashell-cli hosts                          # hosts in this token's scope
-ashell-cli exec 12 -- uptime              # connect → run → disconnect; exit code is the remote one
+ashell-cli exec 12 -- uptime              # run one command; exit code is the remote one
 ashell-cli exec prod-web -- 'cd /srv/app && git pull'
-ashell-cli sessions
-ashell-cli disconnect <sid>
+ashell-cli sessions                       # sessions owned by this token
+ashell-cli disconnect <sid>               # close a session explicitly
 ```
+
+Sessions are **reused by default**: when a live session for the same host exists, the connection is
+reused (probed first, rebuilt if dead), so multi-turn commands don't re-handshake SSH every time.
+Idle sessions are reaped after 30 minutes, and a token holds at most 16 at once.
+`--fresh` forces a new session, `--close` disconnects right after the command (one-shot).
 
 ### As an MCP server
 

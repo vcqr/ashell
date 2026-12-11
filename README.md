@@ -227,11 +227,15 @@ export ASHELL_SERVER=http://127.0.0.1:8090
 export ASHELL_TOKEN=ash_xxx        # 或写进 ~/.ashell/cli-token
 
 ashell-cli hosts                          # 授权范围内的主机
-ashell-cli exec 12 -- uptime              # 建连 → 执行 → 断开，退出码透传远端
+ashell-cli exec 12 -- uptime              # 执行一条命令，退出码透传远端
 ashell-cli exec prod-web -- 'cd /srv/app && git pull'
-ashell-cli sessions
-ashell-cli disconnect <sid>
+ashell-cli sessions                       # 本令牌名下的会话
+ashell-cli disconnect <sid>               # 主动断开会话
 ```
+
+会话**默认复用**：同一台主机已有会话时直接复用连接（复用前先探活，连接已断自动重建），
+多轮命令不必每次重新 SSH 握手；会话 30 分钟空闲自动回收，每个令牌最多同时 16 条。
+`--fresh` 强制新建会话，`--close` 执行完立即断开（即用即断）。
 
 ### 作为 MCP 服务端
 

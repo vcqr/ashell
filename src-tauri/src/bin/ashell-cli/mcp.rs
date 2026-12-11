@@ -39,12 +39,14 @@ pub struct ListHostsTool {}
 
 #[mcp_tool(
     name = "connect",
-    description = "Open a session to a host and return a session id (sid) for exec. The host must be in the token's scope, and its SSH host key must already be trusted in AShell (first-time connections are rejected, never auto-trusted)."
+    description = "Open a session to a host and return a session id (sid) for exec. Reuses an existing live session for the same host when there is one (the connection is probed first and a dead one is rebuilt), so calling connect on every turn does not re-handshake SSH; set fresh=true to force a brand-new session. The host must be in the token's scope, and its SSH host key must already be trusted in AShell (first-time connections are rejected, never auto-trusted)."
 )]
 #[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
 pub struct ConnectTool {
     /// Host id (number) or exact host name.
     host: String,
+    /// Force a brand-new session instead of reusing an existing one for this host. Default: false.
+    fresh: Option<bool>,
 }
 
 #[mcp_tool(
@@ -153,7 +155,7 @@ impl AgentHandler {
         }
     }
 
-    async fn connect(&self, host: &str) -> CallToolResult {
+    async fn connect(&self, host: &str, fresh: bool) -> CallToolResult {
         let hosts = match call(
             &self.client,
             &self.opts,
@@ -176,7 +178,7 @@ impl AgentHandler {
             &self.opts,
             reqwest::Method::POST,
             "/api/agent/sessions",
-            Some(json!({ "host_id": host_id })),
+            Some(json!({ "host_id": host_id, "reuse": !fresh })),
         )
         .await
         {
@@ -263,7 +265,7 @@ impl ServerHandler for AgentHandler {
 
         let result = match tool {
             AgentTools::ListHostsTool(_) => self.list_hosts().await,
-            AgentTools::ConnectTool(t) => self.connect(&t.host).await,
+            AgentTools::ConnectTool(t) => self.connect(&t.host, t.fresh.unwrap_or(false)).await,
             AgentTools::ExecTool(t) => self.exec(&t.sid, &t.cmd, t.timeout_ms).await,
             AgentTools::DisconnectTool(t) => self.disconnect(&t.sid).await,
             AgentTools::ListSessionsTool(_) => self.list_sessions().await,
@@ -301,11 +303,13 @@ pub async fn serve(opts: Opts) -> anyhow::Result<()> {
         },
         instructions: Some(
             "Workflow: list_hosts → connect (returns a sid) → exec(sid, cmd) → disconnect when \
-             done. Only hosts inside the token's scope are visible; everything else fails with \
-             a forbidden error. exec runs one command per call in a fresh exec channel: the \
-             shell is not stateful, and there is no TTY (sudo needs -n or NOPASSWD). Dangerous \
-             commands (rm -rf, shutdown/reboot, raw block-device writes, …) are blocked unless \
-             the token explicitly allows them, and every command is audited."
+             done. connect reuses a live session for the same host (probed first, rebuilt if \
+             dead), so calling it on every turn is fine; pass fresh=true only when you really \
+             need a new connection. Only hosts inside the token's scope are visible; everything \
+             else fails with a forbidden error. exec runs one command per call in a fresh exec \
+             channel: the shell is not stateful, and there is no TTY (sudo needs -n or \
+             NOPASSWD). Dangerous commands (rm -rf, shutdown/reboot, raw block-device writes, …) \
+             are blocked unless the token explicitly allows them, and every command is audited."
                 .into(),
         ),
         meta: None,

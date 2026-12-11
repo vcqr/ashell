@@ -1075,6 +1075,22 @@ impl Session {
             .map_err(|e| AppError::Ssh(format!("open channel: {e}")))
     }
 
+    /// 复用会话前的连接探活：开一个通道立即关闭，确认 SSH 连接仍可用。
+    ///
+    /// 只验证连通性、**不执行任何命令**——避免把已断开的陈旧会话当成可用会话
+    /// 交给调用方，也避免用「重跑命令」这种有副作用的方式探测。带硬超时，
+    /// 对端无响应时快速失败。
+    pub async fn probe(&self) -> AppResult<()> {
+        const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+        tokio::time::timeout(PROBE_TIMEOUT, async {
+            let ch = self.channel_open_session().await?;
+            let _ = ch.close().await;
+            Ok::<(), AppError>(())
+        })
+        .await
+        .map_err(|_| AppError::Ssh(format!("session probe timed out after {PROBE_TIMEOUT:?}")))?
+    }
+
     /// 执行远程命令，返回完整 stdout/stderr/exit_status
     pub async fn execute(&self, command: &str) -> AppResult<CommandExecutedResult> {
         let mut ch = self.channel_open_session().await?;

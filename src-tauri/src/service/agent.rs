@@ -85,6 +85,56 @@ pub async fn take_owned(sid: &str, token_id: i64) -> Option<AgentSession> {
     map.remove(sid)
 }
 
+/// 查找某令牌在某主机上仍登记的会话（复用入口）。多条时取最新建的那条。
+pub async fn find_for_host(token_id: i64, host_id: i64) -> Option<(String, AgentSession)> {
+    let map = AGENT_SESSIONS.read().await;
+    map.iter()
+        .filter(|(_, s)| s.token_id == token_id && s.host_id == host_id)
+        .max_by_key(|(_, s)| s.created_at)
+        .map(|(sid, s)| (sid.clone(), s.clone()))
+}
+
+/// 丢弃单个会话：摘记录 → 按 owner 释放 SSH 连接 → 写审计。
+/// 用于复用前探活失败（连接已断）等场景；归属不匹配时静默无操作。
+pub async fn drop_session(pool: &DbPool, sid: &str, token_id: i64, reason: &str) {
+    let Some(s) = take_owned(sid, token_id).await else {
+        return;
+    };
+    ssh_svc::remove_owned(sid, s.owner).await;
+    log::info!("agent session {sid} dropped: {reason}");
+    if let Err(e) = write_audit(
+        pool,
+        AuditEntry {
+            token_id: Some(s.token_id),
+            token_name: Some(s.token_name.clone()),
+            host_id: Some(s.host_id),
+            host_name: Some(s.host_name.clone()),
+            sid: Some(sid.to_string()),
+            command: String::new(),
+            exit_status: None,
+            outcome: "dropped",
+            detail: Some(reason.to_string()),
+        },
+    )
+    .await
+    {
+        log::warn!("write audit for dropped session {sid} failed: {e}");
+    }
+}
+
+/// 每个令牌最多同时持有的会话数：复用是默认路径，但 `fresh` 强制新建或失控循环
+/// 仍可能堆连接，超出上限时丢弃最早建的会话。
+pub const MAX_SESSIONS_PER_TOKEN: usize = 16;
+
+/// 建连后收敛会话数：超出上限时丢弃该令牌最早建的会话（不影响刚建的那条）。
+pub async fn enforce_session_cap(pool: &DbPool, token_id: i64) {
+    let mut owned = list_for_token(token_id).await; // 已按创建时间倒序
+    while owned.len() > MAX_SESSIONS_PER_TOKEN {
+        let (sid, _) = owned.pop().expect("len > cap");
+        drop_session(pool, &sid, token_id, "session cap exceeded").await;
+    }
+}
+
 /// 丢弃某令牌名下的全部会话（令牌被撤销时调用）：
 /// 摘记录 → 按 owner 释放 SSH 会话。撤销后中间件已拒绝该令牌的新请求，
 /// 这里负责把已经建立的连接一并收掉，避免连接悬到空闲超时。
@@ -157,7 +207,7 @@ pub struct AuditEntry {
     pub sid: Option<String>,
     pub command: String,
     pub exit_status: Option<i64>,
-    /// `ok` / `denied` / `error` / `reaped`
+    /// `ok` / `denied` / `error` / `timeout` / `reaped` / `dropped`
     pub outcome: &'static str,
     pub detail: Option<String>,
 }
@@ -651,6 +701,72 @@ mod tests {
             .unwrap();
         assert_eq!(filtered.iter().map(|r| r.id).collect::<Vec<_>>(), [4, 3, 2]);
 
+        pool.close().await;
+    }
+
+    /// 复用入口：按（令牌, 主机）取最新会话；跨令牌/跨主机互不串；
+    /// 丢弃与上限收敛按归属生效
+    #[tokio::test]
+    async fn session_lookup_drop_and_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::models::init_pool(&dir.path().join("sessions.db"))
+            .await
+            .unwrap();
+
+        // 用独立 token id，避免与并行跑的其它测试共用全局会话表
+        const TOKEN_A: i64 = 900_001;
+        const TOKEN_B: i64 = 900_002;
+        const TOKEN_CAP: i64 = 900_003;
+
+        let mk = |token: i64, host: i64, offset_ms: u64| AgentSession {
+            token_id: token,
+            token_name: format!("t{token}"),
+            host_id: host,
+            host_name: format!("h{host}"),
+            owner: 0,
+            created_at: Instant::now() + Duration::from_millis(offset_ms),
+            last_used: Instant::now(),
+        };
+
+        register("sid-a".into(), mk(TOKEN_A, 1, 0)).await;
+        register("sid-b".into(), mk(TOKEN_A, 1, 10)).await; // 同主机更新的那条
+        register("sid-c".into(), mk(TOKEN_A, 2, 0)).await;
+        register("sid-d".into(), mk(TOKEN_B, 1, 0)).await;
+
+        // 同（令牌, 主机）多条时取最新建的
+        let (sid, _) = find_for_host(TOKEN_A, 1).await.expect("应命中");
+        assert_eq!(sid, "sid-b");
+        // 跨令牌不串
+        assert_eq!(
+            find_for_host(TOKEN_B, 1).await.map(|(s, _)| s),
+            Some("sid-d".into())
+        );
+        // 不存在的主机
+        assert!(find_for_host(TOKEN_A, 99).await.is_none());
+
+        // 丢弃：归属匹配才生效，且之后查不到
+        drop_session(&pool, "sid-b", TOKEN_A, "unit test").await;
+        assert!(find_for_host(TOKEN_A, 1).await.map(|(s, _)| s) == Some("sid-a".into()));
+        // 跨令牌丢弃无副作用
+        drop_session(&pool, "sid-d", TOKEN_A, "wrong owner").await;
+        assert!(find_for_host(TOKEN_B, 1).await.is_some());
+
+        // 上限收敛：超过 MAX_SESSIONS_PER_TOKEN 时丢弃最早建的
+        for i in 0..(MAX_SESSIONS_PER_TOKEN as u64 + 3) {
+            register(format!("cap-{i:02}"), mk(TOKEN_CAP, 100 + i as i64, i)).await;
+        }
+        enforce_session_cap(&pool, TOKEN_CAP).await;
+        let kept = list_for_token(TOKEN_CAP).await;
+        assert_eq!(kept.len(), MAX_SESSIONS_PER_TOKEN);
+        // 最早建的三条被丢
+        assert!(kept
+            .iter()
+            .all(|(sid, _)| !["cap-00", "cap-01", "cap-02"].contains(&sid.as_str())));
+
+        // 清理，避免污染并行测试
+        for token in [TOKEN_A, TOKEN_B, TOKEN_CAP] {
+            drop_token_sessions(token).await;
+        }
         pool.close().await;
     }
 }
