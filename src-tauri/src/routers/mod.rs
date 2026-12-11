@@ -7,7 +7,7 @@ use tower_http::trace::{DefaultOnRequest, DefaultOnResponse, MakeSpan, TraceLaye
 use tracing::Level;
 
 use crate::handlers;
-use crate::middleware::{auth_middleware, cors};
+use crate::middleware::{agent_auth_middleware, auth_middleware, cors};
 use crate::service::AppState;
 
 /// 请求日志 MakeSpan：
@@ -38,6 +38,9 @@ impl<B> MakeSpan<B> for RequestMakeSpan {
 
 /// 上传单文件最大 100GB（流式上传，不占内存）
 const UPLOAD_LIMIT: usize = 100 * 1024 * 1024 * 1024;
+
+/// Agent 接口请求体上限（命令文本，远小于上传通道）
+const AGENT_LIMIT: usize = 1024 * 1024;
 
 pub fn build_router(state: AppState) -> Router {
     // 健康检查（不鉴权）；附带版本号供 Web 端“关于”页替代 getVersion
@@ -314,6 +317,17 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/notify/test", post(handlers::notify::test_connection))
         // 微信远程（扫码登录 + 通知推送）
         .route("/api/weixin/status", get(handlers::weixin::get_status))
+        // Agent 令牌管理（管理员侧：全局 token + 操作密码）
+        .route(
+            "/api/agent-tokens",
+            get(handlers::agent_token::list).post(handlers::agent_token::create),
+        )
+        .route(
+            "/api/agent-tokens/{id}",
+            put(handlers::agent_token::update).delete(handlers::agent_token::revoke),
+        )
+        // Agent 操作审计
+        .route("/api/agent-audit", get(handlers::agent_token::audit))
         .route(
             "/api/weixin/login/start",
             post(handlers::weixin::login_start),
@@ -335,9 +349,33 @@ pub fn build_router(state: AppState) -> Router {
         .layer(RequestBodyLimitLayer::new(UPLOAD_LIMIT))
         .layer(axum_mw::from_fn_with_state(state.clone(), auth_middleware));
 
+    // Agent 侧接口：独立 Router + 独立鉴权（Agent 令牌），与全局 token 的 api
+    // Router 物理隔离——Agent 令牌拿不到 reveal / 备份 / 本地文件 / 微信等能力。
+    let agent = Router::new()
+        .route("/api/agent/hosts", get(handlers::agent::hosts))
+        .route(
+            "/api/agent/sessions",
+            get(handlers::agent::list_sessions).post(handlers::agent::create_session),
+        )
+        .route(
+            "/api/agent/sessions/{sid}",
+            axum::routing::delete(handlers::agent::close_session),
+        )
+        .route(
+            "/api/agent/sessions/{sid}/exec",
+            post(handlers::agent::exec),
+        )
+        .layer(DefaultBodyLimit::disable())
+        .layer(RequestBodyLimitLayer::new(AGENT_LIMIT))
+        .layer(axum_mw::from_fn_with_state(
+            state.clone(),
+            agent_auth_middleware,
+        ));
+
     Router::new()
         .merge(public)
         .merge(api)
+        .merge(agent)
         .layer(cors::cors_layer())
         .layer(
             TraceLayer::new_for_http()

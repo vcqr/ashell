@@ -444,6 +444,67 @@ async fn migrate(pool: &DbPool) -> AppResult<()> {
             .await?;
     }
 
+    // v18: Agent 访问令牌与审计日志。
+    // agent_tokens 只存令牌摘要（sha256 hex），明文仅创建时返回一次；
+    // scopes 为 JSON：{"groups":[id..],"hosts":[id..],"caps":["exec"],"allow_dangerous":false}。
+    // 两张表都不纳入备份（凭据与本机审计记录，跨设备恢复无意义）。
+    if current < 18 {
+        sqlx::query(
+            r#"
+            CREATE TABLE IF NOT EXISTS agent_tokens (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                name         TEXT NOT NULL,
+                prefix       TEXT NOT NULL,
+                token_hash   TEXT NOT NULL UNIQUE,
+                scopes       TEXT NOT NULL,
+                expires_at   TEXT,
+                last_used_at TEXT,
+                revoked_at   TEXT,
+                created_at   TEXT DEFAULT (datetime('now')),
+                updated_at   TEXT DEFAULT (datetime('now'))
+            );
+            "#,
+        )
+        .execute(pool)
+        .await?;
+
+        sqlx::query(
+            "CREATE INDEX IF NOT EXISTS idx_agent_tokens_hash ON agent_tokens(token_hash);",
+        )
+        .execute(pool)
+        .await?;
+
+        sqlx::query(
+            r#"
+            CREATE TABLE IF NOT EXISTS agent_audit_logs (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                token_id    INTEGER,
+                token_name  TEXT,
+                host_id     INTEGER,
+                host_name   TEXT,
+                sid         TEXT,
+                command     TEXT NOT NULL,
+                exit_status INTEGER,
+                outcome     TEXT NOT NULL,
+                detail      TEXT,
+                created_at  TEXT DEFAULT (datetime('now'))
+            );
+            "#,
+        )
+        .execute(pool)
+        .await?;
+
+        sqlx::query(
+            "CREATE INDEX IF NOT EXISTS idx_agent_audit_created ON agent_audit_logs(created_at);",
+        )
+        .execute(pool)
+        .await?;
+
+        sqlx::query("INSERT INTO schema_version (version) VALUES (18)")
+            .execute(pool)
+            .await?;
+    }
+
     Ok(())
 }
 
@@ -452,7 +513,7 @@ mod tests {
     use super::*;
     use sqlx::Row;
 
-    const LATEST_VERSION: i64 = 17;
+    const LATEST_VERSION: i64 = 18;
 
     async fn current_version(pool: &DbPool) -> i64 {
         sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM schema_version")
@@ -486,6 +547,8 @@ mod tests {
             "app_settings",
             "quick_phrases",
             "command_templates",
+            "agent_tokens",
+            "agent_audit_logs",
             "schema_version",
         ] {
             assert!(

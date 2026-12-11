@@ -171,7 +171,7 @@ pub struct HostUpdate {
 
 /// 字段存在时（无论 null 还是值）都包成 Some(Option<T>)；
 /// 配合 #[serde(default)]，缺省键走 Default 而不经过本函数
-mod double_option {
+pub(crate) mod double_option {
     use serde::{Deserialize, Deserializer};
 
     pub fn deserialize<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
@@ -358,6 +358,87 @@ pub struct KnownHost {
     pub fingerprint: String,
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
+}
+
+/// Agent 令牌的授权范围（存 agent_tokens.scopes 的 JSON）。
+///
+/// - `groups`：授权的目录 id，**含整棵子树**
+/// - `hosts`：单台主机白名单（`gid = 0` 的根目录主机只能走这里）
+/// - `caps`：能力位，第一版只有 `exec`
+/// - `allow_dangerous`：是否放行危险命令检测命中的命令（默认 false = 拦截）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AgentScopes {
+    #[serde(default)]
+    pub groups: Vec<i64>,
+    #[serde(default)]
+    pub hosts: Vec<i64>,
+    #[serde(default)]
+    pub caps: Vec<String>,
+    #[serde(default)]
+    pub allow_dangerous: bool,
+}
+
+impl AgentScopes {
+    pub fn allows_exec(&self) -> bool {
+        self.caps.iter().any(|c| c == "exec")
+    }
+}
+
+/// Agent 访问令牌（agent_tokens 表）。
+///
+/// `token_hash` 是 sha256 hex，接口出参隐藏；明文只在创建时返回一次。
+/// `scopes` 列是 [`AgentScopes`] 的 JSON 文本，出参时原样透出字符串，
+/// 由 service 层解析后用于范围判定。
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct AgentToken {
+    pub id: i64,
+    pub name: String,
+    /// 令牌前缀（仅展示用，便于在列表里认出是哪一枚）
+    pub prefix: String,
+    #[serde(skip_serializing)]
+    pub token_hash: String,
+    pub scopes: String,
+    pub expires_at: Option<String>,
+    pub last_used_at: Option<String>,
+    pub revoked_at: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+/// 创建 Agent 令牌的入参
+#[derive(Debug, Deserialize)]
+pub struct AgentTokenCreate {
+    pub name: String,
+    pub scopes: AgentScopes,
+    /// 过期时间（SQLite `datetime('now')` 同格式的 UTC 文本）；缺省 = 永不过期
+    pub expires_at: Option<String>,
+}
+
+/// 修改 Agent 令牌范围 / 过期时间的入参
+#[derive(Debug, Deserialize)]
+pub struct AgentTokenUpdate {
+    pub name: Option<String>,
+    pub scopes: Option<AgentScopes>,
+    /// 双层 Option：缺省 = 不修改，显式 null = 改为永不过期
+    #[serde(default, deserialize_with = "double_option::deserialize")]
+    pub expires_at: Option<Option<String>>,
+}
+
+/// Agent 操作审计记录（agent_audit_logs 表）
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct AgentAuditLog {
+    pub id: i64,
+    pub token_id: Option<i64>,
+    pub token_name: Option<String>,
+    pub host_id: Option<i64>,
+    pub host_name: Option<String>,
+    pub sid: Option<String>,
+    pub command: String,
+    pub exit_status: Option<i64>,
+    /// `ok` / `denied` / `error`
+    pub outcome: String,
+    pub detail: Option<String>,
+    pub created_at: Option<String>,
 }
 
 #[cfg(test)]

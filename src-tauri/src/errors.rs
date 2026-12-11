@@ -83,6 +83,10 @@ pub enum AppError {
     #[error("unauthorized")]
     Unauthorized,
 
+    /// 已认证但超出授权范围（Agent 令牌访问范围外的主机 / 命中危险命令拦截）
+    #[error("forbidden: {0}")]
+    Forbidden(String),
+
     #[error("conflict: {0}")]
     Conflict(String),
 
@@ -101,6 +105,7 @@ impl AppError {
             AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
             AppError::User(_) => StatusCode::BAD_REQUEST,
             AppError::Unauthorized => StatusCode::UNAUTHORIZED,
+            AppError::Forbidden(_) => StatusCode::FORBIDDEN,
             AppError::AuthFailed { .. } => StatusCode::UNAUTHORIZED,
             AppError::KeyPassphraseRequired { .. } => StatusCode::UNAUTHORIZED,
             AppError::KeyboardInteractiveRequired { .. } => StatusCode::UNAUTHORIZED,

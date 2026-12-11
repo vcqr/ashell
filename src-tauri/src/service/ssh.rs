@@ -228,6 +228,16 @@ pub struct CommandExecutedResult {
     pub exit_status: u32,
 }
 
+/// [`Session::execute_with_timeout`] 的结果：`exit_status` 为 None 表示超时前
+/// 没等到退出码（命令可能仍在远端运行）
+#[derive(Debug, Clone)]
+pub struct TimedExecResult {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_status: Option<u32>,
+    pub timed_out: bool,
+}
+
 /// execute 输出分别限量，避免远端异常进程把本机内存耗尽。
 const EXEC_STDOUT_LIMIT: usize = 4 * 1024 * 1024;
 const EXEC_STDERR_LIMIT: usize = 1024 * 1024;
@@ -1074,6 +1084,91 @@ impl Session {
             .map_err(|e| AppError::Ssh(format!("exec: {e}")))?;
 
         Self::read_channel_result(&mut ch).await
+    }
+
+    /// 带总超时的执行：Agent 接口用（`execute` 本身不设上限，命令挂死会永久占住调用）。
+    ///
+    /// `timed_out = true` 时输出可能不完整、退出码可能缺失，且**远端进程仍在运行**
+    /// ——exec 通道无法取消已启动的进程，调用方必须把该状态如实告知使用者，
+    /// 不能当作命令失败去重跑。
+    pub async fn execute_with_timeout(
+        &self,
+        command: &str,
+        timeout: Duration,
+    ) -> AppResult<TimedExecResult> {
+        let mut ch = self.channel_open_session().await?;
+
+        ch.exec(true, command)
+            .await
+            .map_err(|e| AppError::Ssh(format!("exec: {e}")))?;
+
+        let deadline = tokio::time::Instant::now() + timeout;
+        let mut acc = CommandResultAccumulator::default();
+        let mut eof_deadline: Option<tokio::time::Instant> = None;
+        let mut timed_out = false;
+
+        loop {
+            // EOF 后的宽限与总超时取先到者
+            let wait_until = match eof_deadline {
+                Some(d) => d.min(deadline),
+                None => deadline,
+            };
+            let next = match tokio::time::timeout_at(wait_until, ch.wait()).await {
+                Ok(next) => next,
+                Err(_) => {
+                    timed_out = tokio::time::Instant::now() >= deadline;
+                    break;
+                }
+            };
+            match next {
+                Some(ChannelMsg::Data { ref data }) => acc.push_stdout(data)?,
+                Some(ChannelMsg::ExtendedData { ref data, ext: 1 }) => acc.push_stderr(data)?,
+                Some(ChannelMsg::ExitStatus { exit_status }) => {
+                    acc.exit_status = Some(exit_status);
+                }
+                Some(ChannelMsg::ExitSignal {
+                    ref signal_name,
+                    ref error_message,
+                    ..
+                }) => {
+                    return Err(command_exit_signal_error(
+                        &format!("{signal_name:?}"),
+                        error_message,
+                    ));
+                }
+                Some(ChannelMsg::Eof) => {
+                    if !acc.saw_eof {
+                        acc.saw_eof = true;
+                        eof_deadline = Some(tokio::time::Instant::now() + EXEC_EOF_GRACE);
+                    }
+                }
+                Some(ChannelMsg::Close) => {
+                    acc.saw_close = true;
+                    break;
+                }
+                Some(_) => {}
+                None => break,
+            }
+        }
+
+        if timed_out {
+            // 显式关闭通道：直接丢 future 会让通道悬在连接上不释放
+            let _ = ch.close().await;
+            return Ok(TimedExecResult {
+                stdout: String::from_utf8_lossy(&acc.stdout).to_string(),
+                stderr: String::from_utf8_lossy(&acc.stderr).to_string(),
+                exit_status: acc.exit_status,
+                timed_out: true,
+            });
+        }
+
+        let finished = acc.finish()?;
+        Ok(TimedExecResult {
+            stdout: finished.stdout,
+            stderr: finished.stderr,
+            exit_status: Some(finished.exit_status),
+            timed_out: false,
+        })
     }
 
     /// 以提权身份执行命令：exec `sudo [-u user] -S -p '' <command>`，密码

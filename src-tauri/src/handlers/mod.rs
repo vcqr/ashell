@@ -1,3 +1,5 @@
+pub mod agent;
+pub mod agent_token;
 pub mod ai_provider;
 pub mod ai_sidecar;
 pub mod auth;
