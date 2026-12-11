@@ -120,7 +120,7 @@ pub async fn update(
     Ok(ApiResponse::ok(token))
 }
 
-/// `DELETE /api/agent-tokens/{id}` — 撤销令牌，并立即断开它名下的会话
+/// `POST /api/agent-tokens/{id}/revoke` — 撤销令牌，并立即断开它名下的会话
 pub async fn revoke(
     State(state): State<AppState>,
     Path(id): Path<i64>,
@@ -132,6 +132,21 @@ pub async fn revoke(
     agent_svc::drop_token_sessions(id).await;
 
     log::info!("agent token {id} revoked");
+    Ok(ApiResponse::ok(token))
+}
+
+/// `DELETE /api/agent-tokens/{id}` — 永久删除**已撤销**的令牌。
+///
+/// 不要求操作密码：令牌已失效，删除属清理操作；审计表保留 token_id/token_name
+/// 快照，痕迹仍在。未撤销的令牌后端直接 409，必须先撤销。
+pub async fn delete(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<Json<ApiResponse<AgentToken>>> {
+    let token = agent_token::delete(&state.db, id).await?;
+    agent_svc::drop_token_sessions(id).await;
+
+    log::info!("agent token {id} deleted");
     Ok(ApiResponse::ok(token))
 }
 

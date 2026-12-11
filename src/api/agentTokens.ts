@@ -79,11 +79,17 @@ export function updateAgentToken(
   })
 }
 
+/** 撤销令牌（软删除：请求立即失效，记录保留可再永久删除） */
 export function revokeAgentToken(id: number, opPassword: string): Promise<AgentToken> {
-  return request<AgentToken>(`/api/agent-tokens/${id}`, {
-    method: 'DELETE',
+  return request<AgentToken>(`/api/agent-tokens/${id}/revoke`, {
+    method: 'POST',
     json: { op_password: opPassword },
   })
+}
+
+/** 永久删除已撤销的令牌（审计快照保留） */
+export function deleteAgentToken(id: number): Promise<AgentToken> {
+  return request<AgentToken>(`/api/agent-tokens/${id}`, { method: 'DELETE' })
 }
 
 export function listAgentAudit(params?: {

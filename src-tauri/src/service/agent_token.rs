@@ -185,6 +185,24 @@ pub async fn revoke(pool: &DbPool, id: i64) -> AppResult<AgentToken> {
     get(pool, id).await
 }
 
+/// 永久删除令牌。**仅允许删除已撤销的**——未撤销的必须先走撤销流程，
+/// 不能一步跳过（撤销会断开其会话并明确告知用户后果）。
+///
+/// 审计表存的是 token_id / token_name 快照，删除令牌行不影响审计追溯。
+pub async fn delete(pool: &DbPool, id: i64) -> AppResult<AgentToken> {
+    let cur = get(pool, id).await?;
+    if cur.revoked_at.is_none() {
+        return Err(AppError::Conflict(
+            "token must be revoked before it can be deleted".into(),
+        ));
+    }
+    sqlx::query("DELETE FROM agent_tokens WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(cur)
+}
+
 /// 校验令牌：不存在 / 已撤销 / 已过期都返回 `None`（调用方一律回 401，
 /// 不向外区分原因，避免暴露令牌是否存在）。命中时顺带更新 `last_used_at`。
 pub async fn verify(pool: &DbPool, presented: &str) -> AppResult<Option<AgentToken>> {
@@ -329,5 +347,43 @@ mod tests {
         assert_eq!(s.hosts, vec![7]);
         assert!(s.allows_exec());
         assert!(s.allow_dangerous);
+    }
+
+    /// 删除门禁：未撤销的令牌拒绝删除；撤销后可删，行消失且令牌校验随之失效
+    #[tokio::test]
+    async fn delete_requires_revoked_and_removes_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::models::init_pool(&dir.path().join("tokens.db"))
+            .await
+            .unwrap();
+
+        let (token, plain) = create(
+            &pool,
+            AgentTokenCreate {
+                name: "t".into(),
+                scopes: AgentScopes {
+                    caps: vec!["exec".into()],
+                    ..Default::default()
+                },
+                expires_at: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(!plain.is_empty());
+
+        // 未撤销：删除被拒（409），令牌仍可校验
+        let err = delete(&pool, token.id).await.unwrap_err();
+        assert!(matches!(err, AppError::Conflict(_)));
+        assert!(verify(&pool, &plain).await.unwrap().is_some());
+
+        // 撤销后：删除成功，行消失，校验随之失效
+        revoke(&pool, token.id).await.unwrap();
+        let removed = delete(&pool, token.id).await.unwrap();
+        assert!(removed.revoked_at.is_some());
+        assert!(get(&pool, token.id).await.is_err());
+        assert!(verify(&pool, &plain).await.unwrap().is_none());
+
+        pool.close().await;
     }
 }

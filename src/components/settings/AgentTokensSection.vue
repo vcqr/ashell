@@ -19,6 +19,7 @@ import {
   listAgentTokens,
   listAgentAudit,
   revokeAgentToken,
+  deleteAgentToken,
   type AgentAuditLog,
   type AgentToken,
 } from "@/api/agentTokens"
@@ -158,6 +159,25 @@ function onRevoke(tok: AgentToken) {
   })
 }
 
+/** 永久删除已撤销的令牌：清理操作，不需要操作密码（审计快照仍在） */
+function onDelete(tok: AgentToken) {
+  dialog.warning({
+    title: t("settings.agentTokens.deleteTitle"),
+    content: t("settings.agentTokens.deleteConfirm", { name: tok.name }),
+    positiveText: t("common.delete"),
+    negativeText: t("common.cancel"),
+    onPositiveClick: async () => {
+      try {
+        await deleteAgentToken(tok.id)
+        message.success(t("settings.agentTokens.deleted"))
+        await refresh()
+      } catch (e) {
+        message.error(errMsg(e))
+      }
+    },
+  })
+}
+
 async function onVerified(password: string) {
   const tok = pendingRevoke.value
   pendingRevoke.value = null
@@ -292,22 +312,17 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
               </div>
             </div>
             <NSpace :size="4">
-              <NButton
-                size="tiny"
-                quaternary
-                :disabled="!!tok.revoked_at"
-                @click="onEdit(tok)"
-              >
-                {{ t("common.edit") }}
-              </NButton>
-              <NButton
-                size="tiny"
-                quaternary
-                type="error"
-                :disabled="!!tok.revoked_at"
-                @click="onRevoke(tok)"
-              >
-                {{ t("settings.agentTokens.revokeBtn") }}
+              <template v-if="!tok.revoked_at">
+                <NButton size="tiny" quaternary @click="onEdit(tok)">
+                  {{ t("common.edit") }}
+                </NButton>
+                <NButton size="tiny" quaternary type="error" @click="onRevoke(tok)">
+                  {{ t("settings.agentTokens.revokeBtn") }}
+                </NButton>
+              </template>
+              <!-- 已撤销：仅剩清理入口 -->
+              <NButton v-else size="tiny" quaternary type="error" @click="onDelete(tok)">
+                {{ t("common.delete") }}
               </NButton>
             </NSpace>
           </div>

@@ -324,7 +324,11 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/api/agent-tokens/{id}",
-            put(handlers::agent_token::update).delete(handlers::agent_token::revoke),
+            put(handlers::agent_token::update).delete(handlers::agent_token::delete),
+        )
+        .route(
+            "/api/agent-tokens/{id}/revoke",
+            post(handlers::agent_token::revoke),
         )
         // Agent 操作审计
         .route("/api/agent-audit", get(handlers::agent_token::audit))
