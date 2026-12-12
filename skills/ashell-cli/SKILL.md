@@ -14,10 +14,13 @@ AShell（桌面应用或 ashell-server）提供面向 AI Agent 的授权接口�
 
 ## 前提
 
-1. 凭据：`ashell-cli --global-token <令牌>` 或环境变量 `ASHELL_GLOBAL_TOKEN`。令牌在 AShell
-   「设置 → 安全 → 当前访问令牌 → 查看」获取（需操作密码），同一弹窗给出服务地址（桌面端端口
-   每次启动随机）。全局令牌只认参数 / 环境变量，不要去翻 `~/.ashell/web-token` 等文件找令牌。
-2. 目标主机的 SSH 主机密钥需已在 AShell 界面里信任（未信任时的表现见下方 409）。
+1. AShell 正在运行且 CLI 能访问其服务地址：桌面端、`ashell-server`，或
+   `ashell-cli serve --bind 127.0.0.1:8090`（headless：固定端口、令牌持久化，与桌面端共用
+   `~/.ashell` 数据目录，勿同时运行）。
+2. 凭据：`ashell-cli --global-token <令牌>` 或环境变量 `ASHELL_GLOBAL_TOKEN`。桌面端在
+   「设置 → 安全 → 当前访问令牌 → 查看」获取（需操作密码，同一弹窗给出服务地址——桌面端端口
+   每次启动随机）；服务器形态 / serve 用 `cat ~/.ashell/web-token`。CLI 本身不会自动读令牌文件。
+3. 目标主机的 SSH 主机密钥需已在 AShell 界面里信任（未信任时的表现见下方 409）。
 
 ## 命令速查
 

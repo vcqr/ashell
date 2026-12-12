@@ -281,6 +281,25 @@ start, while the server form keeps both fixed.
   `--allow-dangerous` to the CLI, or `allow_dangerous: true` over MCP. The lift covers that one command only;
   an agent token is governed by its own allow switch and cannot be lifted per request.
 
+### Headless: no desktop app needed
+
+`ashell-cli serve` starts the local AShell service headlessly (same entry as `ashell-server`):
+fixed port, persisted token. Together with the CLI it forms a complete loop — no desktop app required:
+
+```bash
+ashell-cli serve --bind 127.0.0.1:8090      # first run generates ~/.ashell/web-token and prints it
+
+export ASHELL_SERVER=http://127.0.0.1:8090
+export ASHELL_GLOBAL_TOKEN=$(cat ~/.ashell/web-token)
+ashell-cli hosts                             # every subcommand now hits this fixed address
+```
+
+- The data directory is shared with the desktop app (`~/.ashell/`): **do not run both at once**
+  (SQLite contention); give serve a separate `HOME` if you need them in parallel.
+- Headless environments (CI / containers): add `--force-key-file` to skip the OS keychain.
+- Agent tokens created in the desktop app work as-is (same database), or issue one via
+  `POST /api/agent-tokens` with the global token.
+
 ### Reusing an open terminal
 
 `exec` opens its own stateless channel. When you need **the shell that is on the user's screen** (already

@@ -280,6 +280,24 @@ export ASHELL_GLOBAL_TOKEN=<令牌>        # 或用环境变量
 - 危险命令护栏对全局令牌同样生效，需在调用时显式放行：CLI 加 `--allow-dangerous`，MCP 传
   `allow_dangerous: true`。放行只对当前这一条命令有效；Agent 令牌以令牌自身的放行开关为准，不接受按请求放行。
 
+### 无桌面端：headless 服务
+
+`ashell-cli serve` 直接以 headless 方式拉起本机 AShell 服务（与 `ashell-server` 同一入口）：
+固定端口、令牌持久化，配合 CLI 即成完整闭环，无需启动桌面端：
+
+```bash
+ashell-cli serve --bind 127.0.0.1:8090        # 首次生成 ~/.ashell/web-token 并打印，重启不变
+
+export ASHELL_SERVER=http://127.0.0.1:8090
+export ASHELL_GLOBAL_TOKEN=$(cat ~/.ashell/web-token)
+ashell-cli hosts                               # 之后所有子命令都连这个固定地址
+```
+
+- 数据目录与桌面版相同（`~/.ashell/`），**请勿与桌面端同时运行**（SQLite 争用）；
+  确需并行时给 serve 换一个 `HOME`（如 `HOME=~/.ashell-headless ashell-cli serve`）。
+- 无头环境（CI / 容器）加 `--force-key-file` 跳过 OS 钥匙串。
+- 提前在桌面端创建的 Agent 令牌直接可用（同一数据库），或用全局令牌经 `POST /api/agent-tokens` 签发。
+
 ### 复用已打开的终端
 
 `exec` 走的是自己开的无状态通道。需要**界面上那条 shell 本身**时（已经在某个目录、已经 `sudo -s`、

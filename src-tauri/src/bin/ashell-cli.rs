@@ -27,6 +27,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
+use ashell_lib::server::{self, ServerOptions};
 use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::{generate, Shell};
 use serde_json::{json, Value};
@@ -136,6 +137,27 @@ enum Command {
     /// 以 stdio 方式启动 MCP 服务端（由 AI Agent 客户端拉起，协议走标准输入输出）
     Mcp,
 
+    /// 以 headless 方式启动本机 AShell 服务（等价 ashell-server：固定端口 + 持久化令牌，
+    /// 无需桌面端）。数据目录与桌面版相同（~/.ashell），勿与桌面端同时运行
+    Serve {
+        /// 监听地址（环境变量 ASHELL_BIND）
+        #[arg(long, env = "ASHELL_BIND")]
+        bind: Option<String>,
+
+        /// 服务端访问令牌（即 ashell-server 的 --token；环境变量 ASHELL_WEB_TOKEN；
+        /// 缺省读 ~/.ashell/web-token，无则生成并打印）。区别于客户端的 --token（Agent 令牌）
+        #[arg(long, env = "ASHELL_WEB_TOKEN")]
+        web_token: Option<String>,
+
+        /// 跳过 OS 钥匙串，强制使用 ~/.ashell/secret.key 文件密钥（无头环境推荐）
+        #[arg(long)]
+        force_key_file: bool,
+
+        /// 前端 dist 目录（可选；托管后浏览器可直接打开 Web 版）
+        #[arg(long)]
+        dist: Option<PathBuf>,
+    },
+
     /// 输出 shell 补全脚本（重定向到对应补全目录，安装方法见 README）
     Completions {
         /// 目标 shell
@@ -168,6 +190,33 @@ fn main() {
         return;
     }
 
+    // serve：headless 拉起本机服务，不走客户端令牌解析，直接进 server 入口
+    if let Command::Serve {
+        bind,
+        web_token,
+        force_key_file,
+        dist,
+    } = &cli.command
+    {
+        init_serve_logging();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("failed to build tokio runtime");
+        let mut opts = ServerOptions::default();
+        if let Some(b) = bind {
+            opts.bind = b.clone();
+        }
+        opts.token = web_token.clone();
+        opts.dist = dist.clone();
+        opts.force_key_file = *force_key_file;
+        if let Err(e) = rt.block_on(server::run(opts)) {
+            eprintln!("ashell-cli: serve: fatal: {e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let opts = match build_opts(&cli) {
         Ok(o) => o,
         Err(e) => {
@@ -196,6 +245,20 @@ fn main() {
         }
     };
     std::process::exit(code);
+}
+
+/// serve 的日志初始化：与 ashell-server 相同（tracing 事件 + log 宏，均读 RUST_LOG）
+fn init_serve_logging() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_ansi(false)
+        .init();
+    env_logger::Builder::from_env(env_logger::Env::default().filter_or("RUST_LOG", "info"))
+        .write_style(env_logger::WriteStyle::Never)
+        .init();
 }
 
 fn build_opts(cli: &Cli) -> Result<Opts> {
@@ -352,6 +415,7 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
         }
         // main() 在构建运行时之前就处理了；此分支只为穷尽匹配
         Command::Completions { .. } => unreachable!("completions handled in main"),
+        Command::Serve { .. } => unreachable!("serve handled in main"),
     }
 }
 
