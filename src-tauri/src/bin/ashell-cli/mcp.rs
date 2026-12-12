@@ -84,7 +84,7 @@ pub struct ListSessions {}
 
 #[mcp_tool(
     name = "list_terminal_sessions",
-    description = "List the terminals the user currently has open in AShell that this token may reuse (sid, kind ssh/telnet/serial/local, host, completion signal). The global access token sees every open terminal, including local shells on the machine running AShell; an agent token only sees terminals of hosts inside its scope, never local ones. Prefer connect + exec for ordinary command execution; use a terminal only when you need the user's live shell (state it is already in, sudo already done)."
+    description = "List the terminals the user currently has open in AShell that this token may reuse (sid, kind ssh/telnet/serial/local, host, completion signal). The global access token sees every open terminal, including local shells on the machine running AShell; an agent token sees terminals of hosts inside its scope only when the token was created with allow_terminal enabled, never local ones. Prefer connect + exec for ordinary command execution; use a terminal only when you need the user's live shell (state it is already in, sudo already done)."
 )]
 #[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
 pub struct ListTerminalSessions {}
@@ -440,9 +440,11 @@ pub async fn serve(opts: Opts) -> anyhow::Result<()> {
              NOPASSWD). To reuse a terminal the user has open instead, call \
              list_terminal_sessions and then terminal_exec(sid, cmd): that shell is stateful \
              and visible to the user, so never send passwords or interactive/full-screen \
-             programs to it. Dangerous commands (rm -rf, shutdown/reboot, raw block-device \
-             writes, …) are blocked unless the token explicitly allows them (with the global \
-             access token, per call via allow_dangerous=true), and every command is audited."
+             programs to it. Terminal reuse is opt-in for agent tokens (allow_terminal when \
+             the token is created) and always available to the global access token. Dangerous \
+             commands (rm -rf, shutdown/reboot, raw block-device writes, …) are blocked unless \
+             the token explicitly allows them (with the global access token, per call via \
+             allow_dangerous=true), and every command is audited."
                 .into(),
         ),
         meta: None,

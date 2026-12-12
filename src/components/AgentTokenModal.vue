@@ -50,6 +50,7 @@ const form = reactive({
   groupIds: [] as number[],
   hostIds: [] as number[],
   allowDangerous: false,
+  allowTerminal: false,
   /** keep 仅用于编辑：保持原过期时间不变 */
   expiry: "never" as "keep" | "never" | "7" | "30" | "90",
   opPassword: "",
@@ -125,6 +126,7 @@ watch(
     form.groupIds = []
     form.hostIds = []
     form.allowDangerous = false
+    form.allowTerminal = false
     form.expiry = props.mode === "edit" ? "keep" : "never"
     form.opPassword = ""
 
@@ -135,10 +137,12 @@ watch(
           groups?: number[]
           hosts?: number[]
           allow_dangerous?: boolean
+          allow_terminal?: boolean
         }
         form.groupIds = scopes.groups ?? []
         form.hostIds = scopes.hosts ?? []
         form.allowDangerous = scopes.allow_dangerous === true
+        form.allowTerminal = scopes.allow_terminal === true
       } catch {
         // scopes 解析失败：保持空选择，由用户重新勾选
       }
@@ -181,6 +185,7 @@ async function submit() {
     hosts: form.hostIds,
     caps: ["exec"],
     allow_dangerous: form.allowDangerous,
+    allow_terminal: form.allowTerminal,
   }
   const expiresAt = computeExpiresAt()
 
@@ -278,6 +283,16 @@ async function submit() {
             style="margin-left: 10px; font-size: calc(12px * var(--ashell-ui-font-scale, 1))"
           >
             {{ t("settings.agentTokens.allowDangerousHint") }}
+          </NText>
+        </NFormItem>
+
+        <NFormItem :label="t('settings.agentTokens.allowTerminal')">
+          <NSwitch v-model:value="form.allowTerminal" />
+          <NText
+            depth="3"
+            style="margin-left: 10px; font-size: calc(12px * var(--ashell-ui-font-scale, 1))"
+          >
+            {{ t("settings.agentTokens.allowTerminalHint") }}
           </NText>
         </NFormItem>
 

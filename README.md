@@ -283,7 +283,7 @@ export ASHELL_GLOBAL_TOKEN=<令牌>        # 或用环境变量
   重启即失效，天然适合临时授权；服务器 / serve 形态的 `~/.ashell/web-token` 是持久化的长期凭据，
   不要当临时令牌发放。常态自动化请用 Agent 令牌（headless：`ashell-cli serve`）。
 - **可观测走 `terminal-exec`**：命令原样出现在你的屏幕上；`exec` 是静默通道，只有事后审计。
-  Agent 令牌同样能复用其授权范围内主机的已开终端。
+  Agent 令牌默认不能复用已开终端——创建令牌时需开启「允许终端复用」（默认关）；全局令牌始终可复用。
 
 ### 无桌面端：headless 服务
 
