@@ -39,6 +39,18 @@ impl Default for ServerOptions {
     }
 }
 
+/// 监听地址组装：host 默认 127.0.0.1、port 默认 8090；IPv6 字面量自动补方括号。
+/// `ashell-cli serve` 与 `ashell-server` 共用，保证两个入口参数语义一致
+pub fn compose_bind(host: Option<&str>, port: Option<u16>) -> String {
+    let host = host.unwrap_or("127.0.0.1");
+    let port = port.unwrap_or(8090);
+    if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
 /// 运行 Web 服务器（阻塞直到 Ctrl+C / SIGTERM）。
 pub async fn run(opts: ServerOptions) -> anyhow::Result<()> {
     if opts.force_key_file {

@@ -286,7 +286,7 @@ export ASHELL_GLOBAL_TOKEN=<令牌>        # 或用环境变量
 固定端口、令牌持久化，配合 CLI 即成完整闭环，无需启动桌面端：
 
 ```bash
-ashell-cli serve --bind 127.0.0.1:8090        # 首次生成 ~/.ashell/web-token 并打印，重启不变
+ashell-cli serve --port 8090                  # 也可 --host 0.0.0.0 对外暴露；首次生成 ~/.ashell/web-token 并打印，重启不变
 
 export ASHELL_SERVER=http://127.0.0.1:8090
 export ASHELL_GLOBAL_TOKEN=$(cat ~/.ashell/web-token)

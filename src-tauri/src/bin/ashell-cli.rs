@@ -140,7 +140,16 @@ enum Command {
     /// 以 headless 方式启动本机 AShell 服务（等价 ashell-server：固定端口 + 持久化令牌，
     /// 无需桌面端）。数据目录与桌面版相同（~/.ashell），勿与桌面端同时运行
     Serve {
-        /// 监听地址（环境变量 ASHELL_BIND）
+        /// 监听主机 / IP（默认 127.0.0.1；IPv6 字面量自动加方括号）。
+        /// 与 --bind 同时给出时以 --bind 为准
+        #[arg(long)]
+        host: Option<String>,
+
+        /// 监听端口（默认 8090）
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..=65535))]
+        port: Option<u16>,
+
+        /// 完整监听地址 host:port 或 [IPv6]:port（环境变量 ASHELL_BIND；优先于 --host/--port）
         #[arg(long, env = "ASHELL_BIND")]
         bind: Option<String>,
 
@@ -193,6 +202,8 @@ fn main() {
     // serve：headless 拉起本机服务，不走客户端令牌解析，直接进 server 入口
     if let Command::Serve {
         bind,
+        host,
+        port,
         web_token,
         force_key_file,
         dist,
@@ -206,6 +217,8 @@ fn main() {
         let mut opts = ServerOptions::default();
         if let Some(b) = bind {
             opts.bind = b.clone();
+        } else {
+            opts.bind = server::compose_bind(host.as_deref(), *port);
         }
         opts.token = web_token.clone();
         opts.dist = dist.clone();

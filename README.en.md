@@ -287,7 +287,7 @@ start, while the server form keeps both fixed.
 fixed port, persisted token. Together with the CLI it forms a complete loop — no desktop app required:
 
 ```bash
-ashell-cli serve --bind 127.0.0.1:8090      # first run generates ~/.ashell/web-token and prints it
+ashell-cli serve --port 8090                # or --host 0.0.0.0 to expose; first run generates ~/.ashell/web-token and prints it
 
 export ASHELL_SERVER=http://127.0.0.1:8090
 export ASHELL_GLOBAL_TOKEN=$(cat ~/.ashell/web-token)
