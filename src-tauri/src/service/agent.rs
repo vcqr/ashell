@@ -109,6 +109,7 @@ pub async fn drop_session(pool: &DbPool, sid: &str, token_id: i64, reason: &str)
             token_name: Some(s.token_name.clone()),
             host_id: Some(s.host_id),
             host_name: Some(s.host_name.clone()),
+            host_addr: None,
             sid: Some(sid.to_string()),
             command: String::new(),
             exit_status: None,
@@ -182,6 +183,7 @@ pub async fn reap_idle(pool: &DbPool) {
                 token_name: Some(s.token_name.clone()),
                 host_id: Some(s.host_id),
                 host_name: Some(s.host_name.clone()),
+                host_addr: None,
                 sid: Some(sid.clone()),
                 command: String::new(),
                 exit_status: None,
@@ -204,6 +206,8 @@ pub struct AuditEntry {
     pub token_name: Option<String>,
     pub host_id: Option<i64>,
     pub host_name: Option<String>,
+    /// 写入时快照的主机地址；仅 handler 侧能拿到 Host 记录时才有值
+    pub host_addr: Option<String>,
     pub sid: Option<String>,
     pub command: String,
     pub exit_status: Option<i64>,
@@ -227,13 +231,14 @@ pub async fn write_audit(pool: &DbPool, entry: AuditEntry) -> AppResult<()> {
 
     sqlx::query(
         "INSERT INTO agent_audit_logs \
-         (token_id, token_name, host_id, host_name, sid, command, exit_status, outcome, detail) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         (token_id, token_name, host_id, host_name, host_addr, sid, command, exit_status, outcome, detail) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(entry.token_id)
     .bind(&entry.token_name)
     .bind(entry.host_id)
     .bind(&entry.host_name)
+    .bind(&entry.host_addr)
     .bind(&entry.sid)
     .bind(&command)
     .bind(entry.exit_status)
@@ -666,6 +671,7 @@ mod tests {
                     token_name: Some(format!("t{i}")),
                     host_id: None,
                     host_name: None,
+                    host_addr: None,
                     sid: None,
                     command: format!("cmd-{i}"),
                     exit_status: None,

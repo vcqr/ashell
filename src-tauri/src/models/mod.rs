@@ -436,6 +436,8 @@ pub struct AgentAuditLog {
     pub token_name: Option<String>,
     pub host_id: Option<i64>,
     pub host_name: Option<String>,
+    /// 写入时快照的主机地址（addr[:port] 由列表数据决定；旧行为 NULL）
+    pub host_addr: Option<String>,
     pub sid: Option<String>,
     pub command: String,
     pub exit_status: Option<i64>,

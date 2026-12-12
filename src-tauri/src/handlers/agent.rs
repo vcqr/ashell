@@ -736,6 +736,7 @@ async fn audit(
         token_name: Some(principal.token_name.clone()),
         host_id: host.map(|h| h.id),
         host_name: host.map(|h| h.name.clone()),
+        host_addr: host.map(|h| h.addr.clone()),
         sid: sid.map(str::to_string),
         command,
         exit_status,

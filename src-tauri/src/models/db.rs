@@ -505,6 +505,18 @@ async fn migrate(pool: &DbPool) -> AppResult<()> {
             .await?;
     }
 
+    // v19: agent_audit_logs 增加主机地址快照列。审计是证据记录，主机之后可能被
+    // 改名 / 删除，地址必须在写入时定格（旧行该列为 NULL，保持原样不回填）
+    if current < 19 {
+        sqlx::query("ALTER TABLE agent_audit_logs ADD COLUMN host_addr TEXT")
+            .execute(pool)
+            .await?;
+
+        sqlx::query("INSERT INTO schema_version (version) VALUES (19)")
+            .execute(pool)
+            .await?;
+    }
+
     Ok(())
 }
 
@@ -513,7 +525,7 @@ mod tests {
     use super::*;
     use sqlx::Row;
 
-    const LATEST_VERSION: i64 = 18;
+    const LATEST_VERSION: i64 = 19;
 
     async fn current_version(pool: &DbPool) -> i64 {
         sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM schema_version")

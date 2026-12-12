@@ -357,6 +357,11 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
             <NTag size="tiny" :type="outcomeType(row.outcome)">{{ row.outcome }}</NTag>
             <span class="agent-audit-token">{{ row.token_name ?? "-" }}</span>
             <span class="agent-audit-host">{{ row.host_name ?? "-" }}</span>
+            <span
+              v-if="row.host_addr"
+              class="agent-audit-addr"
+              :title="row.host_addr"
+            >{{ row.host_addr }}</span>
             <code class="agent-audit-cmd" :title="row.command">{{ row.command }}</code>
             <span class="agent-audit-exit">
               {{ row.exit_status === null ? "" : `exit ${row.exit_status}` }}
@@ -507,6 +512,17 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.agent-audit-addr {
+  flex: 0 0 auto;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--ashell-mono, monospace);
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
+  color: var(--ashell-text-muted, #98a2b3);
 }
 
 .agent-audit-cmd {

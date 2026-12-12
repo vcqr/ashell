@@ -40,6 +40,7 @@ export interface AgentAuditLog {
   token_name: string | null
   host_id: number | null
   host_name: string | null
+  host_addr: string | null
   sid: string | null
   command: string
   exit_status: number | null
