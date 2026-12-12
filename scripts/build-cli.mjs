@@ -47,6 +47,10 @@ const cargoArgs = [
   "server",
   "--target",
   target,
+  // 独立 target 目录：server 特性组合与桌面构建共用 target 会互相覆写产物，
+  // 造成桌面链接 LNK1181（CI beta 构建实测复现）
+  "--target-dir",
+  "target-cli",
 ];
 
 console.log(`${tag} cargo ${cargoArgs.join(" ")}`);
@@ -61,7 +65,7 @@ if (res.status !== 0) {
 }
 
 const ext = target.includes("windows") ? ".exe" : "";
-const built = path.join(root, "src-tauri", "target", target, "release", `ashell-cli${ext}`);
+const built = path.join(root, "src-tauri", "target-cli", target, "release", `ashell-cli${ext}`);
 if (!fs.existsSync(built)) {
   console.error(`${tag} 未找到产物：${built}`);
   process.exit(1);

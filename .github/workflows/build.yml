@@ -144,8 +144,10 @@ jobs:
         if: startsWith(matrix.platform, 'ubuntu') || startsWith(matrix.platform, 'macos') || startsWith(matrix.platform, 'windows')
         shell: bash
         working-directory: src-tauri
+        # 独立 target 目录：CLI 走 server 特性组合，与桌面构建共用 target 会互相
+        # 覆写产物与指纹缓存，导致桌面链接 LNK1181（beta 构建实测三轮复现）
         run: |
-          cargo build --release --bin ashell-cli --no-default-features --features server --target ${{ matrix.target }}
+          cargo build --release --bin ashell-cli --no-default-features --features server --target ${{ matrix.target }} --target-dir target-cli
 
       # Windows 便携版（免安装压缩包）：主程序 + AI sidecar + ConPTY，
       # 与 NSIS 安装包同一批构建产物；WebView2 运行时依赖系统自带的 Evergreen
@@ -196,7 +198,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bin="src-tauri/target/${{ matrix.target }}/release/ashell-cli"
+          bin="src-tauri/target-cli/${{ matrix.target }}/release/ashell-cli"
           [[ -f "$bin" ]] || { echo "ashell-cli not found: $bin"; exit 1; }
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           case "${{ matrix.target }}" in
@@ -224,7 +226,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $bin = "src-tauri/target/${{ matrix.target }}/release/ashell-cli.exe"
+          $bin = "src-tauri/target-cli/${{ matrix.target }}/release/ashell-cli.exe"
           if (-not (Test-Path $bin)) { throw "ashell-cli.exe not found: $bin" }
           $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           $arch = if ("${{ matrix.target }}".StartsWith("x86_64")) { "x64" } else { "arm64" }
