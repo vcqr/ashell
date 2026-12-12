@@ -1,9 +1,9 @@
 /**
  * 构建 ashell-cli 并放进 src-tauri/binaries/ashell-cli-<triple>[.exe]。
  *
- * 背景：tauri 的 bundle.externalBin 按「<name>-<target triple>」查找 sidecar，
- * 且 tauri-build 在 build.rs 里校验这些文件存在——缺失时任何带 desktop feature
- * 的 cargo 命令（tauri dev/build、cargo test、clippy）都会直接失败。
+ * 说明：桌面安装包已不再随带 ashell-cli（避免重复打包 server 栈导致体积膨胀；
+ * 获取渠道为 Release 独立压缩包 / Docker 镜像 / cargo install，见 README）。
+ * 本脚本仅作开发期便捷构建入口，产物同时落在 target/<target>/release/ 下。
  *
  * 用法：
  *   node scripts/build-cli.mjs                      # 本机 host 三元组

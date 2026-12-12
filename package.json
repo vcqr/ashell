@@ -12,7 +12,6 @@
     "tauri": "tauri",
     "sidecar:build": "cd sidecar-ai && npm run build",
     "cli:build": "node scripts/build-cli.mjs",
-    "cli:guard": "node scripts/cli-guard.mjs",
     "sign:mac": "node scripts/sign-macos.mjs",
     "prepare": "husky"
   },

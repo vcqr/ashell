@@ -125,9 +125,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # beforeBuildCommand 里的 npm run cli:build 拿不到 tauri-action 传的
-          # --target，由这里注入，保证 sidecar 产物三元组与打包目标一致
-          ASHELL_CLI_TARGET: ${{ matrix.target }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: "${{ github.ref_name }}"
@@ -136,7 +133,15 @@ jobs:
           prerelease: false
           args: ${{ matrix.args }}
 
-      # Windows 便携版（免安装压缩包）：主程序 + AI sidecar + ashell-cli + ConPTY，
+      # ashell-cli 不随桌面安装包/便携包分发（体积考虑），独立压缩包单独编译：
+      # 原 beforeBuildCommand 的 npm run cli:build 已移除，这里显式构建一次
+      - name: build ashell-cli (standalone archive)
+        if: startsWith(matrix.platform, 'ubuntu') || startsWith(matrix.platform, 'macos') || startsWith(matrix.platform, 'windows')
+        shell: bash
+        run: |
+          cargo build --release --bin ashell-cli --no-default-features --features server --target ${{ matrix.target }}
+
+      # Windows 便携版（免安装压缩包）：主程序 + AI sidecar + ConPTY，
       # 与 NSIS 安装包同一批构建产物；WebView2 运行时依赖系统自带的 Evergreen
       # （Win11 内置，Win10 缺失时需手动装），安装包会自动补装而便携包不会。
       # Linux 便携等价物是 AppImage（当前未启用），macOS 用 .app/DMG 即可。
@@ -152,7 +157,7 @@ jobs:
           $zip = "AShell_${version}_windows_${arch}_portable.zip"
           $stage = "portable-staging/AShell"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item "$dir\ashell.exe", "$dir\app-ai.exe", "$dir\ashell-cli.exe", "$dir\OpenConsole.exe", "$dir\conpty.dll" -Destination $stage
+          Copy-Item "$dir\ashell.exe", "$dir\app-ai.exe", "$dir\OpenConsole.exe", "$dir\conpty.dll" -Destination $stage
           if ($arch -eq "x64") {
             # winpty 回退后端（老系统本地终端）随包；ARM64 无 winpty 上游
             # 二进制，构建不含也不需要这两个文件

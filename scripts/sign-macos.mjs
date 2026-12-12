@@ -6,7 +6,7 @@
  * sidecar 为 a.out）。每次重新构建标识都变，旧授权记录随之失效，系统又因 bundle id
  * 已有记录不再弹窗——最终出现「设置里已允许、连接仍被拒」的死锁。
  *
- * 行为：把主程序 ashell、ashell-server 与随包 sidecar（app-ai / ashell-cli）以 adhoc
+ * 行为：把主程序 ashell、ashell-server 与随包 sidecar（app-ai）以 adhoc
  * 签名钉死为标识 com.vcqr.ashell（与 tauri.conf.json 的 identifier 一致，复用同一条放行记录）。
  * 标识已正确的二进制直接跳过，幂等可重复执行；非 macOS 平台直接放行。
  *
@@ -66,8 +66,8 @@ function candidates() {
 
   const binariesDir = path.join(root, "src-tauri", "binaries");
   for (const name of fs.existsSync(binariesDir) ? fs.readdirSync(binariesDir) : []) {
-    // app-ai（AI sidecar）与 ashell-cli（Agent 命令行 / MCP 服务端）都随包分发
-    if (name.startsWith("app-ai") || name.startsWith("ashell-cli")) {
+    // app-ai（AI sidecar）随包分发；ashell-cli 已不随安装包（独立渠道分发）
+    if (name.startsWith("app-ai")) {
       list.push(path.join(binariesDir, name));
     }
   }

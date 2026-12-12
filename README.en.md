@@ -207,8 +207,10 @@ command is audited, and tokens can expire and be revoked.
 
 ### Getting ashell-cli
 
-- **Bundled with the desktop app**: next to the main executable (macOS: `AShell.app/Contents/MacOS/ashell-cli`; Windows / Linux: alongside `ashell`)
-- **Standalone release archive**: `ashell-cli_<version>_<os>_<arch>.tar.gz` / `.zip` (binary + short readme)
+> The desktop installer does not bundle ashell-cli (to avoid shipping the same server stack twice and
+> inflating the package size). Get it through the channels below.
+
+- **Standalone release archive**: `ashell-cli_<version>_<os>_<arch>.tar.gz` / `.zip` (binary + README + SKILL.md)
 - **Docker image**: already installed at `/usr/local/bin/ashell-cli`
 - **From source**:
 
