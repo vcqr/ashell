@@ -26,6 +26,9 @@ env:
 
 jobs:
   build:
+    # beta/rc 等预发布 tag 不发布镜像：docker/metadata-action 会给预发布 tag 也打上
+    # 0.12.0 / 0.12 这类部分标签， beta 位会提前占用稳定版本号
+    if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read

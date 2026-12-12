@@ -195,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "ashell"
-version = "0.11.0"
+version = "0.12.0-beta.1"
 dependencies = [
  "aes-gcm",
  "anyhow",

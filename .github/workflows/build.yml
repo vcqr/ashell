@@ -130,7 +130,9 @@ jobs:
           releaseName: "${{ github.ref_name }}"
           releaseBody: ${{ steps.release_notes.outputs.body || 'See assets to download and install.' }}
           releaseDraft: false
-          prerelease: false
+          # beta/rc 等预发布 tag（含连字符）→ release 标记 prerelease：
+          # GitHub 的 /releases/latest/ 排除预发布版本，稳定用户的自动更新不会被引到 beta
+          prerelease: ${{ contains(github.ref_name, '-') }}
           args: ${{ matrix.args }}
 
       # ashell-cli 不随桌面安装包/便携包分发（体积考虑），独立压缩包单独编译：
