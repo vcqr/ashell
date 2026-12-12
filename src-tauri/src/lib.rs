@@ -236,7 +236,7 @@ async fn start_api_server() -> anyhow::Result<ApiInfo> {
 /// - 双击 / 资源管理器启动：无父控制台，AttachConsole 失败 → 保持静默，
 ///   不闪临时黑窗（不用 AllocConsole）。
 /// 必须在日志初始化（stderr 句柄首次解析）之前调用。
-#[cfg(windows)]
+#[cfg(all(windows, feature = "desktop"))]
 fn reattach_console_for_logging() {
     use windows_sys::Win32::Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{
