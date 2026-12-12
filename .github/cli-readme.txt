@@ -80,3 +80,5 @@ connect 同样默认复用该主机已有会话（探活后复用），传 fresh
   - rm -rf、关机重启、写块设备等高危命令默认被服务端拦截。全局访问令牌需在调用时
     显式放行（--allow-dangerous / allow_dangerous: true），只对当前这一条命令有效。
   - Agent 令牌明文只在创建时显示一次，请妥善保存。
+  - 全局令牌定位是临时协作：桌面形态重启即失效；服务器 / serve 形态的 web-token 是长期凭据，
+    不要当临时令牌发放。需要可观测让 agent 走 terminal-exec（屏幕可见）；exec 是静默通道。

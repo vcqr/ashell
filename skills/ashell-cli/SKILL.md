@@ -19,7 +19,8 @@ AShell（桌面应用或 ashell-server）提供面向 AI Agent 的授权接口�
    `~/.ashell` 数据目录，勿同时运行）。
 2. 凭据：`ashell-cli --global-token <令牌>` 或环境变量 `ASHELL_GLOBAL_TOKEN`。桌面端在
    「设置 → 安全 → 当前访问令牌 → 查看」获取（需操作密码，同一弹窗给出服务地址——桌面端端口
-   每次启动随机）；服务器形态 / serve 用 `cat ~/.ashell/web-token`。CLI 本身不会自动读令牌文件。
+   每次启动随机，重启即失效，适合临时授权）；服务器形态 / serve 用 `cat ~/.ashell/web-token`
+   （**长期凭据**，按正式凭据管理，不要当临时令牌发放）。CLI 本身不会自动读令牌文件。
 3. 目标主机的 SSH 主机密钥需已在 AShell 界面里信任（未信任时的表现见下方 409）。
 
 ## 命令速查
@@ -46,6 +47,8 @@ ashell-cli --json exec 12 -- df -h      # 机器可读输出（含 sid / reused 
   TTY，命令原样出现在用户屏幕上。绝不注入密码或确认输入，绝不跑全屏 / 交互程序（vim、top、
   less、tail -f）。`hooked`（bash / zsh 的 SSH 终端）退出码可信；`none`（本地 / Telnet /
   串口 / csh·fish）时 `exit_code` 为 null，按输出判断结果。
+- **可观测性只属于 `terminal-exec`**：`exec` 是静默通道——输出只回给调用方，用户屏幕上看不到，
+  事后只能查操作审计。需要用户亲眼确认操作过程时，明确选择 terminal-exec 而不是 exec。
 
 ## 退出码与错误处理
 

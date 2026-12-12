@@ -279,6 +279,11 @@ export ASHELL_GLOBAL_TOKEN=<令牌>        # 或用环境变量
   `~/.ashell/cli-token`（仅 Agent 令牌）。两个命令行参数互斥；全局令牌只认参数，CLI 不会去读本机的令牌文件。
 - 危险命令护栏对全局令牌同样生效，需在调用时显式放行：CLI 加 `--allow-dangerous`，MCP 传
   `allow_dangerous: true`。放行只对当前这一条命令有效；Agent 令牌以令牌自身的放行开关为准，不接受按请求放行。
+- **定位**：全局令牌适合临时交给 agent 做需要可观测的协作——桌面形态的令牌每次启动重新生成，
+  重启即失效，天然适合临时授权；服务器 / serve 形态的 `~/.ashell/web-token` 是持久化的长期凭据，
+  不要当临时令牌发放。常态自动化请用 Agent 令牌（headless：`ashell-cli serve`）。
+- **可观测走 `terminal-exec`**：命令原样出现在你的屏幕上；`exec` 是静默通道，只有事后审计。
+  Agent 令牌同样能复用其授权范围内主机的已开终端。
 
 ### 无桌面端：headless 服务
 

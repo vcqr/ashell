@@ -280,6 +280,12 @@ start, while the server form keeps both fixed.
 - The dangerous-command guard applies to the global token as well and must be lifted per call: pass
   `--allow-dangerous` to the CLI, or `allow_dangerous: true` over MCP. The lift covers that one command only;
   an agent token is governed by its own allow switch and cannot be lifted per request.
+- **Positioning**: the global token is for temporary collaboration with an agent — in the desktop app
+  it is regenerated on every start, so handing it out temporarily is safe by design. The
+  `~/.ashell/web-token` of the server / serve form is a persisted long-lived credential; never hand it
+  out as a temporary token. For unattended automation, prefer an agent token (headless: `ashell-cli serve`).
+- **Observability lives in `terminal-exec`**: commands appear on your screen; `exec` is a silent channel
+  with only post-hoc audit. An agent token can also reuse open terminals of hosts inside its scope.
 
 ### Headless: no desktop app needed
 
