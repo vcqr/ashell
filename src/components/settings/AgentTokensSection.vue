@@ -18,6 +18,7 @@ import { useHostStore } from "@/stores/hosts"
 import {
   listAgentTokens,
   listAgentAudit,
+  clearAgentAudit,
   revokeAgentToken,
   deleteAgentToken,
   type AgentAuditLog,
@@ -45,6 +46,8 @@ const secret = ref("")
 
 // 撤销：二次确认 → 操作密码校验
 const pendingRevoke = ref<AgentToken | null>(null)
+/** 清空审计：同样走「确认 → 操作密码」两道门 */
+const pendingClear = ref(false)
 const verifyShow = ref(false)
 
 const audit = ref<AgentAuditLog[]>([])
@@ -178,7 +181,32 @@ function onDelete(tok: AgentToken) {
   })
 }
 
+function onClearAudit() {
+  if (audit.value.length === 0) return
+  dialog.warning({
+    title: t("settings.agentTokens.auditClearTitle"),
+    content: t("settings.agentTokens.auditClearConfirm"),
+    positiveText: t("settings.agentTokens.auditClearBtn"),
+    negativeText: t("common.cancel"),
+    onPositiveClick: () => {
+      pendingClear.value = true
+      verifyShow.value = true
+    },
+  })
+}
+
 async function onVerified(password: string) {
+  if (pendingClear.value) {
+    pendingClear.value = false
+    try {
+      const r = await clearAgentAudit(password)
+      message.success(t("settings.agentTokens.auditCleared", { count: r.cleared }))
+      await refreshAudit()
+    } catch (e) {
+      message.error(errMsg(e))
+    }
+    return
+  }
   const tok = pendingRevoke.value
   pendingRevoke.value = null
   if (!tok) return
@@ -345,6 +373,15 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
           />
           <NButton size="small" quaternary :loading="auditLoading" @click="refreshAudit">
             {{ t("common.refresh") }}
+          </NButton>
+          <NButton
+            size="small"
+            quaternary
+            type="error"
+            :disabled="audit.length === 0"
+            @click="onClearAudit"
+          >
+            {{ t("settings.agentTokens.auditClear") }}
           </NButton>
         </div>
 

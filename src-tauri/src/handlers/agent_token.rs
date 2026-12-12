@@ -150,6 +150,26 @@ pub async fn delete(
     Ok(ApiResponse::ok(token))
 }
 
+/// `DELETE /api/agent-audit` — 一键清空全部审计记录（操作密码门禁）。
+///
+/// 清空动作本身不再写审计（表已空，无处可记），以服务端日志留痕；
+/// 未设置操作密码时提示先到「安全」中设置。
+#[derive(Debug, Serialize)]
+pub struct ClearAuditResp {
+    pub cleared: u64,
+}
+
+pub async fn clear_audit(
+    State(state): State<AppState>,
+    Json(req): Json<OpPasswordReq>,
+) -> AppResult<Json<ApiResponse<ClearAuditResp>>> {
+    require_op_password(&state, &req.op_password).await?;
+
+    let cleared = agent_svc::clear_audit(&state.db).await?;
+    log::info!("agent audit cleared: {cleared} rows removed via operation password");
+    Ok(ApiResponse::ok(ClearAuditResp { cleared }))
+}
+
 /// `GET /api/agent-audit?token_id=&limit=` — 查询审计记录
 pub async fn audit(
     State(state): State<AppState>,

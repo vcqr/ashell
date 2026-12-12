@@ -522,6 +522,11 @@ export default {
     auditEmpty: "暂无记录",
     auditHint: "记录每次建连、执行与拦截（保留 90 天 / 最多 1 万条）。",
     auditAllTokens: "全部令牌",
+    auditClear: "清空",
+    auditClearTitle: "清空操作审计",
+    auditClearConfirm: "将删除全部审计记录（含所有令牌的操作痕迹），此操作不可恢复。确定继续？",
+    auditClearBtn: "清空审计",
+    auditCleared: "已清空 {count} 条审计记录",
     auditLoadMore: "加载更多",
   },
   about: {

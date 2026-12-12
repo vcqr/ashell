@@ -278,6 +278,18 @@ pub async fn prune_audit(pool: &DbPool) -> AppResult<()> {
 /// `token_id` 缺省 = 全部令牌；`before_id` 缺省 = 第一页，传上一页最小 id 即
 /// 取更早的一页——审计表上限 1 万条，keyset 与前端「加载更多」语义天然对齐，
 /// 且深翻不会像 OFFSET 一样越翻越慢。
+/// 一键清空全部审计记录，返回删除的行数。
+///
+/// 清空动作本身不再写审计（表已空，无处可记），以服务端日志留痕；仅管理员
+/// 侧调用，且 handler 强制操作密码。
+pub async fn clear_audit(pool: &DbPool) -> AppResult<u64> {
+    let cleared = sqlx::query("DELETE FROM agent_audit_logs")
+        .execute(pool)
+        .await?
+        .rows_affected();
+    Ok(cleared)
+}
+
 pub async fn list_audit(
     pool: &DbPool,
     token_id: Option<i64>,

@@ -524,6 +524,11 @@ export default {
     auditEmpty: "No records",
     auditHint: "Records every connection, execution and blocked command (kept 90 days / 10,000 entries).",
     auditAllTokens: "All tokens",
+    auditClear: "Clear all",
+    auditClearTitle: "Clear audit log",
+    auditClearConfirm: "All audit records (operations by every token) will be deleted. This cannot be undone. Continue?",
+    auditClearBtn: "Clear audit",
+    auditCleared: "Cleared {count} audit records",
     auditLoadMore: "Load more",
   },
   about: {

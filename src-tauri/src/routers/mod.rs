@@ -331,7 +331,10 @@ pub fn build_router(state: AppState) -> Router {
             post(handlers::agent_token::revoke),
         )
         // Agent 操作审计
-        .route("/api/agent-audit", get(handlers::agent_token::audit))
+        .route(
+            "/api/agent-audit",
+            get(handlers::agent_token::audit).delete(handlers::agent_token::clear_audit),
+        )
         // 查看当前全局访问令牌（需操作密码；供复制进 CLI / MCP 配置）
         .route(
             "/api/global-token/reveal",

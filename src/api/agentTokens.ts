@@ -91,6 +91,14 @@ export function revokeAgentToken(id: number, opPassword: string): Promise<AgentT
 }
 
 /** 永久删除已撤销的令牌（审计快照保留） */
+/** 一键清空全部审计（需操作密码）；返回删除的条数 */
+export function clearAgentAudit(opPassword: string): Promise<{ cleared: number }> {
+  return request<{ cleared: number }>('/api/agent-audit', {
+    method: 'DELETE',
+    json: { op_password: opPassword },
+  })
+}
+
 export function deleteAgentToken(id: number): Promise<AgentToken> {
   return request<AgentToken>(`/api/agent-tokens/${id}`, { method: 'DELETE' })
 }
