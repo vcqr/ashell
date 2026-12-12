@@ -29,9 +29,7 @@
       "csp": null,
       "assetProtocol": {
         "enable": true,
-        "scope": [
-          "$HOME/.ashell/wallpaper/**"
-        ]
+        "scope": ["$HOME/.ashell/wallpaper/**"]
       }
     }
   },
@@ -40,16 +38,8 @@
     "createUpdaterArtifacts": true,
     "publisher": "vcqr",
     "homepage": "https://github.com/vcqr/ashell",
-    "targets": [
-      "deb",
-      "rpm",
-      "dmg",
-      "app",
-      "nsis"
-    ],
-    "externalBin": [
-      "binaries/app-ai"
-    ],
+    "targets": ["deb", "rpm", "dmg", "app", "nsis"],
+    "externalBin": ["binaries/app-ai"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
