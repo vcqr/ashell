@@ -129,6 +129,9 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "${{ github.ref_name }}"
           releaseBody: ${{ steps.release_notes.outputs.body || 'See assets to download and install.' }}
+          # deb/rpm 打包器不接受 semver 预发布版本（0.12.0-beta.1 的连字符非法）：
+          # 预发布 tag 跳过 Linux 桌面包，Linux 用户走 CLI 独立压缩包 / ashell-cli serve
+          if: ${{ !contains(github.ref_name, '-') || !startsWith(matrix.platform, 'ubuntu') }}
           releaseDraft: false
           # beta/rc 等预发布 tag（含连字符）→ release 标记 prerelease：
           # GitHub 的 /releases/latest/ 排除预发布版本，稳定用户的自动更新不会被引到 beta
@@ -140,6 +143,7 @@ jobs:
       - name: build ashell-cli (standalone archive)
         if: startsWith(matrix.platform, 'ubuntu') || startsWith(matrix.platform, 'macos') || startsWith(matrix.platform, 'windows')
         shell: bash
+        working-directory: src-tauri
         run: |
           cargo build --release --bin ashell-cli --no-default-features --features server --target ${{ matrix.target }}
 
