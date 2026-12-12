@@ -457,6 +457,8 @@ struct TerminalAccess {
 
 /// 终端会话是否对当前主体可见。
 ///
+/// - Agent 令牌需显式开启 `allow_terminal`（默认关）才能复用已激活的终端：
+///   无人值守场景只走 exec 通道，终端复用留给临时协作场景。
 /// - 本地 PTY 跑在 ashell 自己所在的机器上，不属于任何主机范围：**只对全局令牌开放**。
 /// - 远程会话按主机范围判定（全局令牌全开）；主机已从列表删除的会话对 Agent 令牌不可见。
 async fn check_terminal(
@@ -464,6 +466,14 @@ async fn check_terminal(
     principal: &AgentPrincipal,
     meta: ssh_svc::TerminalMeta,
 ) -> AppResult<TerminalAccess> {
+    // Agent 令牌的能力开关：未开启时终端一律不可见（列表为空、注入 404）
+    if !principal.is_global && !principal.scopes.allow_terminal {
+        return Ok(TerminalAccess {
+            hidden: Some("terminal reuse requires the allow_terminal capability"),
+            host: None,
+        });
+    }
+
     let Some(host_id) = meta.host_id else {
         return Ok(TerminalAccess {
             hidden: (!principal.is_global).then_some("local terminal requires the global token"),
