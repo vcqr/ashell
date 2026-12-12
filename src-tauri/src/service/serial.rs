@@ -80,7 +80,7 @@ fn map_flow_control(v: &str) -> serialport::FlowControl {
     }
 }
 
-pub async fn handle(socket: WebSocket, sid: String, config: SerialConfig) {
+pub async fn handle(socket: WebSocket, sid: String, config: SerialConfig, host_id: i64) {
     log::info!(
         "serial: opening sid={sid} path={} baud={}",
         config.path,
@@ -123,7 +123,17 @@ pub async fn handle(socket: WebSocket, sid: String, config: SerialConfig) {
     // 3) 注册终端通道（AI sidecar 可通过 POST /api/ssh/send/{sid} 注入命令）
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<String>();
     let (output_tx, _) = broadcast::channel::<String>(64);
-    ssh_svc::set_terminal_channels(&sid, cmd_tx, output_tx.clone(), owner).await;
+    ssh_svc::set_terminal_channels(
+        &sid,
+        cmd_tx,
+        output_tx.clone(),
+        owner,
+        ssh_svc::TerminalMeta {
+            kind: "serial",
+            host_id: Some(host_id),
+        },
+    )
+    .await;
 
     // 4) 串口读写：serialport 是同步 API，放到阻塞线程
     let mut port_reader = match port.try_clone() {

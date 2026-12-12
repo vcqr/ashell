@@ -234,6 +234,48 @@ reused (probed first, rebuilt if dead), so multi-turn commands don't re-handshak
 Idle sessions are reaped after 30 minutes, and a token holds at most 16 at once.
 `--fresh` forces a new session, `--close` disconnects right after the command (one-shot).
 
+### Using the global access token
+
+The global access token is the login password. Handed to the CLI / MCP it is not scope-limited, and it
+can also reuse the terminals you already have open in the UI:
+
+```bash
+ashell-cli --global-token <token> hosts
+export ASHELL_GLOBAL_TOKEN=<token>        # or via environment variable
+```
+
+Get it under *Settings → Security → Current Access Token → Reveal* (requires the operation password).
+The same dialog shows the server address: the desktop app picks a random port and a fresh token on every
+start, while the server form keeps both fixed.
+
+- Credential precedence: `--global-token` / `--token` on the command line > `ASHELL_GLOBAL_TOKEN` /
+  `ASHELL_TOKEN` > `~/.ashell/cli-token` (agent tokens only). The two command-line flags are mutually
+  exclusive. The global token is accepted from arguments only — the CLI never reads it from a file on disk.
+- The dangerous-command guard applies to the global token as well and must be lifted per call: pass
+  `--allow-dangerous` to the CLI, or `allow_dangerous: true` over MCP. The lift covers that one command only;
+  an agent token is governed by its own allow switch and cannot be lifted per request.
+
+### Reusing an open terminal
+
+`exec` opens its own stateless channel. When you need **the shell that is on the user's screen** (already
+in a directory, already `sudo -s`, environment already in place), list and reuse the active terminal sessions:
+
+```bash
+ashell-cli terminal-sessions                    # sid / kind / host / completion signal
+ashell-cli terminal-exec <sid> -- 'git status'  # the command is typed into the user's visible terminal
+```
+
+- That shell is **stateful and has a TTY**: `cd` / `export` / `sudo -s` persist between calls and change
+  what the user sees next. Assume the user is watching — never inject passwords, and never run full-screen
+  or interactive programs.
+- Exit codes: SSH terminals running bash / zsh have a completion signal (`completion: hooked`), so the exit
+  code is reliable. Local terminals, Telnet, serial and csh / fish have none (`none`): completion is inferred
+  from output going quiet, `exit_code` is null, and the CLI exits 0 with a note on stderr — judge the result
+  from the output.
+- Visibility: the global access token sees every open terminal, local ones included. An agent token only
+  sees terminals of hosts inside its scope; local and out-of-scope terminals are hidden and return 404.
+- Backing endpoints: `GET /api/agent/terminal-sessions`, `POST /api/agent/terminal-sessions/{sid}/exec`.
+
 ### As an MCP server
 
 ```json
@@ -251,13 +293,16 @@ Idle sessions are reaped after 30 minutes, and a token holds at most 16 at once.
 }
 ```
 
-Tools: `list_hosts` / `connect` / `exec` / `disconnect` / `list_sessions`.
+Replace `ASHELL_TOKEN` with `ASHELL_GLOBAL_TOKEN` to run with the global access token.
+
+Tools: `list_hosts` / `connect` / `exec` / `disconnect` / `list_sessions` / `list_terminal_sessions` / `terminal_exec`.
 
 ### Notes
 
 - The target host's SSH host key must already be trusted in the AShell UI (agents have no confirmation step and never auto-trust).
 - `exec` uses an exec channel: no TTY, and the shell is not stateful (`cd` / `export` do not persist across calls).
-- Dangerous commands (`rm -rf`, shutdown/reboot, raw block-device writes, …) are blocked server-side by default; a token can opt out.
+- Dangerous commands (`rm -rf`, shutdown/reboot, raw block-device writes, …) are blocked server-side by default; an agent token can opt out.
+- Every command — including blocked ones — is audited under *Agent Access Tokens → Audit*; actions done with the global access token are recorded as “全局令牌”.
 - `ashell-cli mcp` is built on rust-mcp-sdk 2.x (MCP 2026-07-28, stateless, no `initialize` handshake); clients that only speak the older handshake get `-32601` and need rust-mcp-sdk 1.x.
 
 ---

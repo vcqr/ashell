@@ -237,6 +237,42 @@ ashell-cli disconnect <sid>               # 主动断开会话
 多轮命令不必每次重新 SSH 握手；会话 30 分钟空闲自动回收，每个令牌最多同时 16 条。
 `--fresh` 强制新建会话，`--close` 执行完立即断开（即用即断）。
 
+### 使用全局访问令牌
+
+全局访问令牌就是登录密码。交给 CLI / MCP 时不限主机范围，还能复用你在界面上已经打开的终端：
+
+```bash
+ashell-cli --global-token <令牌> hosts
+export ASHELL_GLOBAL_TOKEN=<令牌>        # 或用环境变量
+```
+
+令牌在「设置 → 安全 → 当前访问令牌 → 查看」获取，需要操作密码；同一弹窗会给出服务地址——
+桌面端的服务端口每次启动随机分配，令牌也是每次启动重新生成（服务器形态两者都固定）。
+
+- 凭据优先级：命令行 `--global-token` / `--token` > 环境变量 `ASHELL_GLOBAL_TOKEN` / `ASHELL_TOKEN` >
+  `~/.ashell/cli-token`（仅 Agent 令牌）。两个命令行参数互斥；全局令牌只认参数，CLI 不会去读本机的令牌文件。
+- 危险命令护栏对全局令牌同样生效，需在调用时显式放行：CLI 加 `--allow-dangerous`，MCP 传
+  `allow_dangerous: true`。放行只对当前这一条命令有效；Agent 令牌以令牌自身的放行开关为准，不接受按请求放行。
+
+### 复用已打开的终端
+
+`exec` 走的是自己开的无状态通道。需要**界面上那条 shell 本身**时（已经在某个目录、已经 `sudo -s`、
+环境变量都已就位），可以列出并复用已激活的终端会话：
+
+```bash
+ashell-cli terminal-sessions                    # sid / 类型 / 主机 / 完成信号
+ashell-cli terminal-exec <sid> -- 'git status'  # 命令会原样出现在用户的屏幕上
+```
+
+- 终端里的 shell **有状态、有 TTY**：`cd` / `export` / `sudo -s` 的效果在多次调用间保留，也会改变
+  用户接下来看到的内容。调用方应假设用户正看着这个终端——不要注入密码，不要跑全屏或交互式程序。
+- 退出码：bash / zsh 的 SSH 终端装有完成信号（`completion: hooked`），退出码可信；本地终端、
+  Telnet、串口和 csh / fish 没有完成信号（`none`），靠输出静默判断结束，`exit_code` 为 null，
+  CLI 此时退出码为 0 并在 stderr 提示，请以输出内容判断结果。
+- 可见性：全局访问令牌能看到全部已打开的终端（含本地终端）；Agent 令牌只看得到授权范围内主机的
+  终端，本地终端与范围外主机的终端不可见，注入它们返回 404。
+- 对应接口：`GET /api/agent/terminal-sessions`、`POST /api/agent/terminal-sessions/{sid}/exec`。
+
 ### 作为 MCP 服务端
 
 ```json
@@ -254,13 +290,16 @@ ashell-cli disconnect <sid>               # 主动断开会话
 }
 ```
 
-工具：`list_hosts` / `connect` / `exec` / `disconnect` / `list_sessions`。
+把 `ASHELL_TOKEN` 换成 `ASHELL_GLOBAL_TOKEN` 即以全局访问令牌运行。
+
+工具：`list_hosts` / `connect` / `exec` / `disconnect` / `list_sessions` / `list_terminal_sessions` / `terminal_exec`。
 
 ### 说明
 
 - 目标主机的 SSH 主机密钥需先在 AShell 界面里信任（Agent 侧没有确认环节，不会自动信任）。
 - `exec` 走 exec 通道：无 TTY、shell 无状态（`cd` / `export` 不跨调用保留）。
-- `rm -rf`、关机重启、写块设备等高危命令默认被服务端拦截（令牌可单独放行）。
+- `rm -rf`、关机重启、写块设备等高危命令默认被服务端拦截（Agent 令牌可单独放行）。
+- 每条命令（含被拦截的）都写审计，可在「Agent 访问令牌 → 操作审计」查看；全局访问令牌的操作记为「全局令牌」。
 - `ashell-cli mcp` 基于 rust-mcp-sdk 2.x（MCP 2026-07-28 无状态协议，无 `initialize` 握手）；
   只支持旧协议握手的客户端会收到 `-32601`，需要改用 rust-mcp-sdk 1.x。
 

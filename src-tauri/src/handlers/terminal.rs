@@ -1918,7 +1918,17 @@ async fn run_terminal(
     // 创建终端命令注入 / 输出广播通道（供 POST /api/ssh/send/{sid} 使用）
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<String>();
     let (output_tx, _) = broadcast::channel::<String>(64);
-    ssh_svc::set_terminal_channels(sid, cmd_tx, output_tx.clone(), owner).await;
+    ssh_svc::set_terminal_channels(
+        sid,
+        cmd_tx,
+        output_tx.clone(),
+        owner,
+        ssh_svc::TerminalMeta {
+            kind: "ssh",
+            host_id: Some(host_id),
+        },
+    )
+    .await;
 
     // 把 sid 通知客户端
     let ready = serde_json::to_string(&ReadyMsg { kind: "ready", sid })?;
@@ -3205,12 +3215,12 @@ pub struct SendQuery {
 /// 默认硬上限 30s：常见的长命令（安装、构建、拉取）多数能在 30s 内给出完成
 /// 事件；真正挂死的场景由静默软兜底（[`SEND_SOFT_QUIESCE_MS`]）提前收尾，
 /// 所以把默认值调大不会让"卡住"的命令陪跑满 30s。
-fn default_wait_ms() -> u64 {
+pub(crate) fn default_wait_ms() -> u64 {
     30_000
 }
 
 /// wait_ms 硬上限：防止异常大值长时间占住请求与收集锁
-const SEND_MAX_WAIT_MS: u64 = 120_000;
+pub(crate) const SEND_MAX_WAIT_MS: u64 = 120_000;
 /// 无钩子会话的输出静默判定窗口：连续静默该时长视为命令结束（拿不到退出码）
 const SEND_QUIESCE_MS: u64 = 400;
 /// 有完成扫描器时的静默软兜底窗口：**确认 shell 已回到提示符**（见到每提示符
@@ -3603,35 +3613,46 @@ async fn collect_send_output(
     }
 }
 
-/// `POST /api/ssh/send/{sid}?wait_ms=`
-///
-/// 向已有终端会话注入命令并收集输出。bash/zsh 的完整 body 后追加请求内唯一的
-/// OSC 9;11 独立结束命令；dash/ash/ksh 等 POSIX sh 家族追加/并入 9;10 marker。
-/// 无尾 `\n`、空白 body 与 None 模式只靠输出静默判定；带完成扫描器的请求优先
-/// 等事件，等不到时同样以静默软兜底收尾。`wait_ms` 为所有场景的硬上限，同一
-/// 会话的并发收集按 sid 串行化。
-///
-/// 拿不到完成事件时不再一律等满上限：已见输出后静默
-/// [`SEND_SOFT_QUIESCE_MS`] 即以 `quiesced` 返回（命令可能仍在运行）。只有
-/// 毫无输出的长命令才会真正占满 `wait_ms`。
+/// `POST /api/ssh/send/{sid}?wait_ms=` — 向已有终端会话注入命令并收集输出，
+/// 核心逻辑见 [`send_to_terminal`]。
 pub async fn send_handler(
     Path(sid): Path<String>,
     Query(query): Query<SendQuery>,
     body: String,
 ) -> Result<impl IntoResponse, crate::errors::AppError> {
+    let result = send_to_terminal(&sid, &body, query.wait_ms).await?;
+    Ok(handlers::ApiResponse::ok(result))
+}
+
+/// 往已激活的终端会话注入一段输入并收集输出。`/api/ssh/send/{sid}` 与 Agent 的
+/// 终端复用接口（`handlers::agent::terminal_exec`）共用这一核心。
+///
+/// bash/zsh 的完整 body 后追加请求内唯一的 OSC 9;11 独立结束命令；dash/ash/ksh
+/// 等 POSIX sh 家族追加/并入 9;10 marker。无尾 `\n`、空白 body 与 None 模式只靠
+/// 输出静默判定；带完成扫描器的请求优先等事件，等不到时同样以静默软兜底收尾。
+/// `wait_ms` 为所有场景的硬上限，同一会话的并发收集按 sid 串行化。
+///
+/// 拿不到完成事件时不再一律等满上限：已见输出后静默
+/// [`SEND_SOFT_QUIESCE_MS`] 即以 `quiesced` 返回（命令可能仍在运行）。只有
+/// 毫无输出的长命令才会真正占满 `wait_ms`。
+pub(crate) async fn send_to_terminal(
+    sid: &str,
+    body: &str,
+    wait_ms: u64,
+) -> crate::errors::AppResult<SendResult> {
     // 同一会话串行化：并发注入的输出在广播流中无法区分归属
-    let collect_lock = ssh_svc::acquire_collect_lock(&sid).await?;
+    let collect_lock = ssh_svc::acquire_collect_lock(sid).await?;
     let _guard = collect_lock.lock().await;
 
     // 先订阅输出，再发送命令，避免竞态丢失。局部 sender 必须立即 drop，否则
     // 中继与注册表都释放后，这个克隆仍会让 rx 永远收不到 Closed。
-    let output_tx = ssh_svc::get_terminal_output(&sid).await?;
+    let output_tx = ssh_svc::get_terminal_output(sid).await?;
     let rx = output_tx.subscribe();
     drop(output_tx);
-    let tx = ssh_svc::get_terminal_sender(&sid).await?;
+    let tx = ssh_svc::get_terminal_sender(sid).await?;
 
-    let mode = ssh_svc::get_terminal_completion(&sid).await;
-    let prepared = prepare_send(mode, &body);
+    let mode = ssh_svc::get_terminal_completion(sid).await;
+    let prepared = prepare_send(mode, body);
     let injected_at = tokio::time::Instant::now();
     for payload in prepared.payloads {
         tx.send(payload)
@@ -3641,13 +3662,13 @@ pub async fn send_handler(
     // 原始命令回显仅在收集副本中剥离；marker 回显由中继层独立剥离。
     // 有完成扫描器时用软兜底窗口（只在见到提示符事件后生效），无扫描器沿用
     // 短静默窗口。
-    let wait_ms = query.wait_ms.clamp(1, SEND_MAX_WAIT_MS);
+    let wait_ms = wait_ms.clamp(1, SEND_MAX_WAIT_MS);
     let quiesce_dur = if prepared.scanner.is_some() {
         SEND_SOFT_QUIESCE_MS
     } else {
         SEND_QUIESCE_MS
     };
-    let result = collect_send_output(
+    Ok(collect_send_output(
         rx,
         body.trim_end_matches('\n'),
         prepared.scanner,
@@ -3657,10 +3678,9 @@ pub async fn send_handler(
             wait: Duration::from_millis(wait_ms),
             quiesce: Duration::from_millis(quiesce_dur),
         },
-        &sid,
+        sid,
     )
-    .await;
-    Ok(handlers::ApiResponse::ok(result))
+    .await)
 }
 
 #[cfg(test)]

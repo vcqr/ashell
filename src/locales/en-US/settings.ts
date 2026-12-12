@@ -451,6 +451,16 @@ export default {
     clearTitle: "Clear Operation Password",
     clearConfirm: "Clear the operation password? Revealing credentials will no longer require a password.",
     hint: "The operation password protects host credentials (passwords and private keys). Once set, clicking \"Reveal\" while editing a host requires the operation password.",
+    globalToken: "Current Access Token",
+    globalTokenHint:
+      "The global access token is the login password. Given to the CLI / MCP (ashell-cli --global-token) it reaches every host and can also reuse the terminals you have open, local shells included. Revealing it requires the operation password; the desktop app regenerates it on every start, the server form persists it in ~/.ashell/web-token.",
+    revealBtn: "Reveal",
+    revealTitle: "Global Access Token",
+    revealHint: "Copy it for ashell-cli --global-token or ASHELL_GLOBAL_TOKEN. The desktop app picks a random port on every start; the address is shown below. Do not share it.",
+    revealServer: "Server address",
+    revealVerifyDesc: "Enter the operation password to reveal the current access token.",
+    revealNeedOpPassword: "Set the operation password first",
+    revealFailed: "Failed: {error}",
     knownHosts: "Trusted Host Fingerprints",
     knownHostsHint:
       "Server key fingerprints confirmed on first SSH connection (TOFU). Deleting a record will re-confirm the host on the next connection.",

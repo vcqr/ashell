@@ -60,7 +60,17 @@ pub(crate) async fn handle_winpty(
     // 通过 POST /api/ssh/send/{sid} 注入命令并收集输出）
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<String>();
     let (output_tx, _) = broadcast::channel::<String>(64);
-    ssh_svc::set_terminal_channels(&sid, cmd_tx, output_tx.clone(), owner).await;
+    ssh_svc::set_terminal_channels(
+        &sid,
+        cmd_tx,
+        output_tx.clone(),
+        owner,
+        ssh_svc::TerminalMeta {
+            kind: "local",
+            host_id: None,
+        },
+    )
+    .await;
 
     // 跨会话状态：shell 经 OSC 9;9 上报的最新 cwd（本模块无重启代，仅用于
     // 与 ConPTY 路径共享 resolve_session_cwd 的初始目录优先级逻辑）

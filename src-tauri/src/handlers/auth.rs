@@ -16,9 +16,10 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
+use crate::errors::{AppError, AppResult};
 use crate::handlers::ApiResponse;
 use crate::middleware::login_guard;
-use crate::service::AppState;
+use crate::service::{op_password, AppState};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -96,4 +97,67 @@ fn err_json(status: StatusCode, message: &str) -> (StatusCode, Json<ApiResponse<
             data: None,
         }),
     )
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RevealGlobalTokenRequest {
+    pub op_password: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RevealGlobalTokenResponse {
+    pub token: String,
+    /// 本机可用的服务地址（CLI 的 `--server`）。桌面端每次启动随机端口，
+    /// 不随令牌一起给出的话调用方无从得知该连哪里
+    pub server: String,
+}
+
+/// 监听地址 → 本机可访问的 URL：未指定地址（0.0.0.0 / ::）换成回环
+fn local_api_url(api_addr: &str) -> String {
+    match api_addr.parse::<SocketAddr>() {
+        Ok(addr) if addr.ip().is_unspecified() => format!("http://127.0.0.1:{}", addr.port()),
+        Ok(addr) => format!("http://{addr}"),
+        Err(_) => String::new(),
+    }
+}
+
+/// `POST /api/global-token/reveal` — 操作密码校验通过后返回当前全局访问令牌。
+///
+/// 与主机凭证 reveal 同一道「第二道门」：仅持有访问令牌不够，还要操作密码。
+/// 用途是把令牌复制进 CLI / MCP 配置（`--global-token` / `ASHELL_GLOBAL_TOKEN`）。
+///
+/// 注意：桌面形态的令牌每次启动随机生成，查看到的值重启后会变；
+/// 服务器形态持久化在 `~/.ashell/web-token`。
+pub async fn reveal_global_token(
+    State(state): State<AppState>,
+    Json(req): Json<RevealGlobalTokenRequest>,
+) -> AppResult<Json<ApiResponse<RevealGlobalTokenResponse>>> {
+    if !op_password::is_set(&state.db).await? {
+        return Err(AppError::User(
+            "尚未设置操作密码，请先到「设置 → 安全」中设置".into(),
+        ));
+    }
+    if !op_password::verify(&state.db, &state.config.crypto_key, &req.op_password).await? {
+        return Err(AppError::User("操作密码错误".into()));
+    }
+    log::info!("global access token revealed via operation password");
+    Ok(ApiResponse::ok(RevealGlobalTokenResponse {
+        token: state.config.token.clone(),
+        server: local_api_url(&state.config.api_addr),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::local_api_url;
+
+    #[test]
+    fn local_api_url_swaps_wildcard_for_loopback() {
+        assert_eq!(local_api_url("0.0.0.0:8090"), "http://127.0.0.1:8090");
+        assert_eq!(local_api_url("[::]:8090"), "http://127.0.0.1:8090");
+        assert_eq!(local_api_url("127.0.0.1:52341"), "http://127.0.0.1:52341");
+        assert_eq!(local_api_url("192.168.1.5:8090"), "http://192.168.1.5:8090");
+        assert_eq!(local_api_url("[::1]:8090"), "http://[::1]:8090");
+        assert_eq!(local_api_url(""), "");
+    }
 }

@@ -850,7 +850,17 @@ pub async fn handle(
     // 通道跨 shell 代际复用：控制台被子进程拆除触发重启时，外部订阅不中断。
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<String>();
     let (output_tx, _) = broadcast::channel::<String>(64);
-    ssh_svc::set_terminal_channels(&sid, cmd_tx, output_tx.clone(), owner).await;
+    ssh_svc::set_terminal_channels(
+        &sid,
+        cmd_tx,
+        output_tx.clone(),
+        owner,
+        ssh_svc::TerminalMeta {
+            kind: "local",
+            host_id: None,
+        },
+    )
+    .await;
 
     // 跨代际状态：前端最后一次 resize 的尺寸 / shell 经 OSC 9;9 上报的最新 cwd
     let mut last_size = PtySize {

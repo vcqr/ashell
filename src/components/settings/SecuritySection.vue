@@ -4,12 +4,18 @@ import {
   NButton,
   NSpace,
   NTag,
+  NModal,
+  NCard,
+  NInput,
+  NText,
   useMessage,
   useDialog,
 } from "naive-ui"
 import { useI18n } from "vue-i18n"
-import { getOpPasswordStatus } from "@/api/security"
+import { ApiError } from "@/api/client"
+import { getOpPasswordStatus, revealGlobalToken } from "@/api/security"
 import { listKnownHosts, deleteKnownHost, type KnownHost } from "@/api/knownHosts"
+import { copyText } from "@/utils/clipboard"
 import OpPasswordModal from "@/components/OpPasswordModal.vue"
 
 const { t } = useI18n()
@@ -20,7 +26,7 @@ const isSet = ref(false)
 const loading = ref(false)
 
 const modalShow = ref(false)
-const modalMode = ref<"setup" | "change" | "clear">("setup")
+const modalMode = ref<"setup" | "change" | "clear" | "verify">("setup")
 
 const knownHosts = ref<KnownHost[]>([])
 const knownHostsLoading = ref(false)
@@ -80,6 +86,50 @@ function onModalDone() {
   refresh()
 }
 
+// 全局访问令牌查看：二次门禁（操作密码）→ 一次性展示弹窗
+const revealShow = ref(false)
+const revealToken = ref("")
+// 桌面端每次启动随机端口：只给令牌不够，CLI 还得知道连哪里
+const revealServer = ref("")
+const revealLoading = ref(false)
+
+function errMsg(e: unknown): string {
+  if (e instanceof ApiError) return e.message
+  return String(e)
+}
+
+function onReveal() {
+  if (!isSet.value) {
+    message.warning(t("settings.security.revealNeedOpPassword"))
+    return
+  }
+  modalMode.value = "verify"
+  modalShow.value = true
+}
+
+async function onVerified(password: string) {
+  revealLoading.value = true
+  try {
+    const r = await revealGlobalToken(password)
+    revealToken.value = r.token
+    revealServer.value = r.server
+    revealShow.value = true
+  } catch (e) {
+    message.error(t("settings.security.revealFailed", { error: errMsg(e) }))
+  } finally {
+    revealLoading.value = false
+  }
+}
+
+async function copyReveal(text = revealToken.value) {
+  try {
+    await copyText(text)
+    message.success(t("common.copySuccess"))
+  } catch {
+    message.error(t("common.copyFailed"))
+  }
+}
+
 function onDeleteKnownHost(item: KnownHost) {
   const label = `${item.addr}:${item.port}`
   dialog.warning({
@@ -134,8 +184,59 @@ function onDeleteKnownHost(item: KnownHost) {
     <OpPasswordModal
       v-model:show="modalShow"
       :mode="modalMode"
+      :verify-description="t('settings.security.revealVerifyDesc')"
       @done="onModalDone"
+      @verified="onVerified"
     />
+
+    <div class="settings-subgroup">{{ t("settings.security.globalToken") }}</div>
+    <div class="settings-block">
+      <div class="setting-row">
+        <div class="setting-row-main">
+          <div class="setting-row-label">{{ t("settings.security.globalToken") }}</div>
+        </div>
+        <div class="setting-row-control">
+          <NButton size="small" :loading="revealLoading" @click="onReveal">
+            {{ t("settings.security.revealBtn") }}
+          </NButton>
+        </div>
+      </div>
+    </div>
+    <p class="settings-hint">{{ t("settings.security.globalTokenHint") }}</p>
+
+    <NModal
+      :show="revealShow"
+      :mask-closable="false"
+      @update:show="(v: boolean) => (revealShow = v)"
+    >
+      <NCard
+        style="width: 520px; max-width: 92vw"
+        :title="t('settings.security.revealTitle')"
+        size="small"
+        :bordered="false"
+        role="dialog"
+        aria-modal="true"
+      >
+        <NText
+          depth="3"
+          style="display: block; margin-bottom: 12px; font-size: calc(13px * var(--ashell-ui-font-scale, 1))"
+        >
+          {{ t("settings.security.revealHint") }}
+        </NText>
+        <div v-if="revealServer" class="reveal-field">
+          <span class="reveal-field-label">{{ t("settings.security.revealServer") }}</span>
+          <NInput :value="revealServer" readonly size="small" />
+          <NButton size="small" quaternary @click="copyReveal(revealServer)">
+            {{ t("common.copy") }}
+          </NButton>
+        </div>
+        <NInput :value="revealToken" type="textarea" readonly :autosize="{ minRows: 2, maxRows: 4 }" />
+        <NSpace justify="end" style="margin-top: 14px">
+          <NButton @click="copyReveal()">{{ t("common.copy") }}</NButton>
+          <NButton type="primary" @click="revealShow = false">{{ t("common.close") }}</NButton>
+        </NSpace>
+      </NCard>
+    </NModal>
 
     <div class="settings-subgroup">{{ t("settings.security.knownHosts") }}</div>
     <div class="settings-block">
@@ -169,6 +270,19 @@ function onDeleteKnownHost(item: KnownHost) {
 
 <style scoped>
 /* 分组标题、页面骨架样式已抽到 src/assets/main.css 统一维护 */
+
+.reveal-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.reveal-field-label {
+  flex: 0 0 auto;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
+  color: var(--ashell-text-muted, #98a2b3);
+}
 
 /* 卡片内列表区域的上下留白（卡片本身只有 4px 16px 内边距） */
 .known-hosts-body {

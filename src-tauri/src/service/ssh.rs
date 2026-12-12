@@ -208,12 +208,23 @@ pub enum CompletionMode {
     None,
 }
 
+/// 终端会话的归属元数据（注册时写入，供 Agent 侧列举与范围校验）
+#[derive(Debug, Clone, Copy)]
+pub struct TerminalMeta {
+    /// `ssh` / `local` / `telnet` / `serial`
+    pub kind: &'static str,
+    /// 关联主机 id；本地 PTY 无主机
+    pub host_id: Option<i64>,
+}
+
 struct TerminalState {
     sender: mpsc::UnboundedSender<String>,
     output: broadcast::Sender<String>,
     completion: CompletionMode,
     /// 同一会话同时只允许一个收集循环，避免并发注入交叉读取输出。
     collect_lock: Arc<AsyncMutex<()>>,
+    /// 会话归属（类型 + 主机），Agent 侧据此判断可见性与范围
+    meta: TerminalMeta,
 }
 
 static TERMINAL_STATE_MAP: Lazy<RwLock<HashMap<String, Owned<TerminalState>>>> =
@@ -1699,6 +1710,7 @@ pub async fn set_terminal_channels(
     sender: mpsc::UnboundedSender<String>,
     output: broadcast::Sender<String>,
     owner: u64,
+    meta: TerminalMeta,
 ) {
     let mut states = TERMINAL_STATE_MAP.write().await;
     let collect_lock = states
@@ -1714,9 +1726,29 @@ pub async fn set_terminal_channels(
                 output,
                 completion: CompletionMode::None,
                 collect_lock,
+                meta,
             },
         },
     );
+}
+
+/// 取终端会话元数据与完成信号模式；sid 未注册返回 `None`
+pub async fn get_terminal_state(sid: &str) -> Option<(TerminalMeta, CompletionMode)> {
+    TERMINAL_STATE_MAP
+        .read()
+        .await
+        .get(sid)
+        .map(|entry| (entry.value.meta, entry.value.completion))
+}
+
+/// 列出全部已注册的终端会话（sid + 元数据 + 完成模式），供 Agent 侧列举
+pub async fn list_terminal_sessions() -> Vec<(String, TerminalMeta, CompletionMode)> {
+    TERMINAL_STATE_MAP
+        .read()
+        .await
+        .iter()
+        .map(|(sid, entry)| (sid.clone(), entry.value.meta, entry.value.completion))
+        .collect()
 }
 
 /// 获取终端会话的命令注入通道
@@ -1812,7 +1844,8 @@ mod tests {
 
     use super::{
         command_exit_signal_error, is_password_prompt, new_session_owner, sudo_sftp_cmd,
-        take_if_owner, CommandResultAccumulator, Owned, EXEC_STDERR_LIMIT, EXEC_STDOUT_LIMIT,
+        take_if_owner, CommandResultAccumulator, Owned, TerminalMeta, EXEC_STDERR_LIMIT,
+        EXEC_STDOUT_LIMIT,
     };
     use tokio::sync::{broadcast, mpsc};
 
@@ -1868,7 +1901,17 @@ mod tests {
 
         let (sender, _receiver) = mpsc::unbounded_channel();
         let (output, _) = broadcast::channel(1);
-        super::set_terminal_channels(&sid, sender, output, 7).await;
+        super::set_terminal_channels(
+            &sid,
+            sender,
+            output,
+            7,
+            TerminalMeta {
+                kind: "ssh",
+                host_id: Some(1),
+            },
+        )
+        .await;
         let first = super::acquire_collect_lock(&sid).await.unwrap();
         let second = super::acquire_collect_lock(&sid).await.unwrap();
         assert!(std::sync::Arc::ptr_eq(&first, &second));
@@ -1876,7 +1919,17 @@ mod tests {
         // 同 sid 换代仍复用收集锁，旧请求与新请求不能并行收集输出。
         let (sender, _receiver) = mpsc::unbounded_channel();
         let (output, _) = broadcast::channel(1);
-        super::set_terminal_channels(&sid, sender, output, 8).await;
+        super::set_terminal_channels(
+            &sid,
+            sender,
+            output,
+            8,
+            TerminalMeta {
+                kind: "ssh",
+                host_id: Some(1),
+            },
+        )
+        .await;
         let next_generation = super::acquire_collect_lock(&sid).await.unwrap();
         assert!(std::sync::Arc::ptr_eq(&first, &next_generation));
 

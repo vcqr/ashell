@@ -449,6 +449,16 @@ export default {
     clearTitle: "清除操作密码",
     clearConfirm: "确定清除操作密码？清除后查看加密凭证将不再需要密码。",
     hint: "操作密码用于保护主机加密的密码和私钥。设置后，在编辑主机时点击「查看」按钮需输入操作密码才能查看。",
+    globalToken: "当前访问令牌",
+    globalTokenHint:
+      "全局访问令牌即登录密码，交给 CLI / MCP 时拥有全部主机的权限，还可复用已打开的终端（含本地终端）。查看需要操作密码；桌面端每次启动会重新生成，服务器形态持久化在 ~/.ashell/web-token。",
+    revealBtn: "查看",
+    revealTitle: "全局访问令牌",
+    revealHint: "可复制用于 ashell-cli --global-token 或 ASHELL_GLOBAL_TOKEN。桌面端的服务端口每次启动随机分配，地址见下方。请勿泄露。",
+    revealServer: "服务地址",
+    revealVerifyDesc: "请输入操作密码以查看当前访问令牌",
+    revealNeedOpPassword: "请先设置操作密码",
+    revealFailed: "获取失败：{error}",
     knownHosts: "已信任主机指纹",
     knownHostsHint:
       "首次连接 SSH 主机时确认过的服务器密钥指纹（TOFU）。删除后下次连接该主机将重新确认。",

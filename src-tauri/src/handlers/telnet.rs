@@ -51,6 +51,6 @@ pub async fn ws_handler(
     };
 
     Ok(ws.on_upgrade(move |socket| {
-        service::telnet::handle(socket, sid, addr, port, username, password)
+        service::telnet::handle(socket, sid, addr, port, username, password, host_id)
     }))
 }

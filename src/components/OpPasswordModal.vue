@@ -20,6 +20,8 @@ type Mode = "verify" | "setup" | "change" | "clear"
 const props = defineProps<{
   show: boolean
   mode: Mode
+  /** verify 模式的说明文案；不传时沿用「查看加密凭证」的默认说法 */
+  verifyDescription?: string
 }>()
 
 const emit = defineEmits<{
@@ -59,7 +61,7 @@ const title = computed(() => {
 const description = computed(() => {
   switch (props.mode) {
     case "verify":
-      return t("hosts.form.security.verifyDesc")
+      return props.verifyDescription || t("hosts.form.security.verifyDesc")
     case "setup":
       return t("hosts.form.security.setupDesc")
     default:

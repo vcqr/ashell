@@ -1,11 +1,14 @@
 //! Agent 侧接口（`/api/agent/*`）。
 //!
-//! 与管理员接口完全隔离：只认 Agent 令牌（见 `middleware::agent_auth`），
-//! 只暴露「列主机 / 建连 / 执行命令 / 断连」，拿不到凭证、备份、本地文件等能力。
+//! 与管理员接口完全隔离：只认 Agent 令牌或全局访问令牌（见 `middleware::agent_auth`），
+//! 只暴露「列主机 / 建连 / 执行命令 / 断连 / 复用已激活的终端会话」，
+//! 拿不到凭证、备份、本地文件等能力。
 //!
-//! 执行走 exec 通道（`Session::execute_with_timeout`）：一命令一通道、退出码确定、
-//! stdout/stderr 分离。**不提供有状态 shell**——`cd`/`export` 不会跨调用保留，
-//! 需要时在同一条命令里用 `cd /dir && cmd`。
+//! 两条执行路径：
+//! - **exec 通道**（`Session::execute_with_timeout`）：一命令一通道、退出码确定、
+//!   stdout/stderr 分离。**无状态 shell**——`cd`/`export` 不跨调用保留。
+//! - **复用终端通道**（`terminal_sessions`）：往用户已打开的 PTY 会话注入命令，
+//!   shell 有状态、有 TTY，但退出码依赖提示符钩子，可能不可信。
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::errors::{AppError, AppResult};
+use crate::handlers::terminal::{self, send_to_terminal};
 use crate::handlers::ApiResponse;
 use crate::middleware::agent_auth::AgentPrincipal;
 use crate::service::{self, agent as agent_svc, agent_token, ssh as ssh_svc, AppState};
@@ -48,7 +52,10 @@ pub async fn hosts(
     let all = service::host::list_with_group(&state.db, None).await?;
     let mut out = Vec::new();
     for h in all {
-        if !agent_token::host_in_scope(&state.db, &principal.scopes, h.id, h.gid).await? {
+        // 全局令牌范围全开；Agent 令牌按授权目录子树 + 单台白名单过滤
+        if !principal.is_global
+            && !agent_token::host_in_scope(&state.db, &principal.scopes, h.id, h.gid).await?
+        {
             continue;
         }
         out.push(AgentHost {
@@ -101,7 +108,9 @@ pub async fn create_session(
 
     // 先按未解密的主机记录判范围，范围外的主机连凭证都不解密
     let host = service::host::get_by_id(&state.db, req.host_id).await?;
-    if !agent_token::host_in_scope(&state.db, &principal.scopes, host.id, host.gid).await? {
+    if !principal.is_global
+        && !agent_token::host_in_scope(&state.db, &principal.scopes, host.id, host.gid).await?
+    {
         audit(
             &state,
             &principal,
@@ -136,7 +145,9 @@ pub async fn create_session(
     // 跳板机是跨主机引用：跳板机不在范围内时同样拒绝，否则会间接用范围外的凭证
     if let Some(jump_id) = host.jump_host_id {
         let jump = service::host::get_by_id(&state.db, jump_id).await?;
-        if !agent_token::host_in_scope(&state.db, &principal.scopes, jump.id, jump.gid).await? {
+        if !principal.is_global
+            && !agent_token::host_in_scope(&state.db, &principal.scopes, jump.id, jump.gid).await?
+        {
             audit(
                 &state,
                 &principal,
@@ -307,6 +318,9 @@ pub struct ExecReq {
     pub cmd: String,
     /// 执行超时（毫秒），默认 30000，上限 120000
     pub timeout_ms: Option<u64>,
+    /// 放行危险命令护栏。**仅全局访问令牌生效**——Agent 令牌以令牌自身的
+    /// `allow_dangerous` 为准，不接受按请求覆盖（否则拿到受限令牌就能自提权）。
+    pub allow_dangerous: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -340,9 +354,11 @@ pub async fn exec(
         .await
         .ok_or_else(|| AppError::NotFound(format!("agent session {sid}")))?;
 
-    // 范围可能在建连之后被收窄：每次执行都重新校验
+    // 范围可能在建连之后被收窄：每次执行都重新校验（全局令牌范围全开）
     let host = service::host::get_by_id(&state.db, sess.host_id).await?;
-    if !agent_token::host_in_scope(&state.db, &principal.scopes, host.id, host.gid).await? {
+    if !principal.is_global
+        && !agent_token::host_in_scope(&state.db, &principal.scopes, host.id, host.gid).await?
+    {
         audit(
             &state,
             &principal,
@@ -360,24 +376,9 @@ pub async fn exec(
         )));
     }
 
-    let verdict = agent_svc::detect_danger(&cmd);
-    if verdict.dangerous && !principal.scopes.allow_dangerous {
-        let reason = verdict.reason.unwrap_or_else(|| "dangerous command".into());
-        audit(
-            &state,
-            &principal,
-            Some(&host),
-            Some(&sid),
-            cmd.clone(),
-            None,
-            "denied",
-            Some(format!("dangerous: {reason}")),
-        )
-        .await;
-        return Err(AppError::Forbidden(format!(
-            "command blocked by safety check: {reason}"
-        )));
-    }
+    // 护栏：Agent 令牌看令牌开关；全局令牌看本次请求是否显式放行
+    let allow_dangerous = danger_allowed(&principal, req.allow_dangerous);
+    guard_dangerous(&state, &principal, Some(&host), &sid, &cmd, allow_dangerous).await?;
 
     let timeout = Duration::from_millis(
         req.timeout_ms
@@ -429,6 +430,237 @@ pub async fn exec(
     }
 }
 
+// ── 复用已激活的终端会话 ──
+
+/// 可复用的终端会话（用户在 UI 里打开的 SSH / Telnet / 串口 / 本地终端）
+#[derive(Debug, Serialize)]
+pub struct TerminalSessionInfo {
+    pub sid: String,
+    /// `ssh` / `telnet` / `serial` / `local`
+    pub kind: &'static str,
+    /// 关联主机 id；本地终端为 null
+    pub host_id: Option<i64>,
+    /// 主机名；主机已从列表删除时为 null
+    pub host_name: Option<String>,
+    /// 完成信号：`hooked`（bash/zsh 钩子，退出码可信）/ `marker`（POSIX sh 标记）/
+    /// `none`（无完成信号，只能靠输出静默判断，退出码为 null）
+    pub completion: &'static str,
+}
+
+/// 终端会话对当前主体的可见性判定结果：`hidden` 有值即不可见
+struct TerminalAccess {
+    /// 不可见的原因，只写审计，不返回给调用方
+    hidden: Option<&'static str>,
+    /// 可见的远程会话带出主机记录；本地终端或主机已被删除时为 `None`
+    host: Option<crate::models::Host>,
+}
+
+/// 终端会话是否对当前主体可见。
+///
+/// - 本地 PTY 跑在 ashell 自己所在的机器上，不属于任何主机范围：**只对全局令牌开放**。
+/// - 远程会话按主机范围判定（全局令牌全开）；主机已从列表删除的会话对 Agent 令牌不可见。
+async fn check_terminal(
+    state: &AppState,
+    principal: &AgentPrincipal,
+    meta: ssh_svc::TerminalMeta,
+) -> AppResult<TerminalAccess> {
+    let Some(host_id) = meta.host_id else {
+        return Ok(TerminalAccess {
+            hidden: (!principal.is_global).then_some("local terminal requires the global token"),
+            host: None,
+        });
+    };
+
+    let host = match service::host::get_by_id(&state.db, host_id).await {
+        Ok(h) => Some(h),
+        Err(AppError::NotFound(_)) => None,
+        Err(e) => return Err(e),
+    };
+    let mut hidden = None;
+    if !principal.is_global {
+        let in_scope = match &host {
+            Some(h) => {
+                agent_token::host_in_scope(&state.db, &principal.scopes, h.id, h.gid).await?
+            }
+            None => false,
+        };
+        if !in_scope {
+            hidden = Some("terminal session out of scope");
+        }
+    }
+    Ok(TerminalAccess { hidden, host })
+}
+
+fn completion_label(mode: ssh_svc::CompletionMode) -> &'static str {
+    match mode {
+        ssh_svc::CompletionMode::Hooked => "hooked",
+        ssh_svc::CompletionMode::Marker => "marker",
+        ssh_svc::CompletionMode::None => "none",
+    }
+}
+
+/// `GET /api/agent/terminal-sessions` — 列出可复用的已激活终端会话
+///
+/// 这些是用户在 UI 里打开的终端。复用它们执行命令走真实 PTY：shell 有状态
+/// （`cd` / `export` / `sudo -s` 的效果都保留）、有 TTY，代价是命令会原样出现在
+/// 用户的屏幕上，退出码也只在 `completion` 不是 `none` 时可靠。
+pub async fn terminal_sessions(
+    State(state): State<AppState>,
+    Extension(principal): Extension<AgentPrincipal>,
+) -> AppResult<Json<ApiResponse<Vec<TerminalSessionInfo>>>> {
+    let mut out = Vec::new();
+    for (sid, meta, completion) in ssh_svc::list_terminal_sessions().await {
+        let access = check_terminal(&state, &principal, meta).await?;
+        if access.hidden.is_some() {
+            continue;
+        }
+        out.push(TerminalSessionInfo {
+            sid,
+            kind: meta.kind,
+            host_id: meta.host_id,
+            host_name: access.host.map(|h| h.name),
+            completion: completion_label(completion),
+        });
+    }
+    out.sort_by(|a, b| {
+        (a.kind, a.host_name.as_deref(), a.sid.as_str()).cmp(&(
+            b.kind,
+            b.host_name.as_deref(),
+            b.sid.as_str(),
+        ))
+    });
+    Ok(ApiResponse::ok(out))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TerminalExecReq {
+    pub cmd: String,
+    /// 等待输出的硬上限（毫秒），默认 30000，上限 120000
+    pub wait_ms: Option<u64>,
+    /// 放行危险命令护栏，语义同 [`ExecReq::allow_dangerous`]（仅全局访问令牌生效）
+    pub allow_dangerous: Option<bool>,
+}
+
+/// `POST /api/agent/terminal-sessions/{sid}/exec` 的结果：各字段语义同
+/// `POST /api/ssh/send/{sid}`，另带会话标识
+#[derive(Debug, Serialize)]
+pub struct TerminalExecResp {
+    pub sid: String,
+    pub kind: &'static str,
+    pub host_id: Option<i64>,
+    pub host_name: Option<String>,
+    /// 会话的完成信号（同 [`TerminalSessionInfo::completion`]）；`none` 时
+    /// `exit_code` 恒为 null，调用方据此区分「拿不到」与「丢了」
+    pub completion: &'static str,
+    #[serde(flatten)]
+    pub result: terminal::SendResult,
+}
+
+/// `POST /api/agent/terminal-sessions/{sid}/exec` — 往已激活的终端会话注入命令
+///
+/// 与 [`exec`] 的区别：`exec` 自己开无状态通道，这里借用用户屏幕上的那条 shell。
+/// 调用方应假设用户正看着这个终端——不要注入密码、不要跑全屏程序。
+pub async fn terminal_exec(
+    State(state): State<AppState>,
+    Extension(principal): Extension<AgentPrincipal>,
+    Path(sid): Path<String>,
+    Json(req): Json<TerminalExecReq>,
+) -> AppResult<Json<ApiResponse<TerminalExecResp>>> {
+    require_exec(&principal)?;
+
+    let cmd = req.cmd.trim_end_matches('\n').to_string();
+    if cmd.trim().is_empty() {
+        return Err(AppError::BadRequest("cmd cannot be empty".into()));
+    }
+
+    // 不可见与不存在同样 404，不向外区分
+    let (meta, completion) = ssh_svc::get_terminal_state(&sid)
+        .await
+        .ok_or_else(|| AppError::NotFound(format!("terminal session {sid}")))?;
+    let access = check_terminal(&state, &principal, meta).await?;
+    if let Some(reason) = access.hidden {
+        audit(
+            &state,
+            &principal,
+            None,
+            Some(&sid),
+            cmd,
+            None,
+            "denied",
+            Some(reason),
+        )
+        .await;
+        return Err(AppError::NotFound(format!("terminal session {sid}")));
+    }
+    let host = access.host;
+
+    let allow_dangerous = danger_allowed(&principal, req.allow_dangerous);
+    guard_dangerous(
+        &state,
+        &principal,
+        host.as_ref(),
+        &sid,
+        &cmd,
+        allow_dangerous,
+    )
+    .await?;
+
+    // 以换行结尾才算完整命令：才会追加完成标记并等到退出码
+    let wait_ms = req.wait_ms.unwrap_or_else(terminal::default_wait_ms);
+    let outcome = send_to_terminal(&sid, &format!("{cmd}\n"), wait_ms).await;
+
+    match outcome {
+        Ok(r) => {
+            // 没完成信号的会话（本地 / Telnet / 串口、csh/fish）靠输出静默收尾是
+            // 常态；有钩子却没等到事件才说明命令可能还在跑。两者都如实写进审计
+            let detail = if r.session_closed {
+                "terminal reuse, session closed while collecting"
+            } else if completion == ssh_svc::CompletionMode::None {
+                "terminal reuse, no completion signal on this session"
+            } else if r.quiesced {
+                "terminal reuse, completion signal not observed (command may still be running)"
+            } else if !r.completed {
+                "terminal reuse, no completion signal on this session"
+            } else {
+                "terminal reuse"
+            };
+            audit(
+                &state,
+                &principal,
+                host.as_ref(),
+                Some(&sid),
+                cmd,
+                r.exit_code.map(i64::from),
+                if r.timed_out { "timeout" } else { "ok" },
+                Some(detail),
+            )
+            .await;
+            Ok(ApiResponse::ok(TerminalExecResp {
+                sid,
+                kind: meta.kind,
+                host_id: meta.host_id,
+                host_name: host.map(|h| h.name),
+                completion: completion_label(completion),
+                result: r,
+            }))
+        }
+        Err(e) => {
+            audit(
+                &state,
+                &principal,
+                host.as_ref(),
+                Some(&sid),
+                cmd,
+                None,
+                "error",
+                Some(e.to_string()),
+            )
+            .await;
+            Err(e)
+        }
+    }
+}
+
 // ── 辅助 ──
 
 fn require_exec(principal: &AgentPrincipal) -> AppResult<()> {
@@ -439,6 +671,41 @@ fn require_exec(principal: &AgentPrincipal) -> AppResult<()> {
             "this token does not grant the exec capability".into(),
         ))
     }
+}
+
+/// 护栏放行判定：Agent 令牌看令牌开关；全局令牌看本次请求是否显式放行
+fn danger_allowed(principal: &AgentPrincipal, requested: Option<bool>) -> bool {
+    principal.scopes.allow_dangerous || (principal.is_global && requested == Some(true))
+}
+
+/// 命中危险命令护栏时写审计并返回 403
+async fn guard_dangerous(
+    state: &AppState,
+    principal: &AgentPrincipal,
+    host: Option<&crate::models::Host>,
+    sid: &str,
+    cmd: &str,
+    allow_dangerous: bool,
+) -> AppResult<()> {
+    let verdict = agent_svc::detect_danger(cmd);
+    if !verdict.dangerous || allow_dangerous {
+        return Ok(());
+    }
+    let reason = verdict.reason.unwrap_or_else(|| "dangerous command".into());
+    audit(
+        state,
+        principal,
+        host,
+        Some(sid),
+        cmd.to_string(),
+        None,
+        "denied",
+        Some(format!("dangerous: {reason}")),
+    )
+    .await;
+    Err(AppError::Forbidden(format!(
+        "command blocked by safety check: {reason}"
+    )))
 }
 
 /// 写审计；失败只记日志——命令已经执行，不能因为审计写不进去就让调用方重跑
@@ -454,7 +721,8 @@ async fn audit(
     detail: Option<impl Into<String>>,
 ) {
     let entry = agent_svc::AuditEntry {
-        token_id: Some(principal.token_id),
+        // 全局令牌没有 agent_tokens 行：token_id 留空，靠 token_name 区分
+        token_id: (!principal.is_global).then_some(principal.token_id),
         token_name: Some(principal.token_name.clone()),
         host_id: host.map(|h| h.id),
         host_name: host.map(|h| h.name.clone()),

@@ -42,5 +42,5 @@ pub async fn ws_handler(
         flow_control: host.flow_control.clone().unwrap_or_else(|| "none".into()),
     };
 
-    Ok(ws.on_upgrade(move |socket| service::serial::handle(socket, sid, config)))
+    Ok(ws.on_upgrade(move |socket| service::serial::handle(socket, sid, config, host_id)))
 }

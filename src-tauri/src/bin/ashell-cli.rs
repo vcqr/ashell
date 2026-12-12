@@ -9,10 +9,15 @@
 //! ashell-cli exec prod-web --json -- 'cd /srv && git pull'
 //! ashell-cli sessions
 //! ashell-cli disconnect <sid>
-//! ashell-cli mcp                      # stdio MCP 服务端，供 AI Agent 客户端拉起
+//! ashell-cli terminal-sessions            # 用户在 UI 里打开的终端
+//! ashell-cli terminal-exec <sid> -- uptime
+//! ashell-cli mcp                         # stdio MCP 服务端，供 AI Agent 客户端拉起
 //! ```
 //!
-//! 令牌优先级：`--token` > `ASHELL_TOKEN` > `~/.ashell/cli-token`。
+//! 凭据：`--token`（Agent 令牌）或 `--global-token`（全局访问令牌，范围全开），
+//! 也可用环境变量 `ASHELL_TOKEN` / `ASHELL_GLOBAL_TOKEN`。命令行显式传入的值优先于
+//! 环境变量；Agent 令牌最后还会回退到 `~/.ashell/cli-token`。全局令牌**只认参数**，
+//! 不会去读本机的令牌文件。
 //! 服务地址优先级：`--server` > `ASHELL_SERVER` > `http://127.0.0.1:8090`。
 
 #[path = "ashell-cli/mcp.rs"]
@@ -41,9 +46,14 @@ struct Cli {
     #[arg(long, global = true, env = "ASHELL_SERVER")]
     server: Option<String>,
 
-    /// Agent 令牌（默认读 ASHELL_TOKEN，再默认 ~/.ashell/cli-token）
-    #[arg(long, global = true, env = "ASHELL_TOKEN")]
+    /// Agent 令牌（环境变量 ASHELL_TOKEN；再默认 ~/.ashell/cli-token）
+    #[arg(long, global = true)]
     token: Option<String>,
+
+    /// 全局访问令牌（范围全开，只认参数不读文件；与 --token 互斥）。环境变量
+    /// ASHELL_GLOBAL_TOKEN。值从「设置 → 安全 → 当前访问令牌」查看
+    #[arg(long, global = true, conflicts_with = "token")]
+    global_token: Option<String>,
 
     /// 输出 JSON
     #[arg(long, global = true)]
@@ -79,6 +89,10 @@ enum Command {
         #[arg(long)]
         close: bool,
 
+        /// 放行危险命令护栏（仅全局访问令牌生效；Agent 令牌以令牌自身的开关为准）
+        #[arg(long)]
+        allow_dangerous: bool,
+
         /// 要在远端执行的命令（写在 `--` 之后，原样传递）
         #[arg(last = true, required = true, num_args = 1..)]
         cmd: Vec<String>,
@@ -91,6 +105,31 @@ enum Command {
     Disconnect {
         /// 会话 id
         sid: String,
+    },
+
+    /// 列出可复用的已激活终端会话（用户在 UI 里打开的终端；本地终端仅全局令牌可见）
+    TerminalSessions,
+
+    /// 往已激活的终端会话注入命令（复用用户屏幕上的 shell：有状态、有 TTY）
+    TerminalExec {
+        /// 终端会话 id（见 terminal-sessions）
+        sid: String,
+
+        /// 等待输出的硬上限秒数（1-120）
+        #[arg(
+            long,
+            default_value_t = DEFAULT_TIMEOUT_SECS,
+            value_parser = clap::value_parser!(u64).range(1..=MAX_TIMEOUT_SECS)
+        )]
+        timeout: u64,
+
+        /// 放行危险命令护栏（仅全局访问令牌生效；Agent 令牌以令牌自身的开关为准）
+        #[arg(long)]
+        allow_dangerous: bool,
+
+        /// 要注入的命令（写在 `--` 之后，原样传递）
+        #[arg(last = true, required = true, num_args = 1..)]
+        cmd: Vec<String>,
     },
 
     /// 以 stdio 方式启动 MCP 服务端（由 AI Agent 客户端拉起，协议走标准输入输出）
@@ -144,14 +183,33 @@ fn build_opts(cli: &Cli) -> Result<Opts> {
         .server
         .clone()
         .unwrap_or_else(|| DEFAULT_SERVER.to_string());
-    let token = cli.token.clone().or_else(read_token_file).ok_or_else(|| {
-        anyhow!("no agent token: pass --token, set ASHELL_TOKEN, or write ~/.ashell/cli-token")
-    })?;
+    // 命令行显式传入 > 环境变量 > ~/.ashell/cli-token。环境变量手工读取而不交给
+    // clap：clap 把 env 来源的值也算「已传入」，会让 --global-token 与环境里的
+    // ASHELL_TOKEN 误报互斥
+    let token = cli
+        .global_token
+        .clone()
+        .or_else(|| cli.token.clone())
+        .or_else(|| env_token("ASHELL_GLOBAL_TOKEN"))
+        .or_else(|| env_token("ASHELL_TOKEN"))
+        .or_else(read_token_file)
+        .ok_or_else(|| {
+            anyhow!(
+                "no token: pass --token / --global-token, set ASHELL_TOKEN, \
+                 or write ~/.ashell/cli-token"
+            )
+        })?;
     Ok(Opts {
         server: server.trim_end_matches('/').to_string(),
         token: token.trim().to_string(),
         json: cli.json,
     })
+}
+
+/// 环境变量形式的令牌；未设置或为空视为没有
+fn env_token(name: &str) -> Option<String> {
+    let t = std::env::var(name).ok()?;
+    (!t.trim().is_empty()).then_some(t)
 }
 
 fn read_token_file() -> Option<String> {
@@ -214,13 +272,48 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             timeout,
             fresh,
             close,
+            allow_dangerous,
             cmd,
         } => {
             let cmd = cmd.join(" ");
             if cmd.trim().is_empty() {
                 bail!("exec needs a command, e.g. `ashell-cli exec 1 -- uptime`");
             }
-            exec(&client, opts, &host, &cmd, timeout, fresh, close).await
+            exec(
+                &client,
+                opts,
+                &host,
+                &cmd,
+                timeout,
+                fresh,
+                close,
+                allow_dangerous,
+            )
+            .await
+        }
+        Command::TerminalSessions => {
+            let data = call(
+                &client,
+                opts,
+                reqwest::Method::GET,
+                "/api/agent/terminal-sessions",
+                None,
+            )
+            .await?;
+            print_terminal_sessions(&data, opts.json);
+            Ok(0)
+        }
+        Command::TerminalExec {
+            sid,
+            timeout,
+            allow_dangerous,
+            cmd,
+        } => {
+            let cmd = cmd.join(" ");
+            if cmd.trim().is_empty() {
+                bail!("terminal-exec needs a command, e.g. `ashell-cli terminal-exec <sid> -- uptime`");
+            }
+            terminal_exec(&client, opts, &sid, &cmd, timeout, allow_dangerous).await
         }
         Command::Mcp => {
             mcp::serve(opts.clone()).await?;
@@ -229,6 +322,79 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
     }
 }
 
+/// 往用户已打开的终端注入命令。与 [`exec`] 不同，这里借用的是用户屏幕上的那条
+/// shell：有状态、有 TTY，命令对用户可见。
+async fn terminal_exec(
+    client: &reqwest::Client,
+    opts: &Opts,
+    sid: &str,
+    cmd: &str,
+    timeout_secs: u64,
+    allow_dangerous: bool,
+) -> Result<i32> {
+    let data = call(
+        client,
+        opts,
+        reqwest::Method::POST,
+        &format!("/api/agent/terminal-sessions/{sid}/exec"),
+        Some(json!({
+            "cmd": cmd,
+            "wait_ms": timeout_secs * 1000,
+            "allow_dangerous": allow_dangerous,
+        })),
+    )
+    .await
+    .context("terminal exec")?;
+
+    let output = data.get("output").and_then(Value::as_str).unwrap_or("");
+    let flag = |name: &str| data.get(name).and_then(Value::as_bool).unwrap_or(false);
+    let (timed_out, quiesced, session_closed, truncated) = (
+        flag("timed_out"),
+        flag("quiesced"),
+        flag("session_closed"),
+        flag("truncated"),
+    );
+    let exit_code = data.get("exit_code").and_then(Value::as_i64);
+    let no_signal = data.get("completion").and_then(Value::as_str) == Some("none");
+
+    if opts.json {
+        println!("{data}");
+    } else {
+        print!("{output}");
+        if !output.is_empty() && !output.ends_with('\n') {
+            println!();
+        }
+        if timed_out {
+            eprintln!(
+                "ashell-cli: timed out after {timeout_secs}s; the command may still be running in the terminal"
+            );
+        } else if session_closed {
+            eprintln!("ashell-cli: the terminal session closed while collecting; output may be incomplete");
+        } else if exit_code.is_none() {
+            // 拿不到退出码不当作失败：无完成信号的终端（本地 / Telnet / 串口、
+            // csh / fish）本就没有；有钩子却没等到事件才需要提醒命令可能还在跑
+            if no_signal {
+                eprintln!("ashell-cli: exit code unavailable on this terminal (no completion signal); judge the result from the output");
+            } else if quiesced {
+                eprintln!("ashell-cli: completion signal not observed; the command may still be running in the terminal");
+            } else {
+                eprintln!("ashell-cli: exit code unavailable; judge the result from the output");
+            }
+        }
+        if truncated {
+            eprintln!("ashell-cli: output truncated at the 200KB cap");
+        }
+    }
+
+    // 有完成信号时透传退出码；超时 124（与 GNU timeout 一致）；拿不到退出码不算失败
+    Ok(match exit_code {
+        Some(code) => code as i32,
+        None if timed_out => 124,
+        None => 0,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn exec(
     client: &reqwest::Client,
     opts: &Opts,
@@ -237,6 +403,7 @@ async fn exec(
     timeout_secs: u64,
     fresh: bool,
     close: bool,
+    allow_dangerous: bool,
 ) -> Result<i32> {
     let hosts = call(client, opts, reqwest::Method::GET, "/api/agent/hosts", None).await?;
     let host = resolve_host(&hosts, target)?;
@@ -267,7 +434,11 @@ async fn exec(
         opts,
         reqwest::Method::POST,
         &format!("/api/agent/sessions/{sid}/exec"),
-        Some(json!({ "cmd": cmd, "timeout_ms": timeout_secs * 1000 })),
+        Some(json!({
+            "cmd": cmd,
+            "timeout_ms": timeout_secs * 1000,
+            "allow_dangerous": allow_dangerous,
+        })),
     )
     .await;
 
@@ -424,6 +595,31 @@ fn print_hosts(data: &Value, as_json: bool) {
         let proto = h.get("protocol").and_then(Value::as_str).unwrap_or("ssh");
         let group = h.get("group_name").and_then(Value::as_str).unwrap_or("-");
         println!("{id:<6} {name:<24} {user}@{addr}:{port}  [{proto}]  {group}");
+    }
+}
+
+fn print_terminal_sessions(data: &Value, as_json: bool) {
+    if as_json {
+        println!("{data}");
+        return;
+    }
+    let Some(list) = data.as_array() else {
+        println!("(no data)");
+        return;
+    };
+    if list.is_empty() {
+        println!("(no active terminal sessions)");
+        return;
+    }
+    for s in list {
+        let sid = s.get("sid").and_then(Value::as_str).unwrap_or("-");
+        let kind = s.get("kind").and_then(Value::as_str).unwrap_or("-");
+        let host = s
+            .get("host_name")
+            .and_then(Value::as_str)
+            .unwrap_or("(local)");
+        let completion = s.get("completion").and_then(Value::as_str).unwrap_or("-");
+        println!("{sid}  {kind:<6} {host:<24} [{completion}]");
     }
 }
 

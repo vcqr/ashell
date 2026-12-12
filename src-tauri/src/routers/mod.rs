@@ -332,6 +332,11 @@ pub fn build_router(state: AppState) -> Router {
         )
         // Agent 操作审计
         .route("/api/agent-audit", get(handlers::agent_token::audit))
+        // 查看当前全局访问令牌（需操作密码；供复制进 CLI / MCP 配置）
+        .route(
+            "/api/global-token/reveal",
+            post(handlers::auth::reveal_global_token),
+        )
         .route(
             "/api/weixin/login/start",
             post(handlers::weixin::login_start),
@@ -353,8 +358,9 @@ pub fn build_router(state: AppState) -> Router {
         .layer(RequestBodyLimitLayer::new(UPLOAD_LIMIT))
         .layer(axum_mw::from_fn_with_state(state.clone(), auth_middleware));
 
-    // Agent 侧接口：独立 Router + 独立鉴权（Agent 令牌），与全局 token 的 api
-    // Router 物理隔离——Agent 令牌拿不到 reveal / 备份 / 本地文件 / 微信等能力。
+    // Agent 侧接口：独立 Router + 独立鉴权（Agent 令牌或全局访问令牌），与全局
+    // token 的 api Router 物理隔离——Agent 令牌拿不到 reveal / 备份 / 本地文件 /
+    // 微信等能力。
     let agent = Router::new()
         .route("/api/agent/hosts", get(handlers::agent::hosts))
         .route(
@@ -368,6 +374,14 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/api/agent/sessions/{sid}/exec",
             post(handlers::agent::exec),
+        )
+        .route(
+            "/api/agent/terminal-sessions",
+            get(handlers::agent::terminal_sessions),
+        )
+        .route(
+            "/api/agent/terminal-sessions/{sid}/exec",
+            post(handlers::agent::terminal_exec),
         )
         .layer(DefaultBodyLimit::disable())
         .layer(RequestBodyLimitLayer::new(AGENT_LIMIT))
