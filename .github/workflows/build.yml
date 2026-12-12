@@ -120,7 +120,10 @@ jobs:
           echo "$NOTES" >> "$GITHUB_OUTPUT"
           echo "$EOF" >> "$GITHUB_OUTPUT"
 
-      - uses: tauri-apps/tauri-action@v0
+      # deb/rpm 打包器不接受 semver 预发布版本（0.12.0-beta.1 的连字符非法）：
+      # 预发布 tag 跳过 Linux 桌面包（if 是步骤级关键字，必须与 uses 平级，不能进 with）
+      - if: ${{ !contains(github.ref_name, '-') || !startsWith(matrix.platform, 'ubuntu') }}
+        uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -129,9 +132,6 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: "${{ github.ref_name }}"
           releaseBody: ${{ steps.release_notes.outputs.body || 'See assets to download and install.' }}
-          # deb/rpm 打包器不接受 semver 预发布版本（0.12.0-beta.1 的连字符非法）：
-          # 预发布 tag 跳过 Linux 桌面包，Linux 用户走 CLI 独立压缩包 / ashell-cli serve
-          if: ${{ !contains(github.ref_name, '-') || !startsWith(matrix.platform, 'ubuntu') }}
           releaseDraft: false
           # beta/rc 等预发布 tag（含连字符）→ release 标记 prerelease：
           # GitHub 的 /releases/latest/ 排除预发布版本，稳定用户的自动更新不会被引到 beta
