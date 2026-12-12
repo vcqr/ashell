@@ -713,8 +713,17 @@ async fn guard_dangerous(
         Some(format!("dangerous: {reason}")),
     )
     .await;
+    // 403 里就地写明审批流程：这是 agent 一定会读到的时刻。
+    // 全局令牌可经用户同意后按次放行；Agent 令牌需用户调整令牌设置
+    let hint = if principal.is_global {
+        "if the user explicitly approves THIS command, retry once with allow_dangerous=true; \
+         otherwise do not try to bypass the guard"
+    } else {
+        "this token cannot lift the guard; if the user approves, they need to enable \
+         allow_dangerous on the token in AShell settings"
+    };
     Err(AppError::Forbidden(format!(
-        "command blocked by safety check: {reason}"
+        "command blocked by safety check: {reason}. {hint}"
     )))
 }
 

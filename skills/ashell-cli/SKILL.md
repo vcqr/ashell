@@ -43,6 +43,8 @@ ashell-cli --json exec 12 -- df -h      # 机器可读输出（含 sid / reused 
 
 - **默认 `exec`**：退出码可靠、stdout / stderr 分离；shell 无状态、无 TTY——`cd` / `export`
   不跨调用（用 `cd /dir && cmd`），sudo 需 `-n` 或 NOPASSWD。
+- **明知高危的操作先问再做**：关机重启、批量删除、写块设备、清空目录等会被护栏拦截——
+  先向用户说明操作内容与影响，得到明确同意再执行（含放行参数），不要先斩后奏。
 - **仅当需要用户那条 shell 的现场状态（已 cd、已 `sudo -s`）才用 `terminal-exec`**：有状态、有
   TTY，命令原样出现在用户屏幕上。绝不注入密码或确认输入，绝不跑全屏 / 交互程序（vim、top、
   less、tail -f）。`hooked`（bash / zsh 的 SSH 终端）退出码可信；`none`（本地 / Telnet /
@@ -60,7 +62,7 @@ ashell-cli --json exec 12 -- df -h      # 机器可读输出（含 sid / reused 
 | --- | --- |
 | HTTP 401 | 令牌无效 / 已撤销 / 已过期：停下让用户检查凭据，勿重试 |
 | HTTP 403 `not in this token's scope` | 主机不在授权范围：换范围内主机，或让用户调整授权 |
-| HTTP 403 `blocked by safety check` | 危险命令护栏：仅当用户明确要求且为全局令牌时，该条命令加 `--allow-dangerous`；不要拼接 / 转义绕过 |
+| HTTP 403 `blocked by safety check` | 危险命令护栏。流程：把拦截原因与风险如实告诉用户并征求同意 → 用户同意后才对**这一条**命令加 `--allow-dangerous` 重试（仅全局令牌可放行；Agent 令牌需用户在设置里开启令牌的放行开关）。用户未同意就不执行，也不要拼接 / 转义绕过 |
 | HTTP 409 `hostkey_verify` | 主机密钥未信任：让用户在 AShell 里连一次该主机，再重试 |
 
 ## 作为 MCP 服务端

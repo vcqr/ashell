@@ -61,7 +61,7 @@ pub struct Exec {
     cmd: String,
     /// Hard cap in milliseconds for waiting on the command (default 30000, max 120000).
     timeout_ms: Option<u64>,
-    /// Bypass the dangerous-command guard. Only honored with the global access token; a scoped agent token is never granted this (its own allow_dangerous setting decides). Default: false.
+    /// Bypass the dangerous-command guard. Only honored with the global access token; a scoped agent token is never granted this (its own allow_dangerous setting decides). Default: false. Pass true ONLY after the user explicitly approves this specific command in the conversation; otherwise keep false and explain the block (and the risk) to the user.
     allow_dangerous: Option<bool>,
 }
 
@@ -101,7 +101,7 @@ pub struct TerminalExec {
     cmd: String,
     /// Hard cap in milliseconds for waiting on output (default 30000, max 120000).
     wait_ms: Option<u64>,
-    /// Bypass the dangerous-command guard. Only honored with the global access token; a scoped agent token is never granted this. Default: false.
+    /// Bypass the dangerous-command guard. Only honored with the global access token; a scoped agent token is never granted this. Default: false. Pass true ONLY after the user explicitly approves this specific command in the conversation; otherwise keep false and explain the block (and the risk) to the user.
     allow_dangerous: Option<bool>,
 }
 
@@ -444,7 +444,9 @@ pub async fn serve(opts: Opts) -> anyhow::Result<()> {
              the token is created) and always available to the global access token. Dangerous \
              commands (rm -rf, shutdown/reboot, raw block-device writes, …) are blocked unless \
              the token explicitly allows them (with the global access token, per call via \
-             allow_dangerous=true), and every command is audited."
+             allow_dangerous=true), and every command is audited. When a command is blocked, \
+             explain the reason and the risk to the user and ask for approval; only pass \
+             allow_dangerous=true after the user explicitly agrees."
                 .into(),
         ),
         meta: None,
