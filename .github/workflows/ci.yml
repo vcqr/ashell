@@ -90,8 +90,10 @@ jobs:
       # server 形态（Docker 镜像用的构建组合）单独编译一次：
       # Cargo.toml 里 windows-sys 0.61 / webview2-com 0.39 的钉版本注释都提到
       # 该组合曾在重解析依赖时炸过，需要持续验证
-      - name: server 目标编译
-        run: cargo check --no-default-features --features server
+      # 用 clippy 而不是 check：ashell-server / ashell-cli 两个 bin 带
+      # required-features，上面默认特性的 clippy 根本不会检查到它们
+      - name: server 目标 clippy
+        run: cargo clippy --no-default-features --features server --lib --bins -- -D warnings
         working-directory: src-tauri
 
   sidecar:
