@@ -222,7 +222,6 @@ function scopeText(tok: AgentToken): string {
       groups?: number[]
       hosts?: number[]
       allow_dangerous?: boolean
-      allow_terminal?: boolean
     }
     const parts = [
       t("settings.agentTokens.scopeGroupsCount", { count: s.groups?.length ?? 0 }),
@@ -231,7 +230,6 @@ function scopeText(tok: AgentToken): string {
       }),
     ]
     if (s.allow_dangerous) parts.push(t("settings.agentTokens.allowDangerousTag"))
-    if (s.allow_terminal) parts.push(t("settings.agentTokens.allowTerminalTag"))
     return parts.join(" · ")
   } catch {
     return t("common.unknown")

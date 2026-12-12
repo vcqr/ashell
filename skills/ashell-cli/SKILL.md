@@ -49,8 +49,6 @@ ashell-cli --json exec 12 -- df -h      # 机器可读输出（含 sid / reused 
   串口 / csh·fish）时 `exit_code` 为 null，按输出判断结果。
 - **可观测性只属于 `terminal-exec`**：`exec` 是静默通道——输出只回给调用方，用户屏幕上看不到，
   事后只能查操作审计。需要用户亲眼确认操作过程时，明确选择 terminal-exec 而不是 exec。
-  终端复用按令牌 opt-in：Agent 令牌默认看不到任何终端，创建时需开启「允许终端复用」
-  （allow_terminal）；全局令牌始终可复用。
 
 ## 退出码与错误处理
 

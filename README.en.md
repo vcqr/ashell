@@ -285,8 +285,7 @@ start, while the server form keeps both fixed.
   `~/.ashell/web-token` of the server / serve form is a persisted long-lived credential; never hand it
   out as a temporary token. For unattended automation, prefer an agent token (headless: `ashell-cli serve`).
 - **Observability lives in `terminal-exec`**: commands appear on your screen; `exec` is a silent channel
-  with only post-hoc audit. Terminal reuse is opt-in for agent tokens (enable "Allow terminal reuse"
-  when creating the token, off by default); the global token can always reuse.
+  with only post-hoc audit. An agent token can also reuse open terminals of hosts inside its scope.
 
 ### Headless: no desktop app needed
 

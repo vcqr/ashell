@@ -366,8 +366,6 @@ pub struct KnownHost {
 /// - `hosts`：单台主机白名单（`gid = 0` 的根目录主机只能走这里）
 /// - `caps`：能力位，第一版只有 `exec`
 /// - `allow_dangerous`：是否放行危险命令检测命中的命令（默认 false = 拦截）
-/// - `allow_terminal`：是否允许复用已激活的终端会话（默认 false = 终端不可见，
-///   无人值守场景只走 exec 通道；全局令牌不受此开关约束）
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AgentScopes {
     #[serde(default)]
@@ -378,8 +376,6 @@ pub struct AgentScopes {
     pub caps: Vec<String>,
     #[serde(default)]
     pub allow_dangerous: bool,
-    #[serde(default)]
-    pub allow_terminal: bool,
 }
 
 impl AgentScopes {

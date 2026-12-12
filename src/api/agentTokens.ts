@@ -10,8 +10,6 @@ export interface AgentScopes {
   caps: string[]
   /** 是否放行危险命令检测命中的命令（默认 false = 拦截） */
   allow_dangerous: boolean
-  /** 是否允许复用已激活的终端会话（默认 false = 终端不可见） */
-  allow_terminal: boolean
 }
 
 export interface AgentToken {

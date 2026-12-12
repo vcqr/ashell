@@ -334,7 +334,6 @@ mod tests {
         assert!(s.groups.is_empty() && s.hosts.is_empty());
         assert!(!s.allows_exec());
         assert!(!s.allow_dangerous);
-        assert!(!s.allow_terminal);
 
         let s = parse_scopes("not json");
         assert!(s.groups.is_empty() && s.hosts.is_empty());
@@ -342,19 +341,12 @@ mod tests {
 
     #[test]
     fn scopes_parse_full_payload() {
-        let s = parse_scopes(
-            r#"{"groups":[1,2],"hosts":[7],"caps":["exec"],"allow_dangerous":true,"allow_terminal":true}"#,
-        );
+        let s =
+            parse_scopes(r#"{"groups":[1,2],"hosts":[7],"caps":["exec"],"allow_dangerous":true}"#);
         assert_eq!(s.groups, vec![1, 2]);
         assert_eq!(s.hosts, vec![7]);
         assert!(s.allows_exec());
         assert!(s.allow_dangerous);
-        assert!(s.allow_terminal);
-
-        // 旧令牌的 scopes 缺 allow_terminal 字段 → 反序列化为 false（纪律默认关）
-        let s =
-            parse_scopes(r#"{"groups":[1],"hosts":[],"caps":["exec"],"allow_dangerous":false}"#);
-        assert!(!s.allow_terminal);
     }
 
     /// 删除门禁：未撤销的令牌拒绝删除；撤销后可删，行消失且令牌校验随之失效

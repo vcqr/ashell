@@ -70,8 +70,6 @@ pub async fn agent_auth_middleware(
                 caps: vec!["exec".to_string()],
                 // 护栏不因换成全局令牌而消失：需调用方按请求显式放行
                 allow_dangerous: false,
-                // 终端复用对全局令牌始终开放（不做开关）
-                allow_terminal: true,
             },
             is_global: true,
         });
