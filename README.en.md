@@ -234,6 +234,25 @@ reused (probed first, rebuilt if dead), so multi-turn commands don't re-handshak
 Idle sessions are reaped after 30 minutes, and a token holds at most 16 at once.
 `--fresh` forces a new session, `--close` disconnects right after the command (one-shot).
 
+### Shell completions
+
+```bash
+# bash
+mkdir -p ~/.local/share/bash-completion/completions
+ashell-cli completions bash > ~/.local/share/bash-completion/completions/ashell-cli
+
+# zsh (make sure ~/.zfunc is on fpath, and .zshrc has autoload -Uz compinit && compinit)
+mkdir -p ~/.zfunc
+ashell-cli completions zsh > ~/.zfunc/_ashell-cli
+
+# fish
+mkdir -p ~/.config/fish/completions
+ashell-cli completions fish > ~/.config/fish/completions/ashell-cli.fish
+
+# Windows PowerShell (append to the current user's profile)
+ashell-cli completions powershell >> $PROFILE
+```
+
 ### Skill doc for AI agents
 
 `skills/ashell-cli/SKILL.md` in the repo is an agent-facing usage guide (when to use the CLI,

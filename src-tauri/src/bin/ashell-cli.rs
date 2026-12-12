@@ -27,7 +27,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
+use clap_complete::{generate, Shell};
 use serde_json::{json, Value};
 
 const DEFAULT_SERVER: &str = "http://127.0.0.1:8090";
@@ -134,6 +135,13 @@ enum Command {
 
     /// 以 stdio 方式启动 MCP 服务端（由 AI Agent 客户端拉起，协议走标准输入输出）
     Mcp,
+
+    /// 输出 shell 补全脚本（重定向到对应补全目录，安装方法见 README）
+    Completions {
+        /// 目标 shell
+        #[arg(value_parser = ["bash", "zsh", "fish", "powershell", "elvish"])]
+        shell: String,
+    },
 }
 
 /// 运行期配置：解析后的服务地址与令牌
@@ -147,6 +155,18 @@ pub struct Opts {
 fn main() {
     // clap 解析失败时自带用法提示并以 2 退出
     let cli = Cli::parse();
+
+    // 补全脚本是纯本地生成：不需要令牌与服务地址，也不需要异步运行时
+    if let Command::Completions { shell } = &cli.command {
+        let mut cmd = Cli::command();
+        generate(
+            parse_shell(shell),
+            &mut cmd,
+            "ashell-cli",
+            &mut std::io::stdout(),
+        );
+        return;
+    }
 
     let opts = match build_opts(&cli) {
         Ok(o) => o,
@@ -210,6 +230,17 @@ fn build_opts(cli: &Cli) -> Result<Opts> {
 fn env_token(name: &str) -> Option<String> {
     let t = std::env::var(name).ok()?;
     (!t.trim().is_empty()).then_some(t)
+}
+
+/// `completions` 的 shell 参数 → clap_complete 生成器；取值已被 value_parser 限定
+fn parse_shell(shell: &str) -> Shell {
+    match shell {
+        "zsh" => Shell::Zsh,
+        "fish" => Shell::Fish,
+        "powershell" => Shell::PowerShell,
+        "elvish" => Shell::Elvish,
+        _ => Shell::Bash,
+    }
 }
 
 fn read_token_file() -> Option<String> {
@@ -319,6 +350,8 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             mcp::serve(opts.clone()).await?;
             Ok(0)
         }
+        // main() 在构建运行时之前就处理了；此分支只为穷尽匹配
+        Command::Completions { .. } => unreachable!("completions handled in main"),
     }
 }
 

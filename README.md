@@ -237,6 +237,25 @@ ashell-cli disconnect <sid>               # 主动断开会话
 多轮命令不必每次重新 SSH 握手；会话 30 分钟空闲自动回收，每个令牌最多同时 16 条。
 `--fresh` 强制新建会话，`--close` 执行完立即断开（即用即断）。
 
+### Shell 补全
+
+```bash
+# bash
+mkdir -p ~/.local/share/bash-completion/completions
+ashell-cli completions bash > ~/.local/share/bash-completion/completions/ashell-cli
+
+# zsh（确保 fpath 含 ~/.zfunc，且 .zshrc 里有 autoload -Uz compinit && compinit）
+mkdir -p ~/.zfunc
+ashell-cli completions zsh > ~/.zfunc/_ashell-cli
+
+# fish
+mkdir -p ~/.config/fish/completions
+ashell-cli completions fish > ~/.config/fish/completions/ashell-cli.fish
+
+# Windows PowerShell（追加到当前用户的 profile）
+ashell-cli completions powershell >> $PROFILE
+```
+
 ### 给 AI Agent 的技能文档
 
 仓库内 `skills/ashell-cli/SKILL.md` 是面向 AI Agent 的使用说明（何时用、凭据配置、

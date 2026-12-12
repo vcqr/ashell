@@ -44,7 +44,7 @@ required-features = ["server"]
 default = ["desktop"]
 # Web 服务器形态（ashell-server 二进制 + ashell-cli）；交叉编译/CI 构建时传 --features server
 # clap / rust-mcp-sdk 只有 ashell-cli 用，optional + dep: 引用避免桌面目标报 unused_dependencies
-server = ["dep:clap", "dep:rust-mcp-sdk", "dep:async-trait"]
+server = ["dep:clap", "dep:clap_complete", "dep:rust-mcp-sdk", "dep:async-trait"]
 # Tauri 壳及其插件仅在桌面目标启用；Web server 只依赖纯 Rust 业务层
 desktop = [
     "dep:tauri",
@@ -180,6 +180,9 @@ libc = "0.2"
 
 # ashell-cli 的参数解析（仅 server 形态；见 [features] 的 dep: 引用）
 clap = { version = "4", features = ["derive", "env"], optional = true }
+
+# ashell-cli completions 子命令：shell 补全脚本生成（仅 server 形态）
+clap_complete = { version = "4", optional = true }
 
 # rust-mcp-sdk 的 ServerHandler 是 #[async_trait] trait，实现侧需要同名宏
 async-trait = { version = "0.1", optional = true }

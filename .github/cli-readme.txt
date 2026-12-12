@@ -16,6 +16,7 @@ Agent 授权接口的命令行客户端，同时可作为 MCP（stdio）服务�
   ashell-cli terminal-sessions              列出可复用的已激活终端会话
   ashell-cli terminal-exec <sid> -- <cmd>   往已激活的终端会话注入命令
   ashell-cli mcp                            以 stdio 方式启动 MCP 服务端
+  ashell-cli completions <shell>            输出 shell 补全脚本（bash/zsh/fish/powershell/elvish）
 
   主机可写 id 或名称；`--` 之后的内容原样作为命令执行。
   exec 的退出码透传远端命令退出码，超时为 124。
