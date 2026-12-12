@@ -203,6 +203,7 @@ jobs:
           cp "$bin" "$stage/ashell-cli"
           chmod +x "$stage/ashell-cli"
           sed "s/{{VERSION}}/$version/g" .github/cli-readme.txt > "$stage/README.txt"
+          cp skills/ashell-cli/SKILL.md "$stage/SKILL.md"
           name="ashell-cli_${version}_${os}_${arch}.tar.gz"
           tar -czf "$name" -C cli-staging ashell-cli
           echo "CLI_ARCHIVE=$name" >> "$GITHUB_ENV"
@@ -221,6 +222,7 @@ jobs:
           Copy-Item $bin -Destination "$stage/ashell-cli.exe"
           $readme = (Get-Content .github/cli-readme.txt -Raw -Encoding utf8).Replace("{{VERSION}}", $version)
           Set-Content -Path "$stage/README.txt" -Value $readme -Encoding utf8
+          Copy-Item skills/ashell-cli/SKILL.md -Destination "$stage/SKILL.md"
           $zip = "ashell-cli_${version}_windows_${arch}.zip"
           Compress-Archive -Path "cli-staging\ashell-cli" -DestinationPath $zip -Force
           "CLI_ARCHIVE=$zip" >> $env:GITHUB_ENV

@@ -237,6 +237,13 @@ ashell-cli disconnect <sid>               # 主动断开会话
 多轮命令不必每次重新 SSH 握手；会话 30 分钟空闲自动回收，每个令牌最多同时 16 条。
 `--fresh` 强制新建会话，`--close` 执行完立即断开（即用即断）。
 
+### 给 AI Agent 的技能文档
+
+仓库内 `skills/ashell-cli/SKILL.md` 是面向 AI Agent 的使用说明（何时用、凭据配置、
+`exec` 与 `terminal-exec` 的取舍、退出码与错误处理约定），Release 压缩包随包附带同路径的
+`SKILL.md`。把它复制到 `~/.zcode/skills/ashell-cli/`（ZCode）或 `~/.claude/skills/ashell-cli/`
+（Claude Code），Agent 即可自动学会使用 ashell-cli。
+
 ### 使用全局访问令牌
 
 全局访问令牌就是登录密码。交给 CLI / MCP 时不限主机范围，还能复用你在界面上已经打开的终端：

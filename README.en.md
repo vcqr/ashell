@@ -234,6 +234,13 @@ reused (probed first, rebuilt if dead), so multi-turn commands don't re-handshak
 Idle sessions are reaped after 30 minutes, and a token holds at most 16 at once.
 `--fresh` forces a new session, `--close` disconnects right after the command (one-shot).
 
+### Skill doc for AI agents
+
+`skills/ashell-cli/SKILL.md` in the repo is an agent-facing usage guide (when to use the CLI,
+credential setup, `exec` vs `terminal-exec`, exit-code and error-handling conventions); the release
+archive ships the same file alongside `README.txt`. Copy it to `~/.zcode/skills/ashell-cli/`
+(ZCode) or `~/.claude/skills/ashell-cli/` (Claude Code) and the agent picks it up automatically.
+
 ### Using the global access token
 
 The global access token is the login password. Handed to the CLI / MCP it is not scope-limited, and it

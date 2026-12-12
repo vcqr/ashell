@@ -72,6 +72,8 @@ connect 同样默认复用该主机已有会话（探活后复用），传 fresh
 前提：目标主机的 SSH 主机密钥需已在 AShell 界面里信任（Agent 侧不会自动信任）。
 
 注意
+  - 给 AI Agent 的技能文档见随包 SKILL.md：复制到 ~/.zcode/skills/ashell-cli/（ZCode）
+    或 ~/.claude/skills/ashell-cli/（Claude Code），Agent 即可自动学会使用本工具。
   - exec 走 exec 通道：无 TTY、shell 无状态（cd/export 不跨调用保留）。
   - rm -rf、关机重启、写块设备等高危命令默认被服务端拦截。全局访问令牌需在调用时
     显式放行（--allow-dangerous / allow_dangerous: true），只对当前这一条命令有效。
