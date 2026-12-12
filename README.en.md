@@ -349,6 +349,19 @@ ashell-cli terminal-exec <sid> -- 'git status'  # the command is typed into the 
 
 Replace `ASHELL_TOKEN` with `ASHELL_GLOBAL_TOKEN` to run with the global access token.
 
+**ZCode user-level config** (`~/.zcode/cli/config.json`) must set the protocol version explicitly for
+this server — it implements the stateless MCP 2026-07-28 protocol (no `initialize` handshake). ZCode's
+`protocolVersion` option accepts `legacy` / `auto` / `2026-07-28`:
+
+```json
+"ashell": {
+  "command": "ashell-cli",
+  "args": ["mcp"],
+  "protocolVersion": "2026-07-28",
+  "env": { "ASHELL_SERVER": "…", "ASHELL_GLOBAL_TOKEN": "…" }
+}
+```
+
 Tools: `list_hosts` / `connect` / `exec` / `disconnect` / `list_sessions` / `list_terminal_sessions` / `terminal_exec`.
 
 ### Notes

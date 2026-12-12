@@ -342,6 +342,19 @@ ashell-cli terminal-exec <sid> -- 'git status'  # 命令会原样出现在用户
 
 把 `ASHELL_TOKEN` 换成 `ASHELL_GLOBAL_TOKEN` 即以全局访问令牌运行。
 
+**ZCode 用户级配置**（`~/.zcode/cli/config.json`）需要为该服务器显式指定协议版本——
+本服务端实现 MCP 2026-07-28 无状态协议（无 `initialize` 握手），ZCode 的 `protocolVersion`
+选项支持 `legacy` / `auto` / `2026-07-28`：
+
+```json
+"ashell": {
+  "command": "ashell-cli",
+  "args": ["mcp"],
+  "protocolVersion": "2026-07-28",
+  "env": { "ASHELL_SERVER": "…", "ASHELL_GLOBAL_TOKEN": "…" }
+}
+```
+
 工具：`list_hosts` / `connect` / `exec` / `disconnect` / `list_sessions` / `list_terminal_sessions` / `terminal_exec`。
 
 ### 说明
