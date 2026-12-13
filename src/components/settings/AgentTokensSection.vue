@@ -526,9 +526,19 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
             {{ t("common.copy") }}
           </NButton>
         </div>
-        <NInput :value="revealToken" type="textarea" readonly :autosize="{ minRows: 2, maxRows: 4 }" />
+        <div class="reveal-field reveal-field-lines">
+          <span class="reveal-field-label">{{ t("settings.agentTokens.tokens") }}</span>
+          <NInput
+            :value="revealToken"
+            type="textarea"
+            readonly
+            :autosize="{ minRows: 2, maxRows: 4 }"
+          />
+          <NButton size="small" quaternary @click="copyReveal()">
+            {{ t("common.copy") }}
+          </NButton>
+        </div>
         <NSpace justify="end" style="margin-top: 14px">
-          <NButton @click="copyReveal()">{{ t("common.copy") }}</NButton>
           <NButton type="primary" @click="revealShow = false">{{ t("common.close") }}</NButton>
         </NSpace>
       </NCard>
@@ -676,6 +686,11 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
   align-items: center;
   gap: 8px;
   margin-bottom: 12px;
+}
+
+/* 多行控件（令牌 textarea）与标签、复制按钮顶部对齐 */
+.reveal-field-lines {
+  align-items: flex-start;
 }
 
 .reveal-field-label {
