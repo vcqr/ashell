@@ -220,17 +220,6 @@ fn skill_global_root() -> Result<PathBuf, String> {
     Ok(home.join(".agents").join("skills"))
 }
 
-/// 内置 SKILL.md（tauri resource，随安装包分发；构建期由
-/// scripts/sync-skill-resource.mjs 复制到 src-tauri/resources/）
-fn skill_source(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    app.path()
-        .resolve(
-            "resources/agent/skills/ashell-cli/SKILL.md",
-            tauri::path::BaseDirectory::Resource,
-        )
-        .map_err(|e| format!("无法定位内置技能文档：{e}"))
-}
-
 /// 按标准技能布局复制到目标根目录：`<根>/ashell-cli/SKILL.md`，返回最终路径
 fn write_skill(root: &std::path::Path, app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let src = skill_source(app)?;
