@@ -25,6 +25,7 @@ import {
   revealGlobalToken,
   checkCliInstalled,
   installCli,
+  addCliToPath,
   revokeAgentToken,
   deleteAgentToken,
   type AgentAuditLog,
@@ -83,6 +84,8 @@ const isDesktop = !isWeb
 const isWin = navigator.userAgent.includes("Windows")
 const cliPath = ref<string | null>(null)
 const cliInstalling = ref(false)
+/** 已加入 PATH（仅前端记忆；后端幂等，重复点击也不会重复添加） */
+const cliPathAdded = ref(false)
 /** 下载进度百分比（Content-Length 缺失时为 null，进度条只转圈） */
 const cliProgress = ref<number | null>(null)
 let cliUnlisten: (() => void) | null = null
@@ -106,6 +109,15 @@ async function refreshCli() {
 
 function onManualDownload() {
   openExternal(cliReleaseUrl.value)
+}
+
+async function onAddToPath() {
+  try {
+    message.success(await addCliToPath())
+    cliPathAdded.value = true
+  } catch (e) {
+    message.error(errMsg(e))
+  }
 }
 
 async function onInstallCli() {
@@ -459,8 +471,14 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
         :border-radius="4"
         style="max-width: 480px"
       />
-      <p v-if="cliPath" class="settings-hint">
+      <p v-if="cliPath && !cliPathAdded" class="settings-hint">
         {{ isWin ? t("settings.agentTokens.cliPathHintWin") : t("settings.agentTokens.cliPathHintUnix") }}
+        <NButton size="tiny" quaternary type="primary" @click="onAddToPath">
+          {{ t("settings.agentTokens.addToPath") }}
+        </NButton>
+      </p>
+      <p v-if="cliPath && cliPathAdded" class="settings-hint">
+        {{ t("settings.agentTokens.cliPathAdded") }}
       </p>
     </div>
 

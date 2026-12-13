@@ -525,6 +525,8 @@ export default {
     cliManualDownload: "Manual download",
     cliReinstall: "Reinstall",
     cliInstalled: "Installed",
+    addToPath: "Add to PATH",
+    cliPathAdded: "Added to PATH: ashell-cli is available in new terminals (reopen or re-source already-open ones).",
     cliPathHintUnix:
       'Installed. Add ~/.ashell/bin to PATH to run ashell-cli from anywhere: add export PATH="$HOME/.ashell/bin:$PATH" to ~/.zshrc / ~/.bashrc',
     cliPathHintWin:

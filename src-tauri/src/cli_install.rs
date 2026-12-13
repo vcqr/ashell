@@ -112,6 +112,97 @@ pub async fn install_cli(app: tauri::AppHandle) -> Result<String, String> {
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// 把 `~/.ashell/bin` 加入用户的 PATH 配置，返回给用户看的状态文案。
+/// 幂等：重复调用不重复添加。
+#[tauri::command]
+pub async fn add_cli_to_path() -> Result<String, String> {
+    #[cfg(unix)]
+    {
+        let home = std::env::var("HOME").map_err(|_| "无法确定用户主目录".to_string())?;
+        let shell = std::env::var("SHELL").unwrap_or_default();
+        let (rc, export) = if shell.ends_with("zsh") {
+            (
+                format!("{home}/.zshrc"),
+                format!(r#"export PATH="{home}/.ashell/bin:$PATH""#),
+            )
+        } else if shell.ends_with("bash") {
+            (
+                format!("{home}/.bashrc"),
+                format!(r#"export PATH="{home}/.ashell/bin:$PATH""#),
+            )
+        } else {
+            return Err(format!(
+                "未能识别默认 shell（{shell:?}）。请手动把 export PATH=\"{home}/.ashell/bin:$PATH\" 加到你的 shell 配置里"
+            ));
+        };
+        let content = std::fs::read_to_string(&rc).unwrap_or_default();
+        if content.contains(".ashell/bin") {
+            return Ok(format!("已在 {rc} 中，无需重复添加"));
+        }
+        use std::io::Write;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&rc)
+            .and_then(|mut f| {
+                f.write_all(format!("\n# added by AShell (ashell-cli)\n{export}\n").as_bytes())
+            })
+            .map_err(|e| format!("写入 {rc} 失败：{e}"))?;
+        return Ok(format!(
+            "已写入 {rc}；新开的终端生效，当前终端请先执行 source {rc}"
+        ));
+    }
+
+    #[cfg(windows)]
+    {
+        let dir = bin_path()?
+            .parent()
+            .ok_or_else(|| "无法确定安装目录".to_string())?
+            .to_string_lossy()
+            .into_owned();
+        // 读改写走 PowerShell：DoNotExpandEnvironmentNames 保持 %VAR% 原样，
+        // SetValue 保留注册表原值类型（REG_EXPAND_SZ 不被降级成 REG_SZ）
+        let dir_ps = dir.replace('\'', "''");
+        let script = format!(
+            "$dir = '{dir_ps}'; \
+             $reg = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true); \
+             if ($null -eq $reg) {{ throw 'registry open failed' }}; \
+             $val = $reg.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); \
+             if ($val -like '*\\.ashell\\bin*') {{ Write-Output 'exists' }} else {{ \
+               if ([string]::IsNullOrEmpty($val)) {{ \
+                 $reg.SetValue('Path', $dir, [Microsoft.Win32.RegistryValueKind]::ExpandString) \
+               }} else {{ \
+                 $kind = $reg.GetValueKind('Path'); $reg.SetValue('Path', \"$val;$dir\", $kind) \
+               }}; \
+               Write-Output 'added' }}; \
+             $reg.Close()"
+        );
+        let out = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                &script,
+            ])
+            .output()
+            .map_err(|e| format!("执行 PowerShell 失败：{e}"))?;
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("添加 PATH 失败：{stderr}"));
+        }
+        return Ok(match stdout.as_str() {
+            "added" => "已添加到用户 PATH；新开的终端生效（已打开的终端与 ZCode 需重启）".into(),
+            "exists" => "已在用户 PATH 中，无需重复添加".into(),
+            other => format!("处理结果：{other}"),
+        });
+    }
+
+    #[allow(unreachable_code)]
+    Err("当前平台不支持自动添加 PATH，请手动配置".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::asset_name;

@@ -523,6 +523,8 @@ export default {
     cliManualDownload: "手动下载",
     cliReinstall: "重新安装",
     cliInstalled: "安装完成",
+    addToPath: "加入 PATH",
+    cliPathAdded: "已加入 PATH：新开的终端可直接运行 ashell-cli（已打开的终端需重开或重新 source）。",
     cliPathHintUnix:
       '已安装。把 ~/.ashell/bin 加入 PATH 后可在任意目录直接运行：在 ~/.zshrc / ~/.bashrc 中加 export PATH="$HOME/.ashell/bin:$PATH"',
     cliPathHintWin:

@@ -106,6 +106,13 @@ export async function installCli(): Promise<string> {
   return invoke<string>('install_cli')
 }
 
+/** 把 ~/.ashell/bin 加入用户 PATH（幂等）；返回给用户看的状态文案（仅桌面形态） */
+export async function addCliToPath(): Promise<string> {
+  if (isWeb) throw new Error('CLI PATH setup is desktop-only')
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<string>('add_cli_to_path')
+}
+
 /** 查看/复制全局令牌（需操作密码）；`server` 是本机可用的服务地址（桌面端每次启动随机端口） */
 export function revealGlobalToken(opPassword: string): Promise<{ token: string; server: string }> {
   return request<{ token: string; server: string }>('/api/global-token/reveal', {
