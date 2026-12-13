@@ -171,6 +171,11 @@ jobs:
             # 二进制，构建不含也不需要这两个文件
             Copy-Item "$dir\winpty.dll", "$dir\winpty-agent.exe" -Destination $stage
           }
+          # SKILL.md 随包：NSIS 安装包经 resources 映射（tauri.windows.conf.json，
+          # 平台配置对基础 bundle.resources 是整体替换、Map 须自含全部条目），
+          # 便携包不走安装器，这里按 Resource 目录的相对布局显式补一份
+          New-Item -ItemType Directory -Force -Path "$stage/resources/agent/skills/ashell-cli" | Out-Null
+          Copy-Item "skills/ashell-cli/SKILL.md" -Destination "$stage/resources/agent/skills/ashell-cli/SKILL.md"
           $readme = (Get-Content .github/portable-readme.txt -Raw -Encoding utf8).Replace("{{VERSION}}", $version)
           Set-Content -Path "$stage/使用说明.txt" -Value $readme -Encoding utf8
           Compress-Archive -Path "portable-staging\AShell" -DestinationPath $zip -Force
@@ -264,5 +269,24 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 与 tauri-action（line 126）同一份生成 notes / 预发布判定，
+          # linux job 抢先创建 release 时保持元数据一致
+          RELEASE_NOTES: ${{ steps.release_notes.outputs.body }}
+          IS_PRERELEASE: ${{ contains(github.ref_name, '-') }}
         shell: bash
-        run: gh release upload "$GITHUB_REF_NAME" "$CLI_ARCHIVE" "$CLI_RAW" --clobber
+        run: |
+          # 预发布 tag（含连字符）下 ubuntu 的 tauri-action 被跳过（deb/rpm 不
+          # 接受 semver 预发布版本号），release 依赖 mac/win 的 tauri-action
+          # 创建——linux job 构建更快，直接 upload 会竞态失败（beta.4 实测：
+          # 双平台挂在"upload CLI archive to release"）。这里补"不存在则创建"，
+          # 元数据与 tauri-action 保持一致；双 linux job 并发 create 撞车由
+          # || true 兜底，随后 upload 照常进行
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            pre_flag=""
+            [ "$IS_PRERELEASE" = "true" ] && pre_flag="--prerelease"
+            gh release create "$GITHUB_REF_NAME" \
+              --title "$GITHUB_REF_NAME" \
+              $pre_flag \
+              --notes "$RELEASE_NOTES" || true
+          fi
+          gh release upload "$GITHUB_REF_NAME" "$CLI_ARCHIVE" "$CLI_RAW" --clobber
