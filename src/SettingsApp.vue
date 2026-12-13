@@ -4,10 +4,9 @@
  *
  * 设置窗口只需要：主题/语言/i18n、窗口外观自应用、设置面板本体与跨窗口
  * 同步——不挂 useTabs/usePanels/终端/AI 面板等主窗口重型设施，启动只需
- * 百毫秒级。窗口以 visible:false 创建（newWindow.ts），挂载 + 双 rAF
- * （合成器提交首帧）后 show，首帧即真实面板，无黑闪。
+ * 百毫秒级（vs 完整 App 的秒级），开窗的黑屏闪烁也相应大幅缩短。
  */
-import { computed, onBeforeUnmount, onMounted, watch } from "vue";
+import { computed, onBeforeUnmount, watch } from "vue";
 import {
   NConfigProvider,
   NMessageProvider,
@@ -121,20 +120,6 @@ function onKeydown(e: KeyboardEvent) {
 window.addEventListener("keydown", onKeydown, true);
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown, true);
-});
-
-// ── 挂载后双 rAF 再 show：等合成器提交面板首帧，窗口出现即真实内容 ──
-onMounted(() => {
-  if (!isTauri) return;
-  void import("@tauri-apps/api/window").then(({ getCurrentWindow }) => {
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        getCurrentWindow().show().catch(() => {
-          // ignore：index.html 内联脚本 3 秒兜底
-        });
-      }),
-    );
-  });
 });
 </script>
 

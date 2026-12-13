@@ -8,7 +8,7 @@
     <style>
       /* 与 index.html 同款透明基底：窗口本身透明（transparent + 自绘圆角），
          背景一律由 DOM 层呈现。轻量入口不做 boot-splash——只挂设置 UI，
-         启动为百毫秒级，窗口在挂载后（合成器提交首帧）由 SettingsApp show */
+         启动为百毫秒级。窗口默认 visible:true 创建，即刻现身。 */
       html,
       body,
       #app {
@@ -20,30 +20,6 @@
         background: transparent;
       }
     </style>
-    <script>
-      // 兜底：设置窗口以 visible:false 创建（newWindow.ts 的 HIDDEN_AT_CREATION），
-      // 正常路径由 SettingsApp 在挂载 + 双 rAF 后 show。轻量入口若意外挂载失败，
-      // 窗口会一直隐藏——3 秒后强制 show 给出反馈。正常路径下早已可见，no-op。
-      (function () {
-        try {
-          var internals = window.__TAURI_INTERNALS__;
-          if (!internals || typeof internals.invoke !== "function") return;
-          var label =
-            internals.metadata &&
-            internals.metadata.currentWindow &&
-            internals.metadata.currentWindow.label;
-          setTimeout(function () {
-            try {
-              internals.invoke("plugin:window|show", label ? { label: label } : undefined);
-            } catch (e) {
-              // ignore
-            }
-          }, 3000);
-        } catch (e) {
-          // ignore
-        }
-      })();
-    </script>
   </head>
   <body>
     <div id="app"></div>

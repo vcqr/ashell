@@ -65,56 +65,6 @@
         }
       })();
     </script>
-    <script>
-      // solo 独立窗口（newwin=1）以 visible:false 创建（newWindow.ts 的
-      // HIDDEN_AT_CREATION），正常路径由 useWindowControls 在 Vue 挂载 + 双
-      // rAF（合成器提交首帧）后 show——窗口出现的第一帧即真实面板。
-      //
-      // 本脚本做两件事：
-      // 1) 把 boot-splash 对动态窗口透明化：show 若仍赶上合成滞后，屏上残留
-      //    的是透明帧而非暗色 splash（黑闪的最后一道保险）。主窗口不含
-      //    newwin，保持暗色 splash 的既有启动体验。
-      // 2) 兜底：Vue 启动异常（bundle 加载失败等）时挂载永远不发生、窗口一
-      //    直隐藏——3 秒后恢复 splash 可见度并强制 show，给出"点了有反应"的
-      //    反馈。正常路径下窗口早已可见，show 为无害 no-op。
-      // Web 端（浏览器弹窗）无 __TAURI_INTERNALS__，整体 no-op（splash 照常显示）。
-      (function () {
-        try {
-          if (new URLSearchParams(window.location.search).get("newwin") !== "1") return;
-          var internals = window.__TAURI_INTERNALS__;
-          if (!internals || typeof internals.invoke !== "function") return;
-          var bootAlpha = 1;
-          try {
-            var n = Number(localStorage.getItem("ashell:window-opacity"));
-            if (isFinite(n) && n > 0) bootAlpha = Math.min(1, Math.max(0.3, n));
-          } catch (e) {
-            // ignore
-          }
-          document.documentElement.style.setProperty("--ashell-boot-alpha", "0");
-          var label =
-            internals.metadata &&
-            internals.metadata.currentWindow &&
-            internals.metadata.currentWindow.label;
-          setTimeout(function () {
-            try {
-              document.documentElement.style.setProperty(
-                "--ashell-boot-alpha",
-                String(bootAlpha),
-              );
-            } catch (e) {
-              // ignore
-            }
-            try {
-              internals.invoke("plugin:window|show", label ? { label: label } : undefined);
-            } catch (e) {
-              // ignore
-            }
-          }, 3000);
-        } catch (e) {
-          // ignore
-        }
-      })();
-    </script>
   </head>
 
   <body>
