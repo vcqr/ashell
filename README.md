@@ -273,7 +273,7 @@ ashell-cli --global-token <令牌> hosts
 export ASHELL_GLOBAL_TOKEN=<令牌>        # 或用环境变量
 ```
 
-令牌在「设置 → 安全 → 当前访问令牌 → 查看」获取，需要操作密码；同一弹窗会给出服务地址——
+令牌在「设置 → Agent 访问令牌 → 全局令牌 → 查看」获取，需要操作密码；同一弹窗会给出服务地址——
 桌面端的服务端口每次启动随机分配，令牌也是每次启动重新生成（服务器形态两者都固定）。
 
 - 凭据优先级：命令行 `--global-token` / `--token` > 环境变量 `ASHELL_GLOBAL_TOKEN` / `ASHELL_TOKEN` >

@@ -91,6 +91,14 @@ export function revokeAgentToken(id: number, opPassword: string): Promise<AgentT
 }
 
 /** 永久删除已撤销的令牌（审计快照保留） */
+/** 查看/复制全局令牌（需操作密码）；`server` 是本机可用的服务地址（桌面端每次启动随机端口） */
+export function revealGlobalToken(opPassword: string): Promise<{ token: string; server: string }> {
+  return request<{ token: string; server: string }>('/api/global-token/reveal', {
+    method: 'POST',
+    json: { op_password: opPassword },
+  })
+}
+
 /** 一键清空全部审计（需操作密码）；返回删除的条数 */
 export function clearAgentAudit(opPassword: string): Promise<{ cleared: number }> {
   return request<{ cleared: number }>('/api/agent-audit', {

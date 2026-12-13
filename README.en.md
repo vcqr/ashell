@@ -272,7 +272,7 @@ ashell-cli --global-token <token> hosts
 export ASHELL_GLOBAL_TOKEN=<token>        # or via environment variable
 ```
 
-Get it under *Settings → Security → Current Access Token → Reveal* (requires the operation password).
+Get it under *Settings → Agent Access Tokens → Global Token → Reveal* (requires the operation password).
 The same dialog shows the server address: the desktop app picks a random port and a fresh token on every
 start, while the server form keeps both fixed.
 

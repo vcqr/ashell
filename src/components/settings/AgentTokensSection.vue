@@ -15,10 +15,12 @@ import {
 import { useI18n } from "vue-i18n"
 import { ApiError } from "@/api/client"
 import { useHostStore } from "@/stores/hosts"
+import { getOpPasswordStatus } from "@/api/security"
 import {
   listAgentTokens,
   listAgentAudit,
   clearAgentAudit,
+  revealGlobalToken,
   revokeAgentToken,
   deleteAgentToken,
   type AgentAuditLog,
@@ -48,6 +50,13 @@ const secret = ref("")
 const pendingRevoke = ref<AgentToken | null>(null)
 /** 清空审计：同样走「确认 → 操作密码」两道门 */
 const pendingClear = ref(false)
+/** 全局令牌查看：操作密码门禁 → 一次性展示弹窗（令牌 + 服务地址） */
+const pendingReveal = ref(false)
+const opSet = ref(false)
+const revealShow = ref(false)
+const revealToken = ref("")
+const revealServer = ref("")
+const revealLoading = ref(false)
 const verifyShow = ref(false)
 
 const audit = ref<AgentAuditLog[]>([])
@@ -56,6 +65,14 @@ const auditTokenId = ref<number | null>(null)
 /** 审计每页条数；返回不足一页 = 已到最早记录，隐藏「加载更多」 */
 const AUDIT_PAGE_SIZE = 50
 const auditExhausted = ref(false)
+
+const verifyDesc = computed(() =>
+  pendingReveal.value
+    ? t("settings.agentTokens.revealVerifyDesc")
+    : pendingClear.value
+      ? t("settings.agentTokens.clearVerifyDesc")
+      : undefined,
+)
 
 const tokenOptions = computed(() => [
   { label: t("settings.agentTokens.auditAllTokens"), value: 0 },
@@ -117,6 +134,10 @@ async function loadMoreAudit() {
 onMounted(() => {
   void refresh()
   void refreshAudit()
+  // 全局令牌「查看」的前置检查用：未设置操作密码时直接提示，不弹验证框
+  void getOpPasswordStatus()
+    .then((r) => (opSet.value = r.set))
+    .catch(() => {})
   // 覆盖主机数按当前分组/主机树计算，确保树已加载
   void hostStore.refresh().catch(() => {
     // 加载失败不影响列表展示，仅覆盖数按 0 处理
@@ -195,7 +216,40 @@ function onClearAudit() {
   })
 }
 
+function onReveal() {
+  if (!opSet.value) {
+    message.warning(t("settings.agentTokens.revealNeedOpPassword"))
+    return
+  }
+  pendingReveal.value = true
+  verifyShow.value = true
+}
+
+async function copyReveal(text = revealToken.value) {
+  try {
+    await copyText(text)
+    message.success(t("common.copySuccess"))
+  } catch {
+    message.error(t("common.copyFailed"))
+  }
+}
+
 async function onVerified(password: string) {
+  if (pendingReveal.value) {
+    pendingReveal.value = false
+    revealLoading.value = true
+    try {
+      const r = await revealGlobalToken(password)
+      revealToken.value = r.token
+      revealServer.value = r.server
+      revealShow.value = true
+    } catch (e) {
+      message.error(errMsg(e))
+    } finally {
+      revealLoading.value = false
+    }
+    return
+  }
   if (pendingClear.value) {
     pendingClear.value = false
     try {
@@ -287,6 +341,21 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
 <template>
   <section class="settings-section">
     <div class="settings-section-title">{{ t("settings.agentTokens.title") }}</div>
+
+    <div class="settings-subgroup">{{ t("settings.agentTokens.global") }}</div>
+    <div class="settings-block">
+      <div class="setting-row">
+        <div class="setting-row-main">
+          <div class="setting-row-label">{{ t("settings.agentTokens.global") }}</div>
+        </div>
+        <div class="setting-row-control">
+          <NButton size="small" :loading="revealLoading" @click="onReveal">
+            {{ t("settings.agentTokens.revealBtn") }}
+          </NButton>
+        </div>
+      </div>
+    </div>
+    <p class="settings-hint">{{ t("settings.agentTokens.globalHint") }}</p>
 
     <div class="settings-subgroup">{{ t("settings.agentTokens.tokens") }}</div>
     <div class="settings-block">
@@ -423,7 +492,47 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
       @done="refresh"
     />
 
-    <OpPasswordModal v-model:show="verifyShow" mode="verify" @verified="onVerified" />
+    <OpPasswordModal
+      v-model:show="verifyShow"
+      mode="verify"
+      :verify-description="verifyDesc"
+      @verified="onVerified"
+    />
+
+    <!-- 全局令牌：操作密码验证通过后一次性展示（令牌 + 服务地址） -->
+    <NModal
+      :show="revealShow"
+      :mask-closable="false"
+      @update:show="(v: boolean) => (revealShow = v)"
+    >
+      <NCard
+        style="width: 520px; max-width: 92vw"
+        :title="t('settings.agentTokens.revealTitle')"
+        size="small"
+        :bordered="false"
+        role="dialog"
+        aria-modal="true"
+      >
+        <NText
+          depth="3"
+          style="display: block; margin-bottom: 12px; font-size: calc(13px * var(--ashell-ui-font-scale, 1))"
+        >
+          {{ t("settings.agentTokens.revealHint") }}
+        </NText>
+        <div v-if="revealServer" class="reveal-field">
+          <span class="reveal-field-label">{{ t("settings.agentTokens.revealServer") }}</span>
+          <NInput :value="revealServer" readonly size="small" />
+          <NButton size="small" quaternary @click="copyReveal(revealServer)">
+            {{ t("common.copy") }}
+          </NButton>
+        </div>
+        <NInput :value="revealToken" type="textarea" readonly :autosize="{ minRows: 2, maxRows: 4 }" />
+        <NSpace justify="end" style="margin-top: 14px">
+          <NButton @click="copyReveal()">{{ t("common.copy") }}</NButton>
+          <NButton type="primary" @click="revealShow = false">{{ t("common.close") }}</NButton>
+        </NSpace>
+      </NCard>
+    </NModal>
 
     <!-- 一次性明文：关闭后无法再次查看 -->
     <NModal :show="secretShow" :mask-closable="false" @update:show="(v: boolean) => (secretShow = v)">
@@ -559,6 +668,19 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
   white-space: nowrap;
   font-family: var(--ashell-mono, monospace);
   font-size: calc(11px * var(--ashell-ui-font-scale, 1));
+  color: var(--ashell-text-muted, #98a2b3);
+}
+
+.reveal-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.reveal-field-label {
+  flex: 0 0 auto;
+  font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted, #98a2b3);
 }
 
