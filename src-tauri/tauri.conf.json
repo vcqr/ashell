@@ -4,9 +4,9 @@
   "version": "0.12.0-beta.3",
   "identifier": "com.vcqr.ashell",
   "build": {
-    "beforeDevCommand": "node scripts/sidecar-guard.mjs && npm run dev",
+    "beforeDevCommand": "node scripts/sidecar-guard.mjs && node scripts/sync-skill-resource.mjs && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run sidecar:build && npm run build",
+    "beforeBuildCommand": "node scripts/sync-skill-resource.mjs && npm run sidecar:build && npm run build",
     "beforeBundleCommand": "node scripts/sign-macos.mjs",
     "frontendDist": "../dist"
   },
@@ -40,6 +40,7 @@
     "homepage": "https://github.com/vcqr/ashell",
     "targets": ["deb", "rpm", "dmg", "app", "nsis"],
     "externalBin": ["binaries/app-ai"],
+    "resources": ["resources/agent/skills/ashell-cli/SKILL.md"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

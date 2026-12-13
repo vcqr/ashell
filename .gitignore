@@ -40,3 +40,5 @@ tmp/
 /src-tauri/resources/conpty/bin/
 # winpty 回退后端的构建暂存（同上，tauri.win64.conf.json 映射用）
 /src-tauri/resources/winpty/bin/
+# 技能文档的构建同步产物（sync-skill-resource.mjs 生成，勿提交）
+/src-tauri/resources/agent/

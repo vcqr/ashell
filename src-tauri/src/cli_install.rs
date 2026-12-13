@@ -7,10 +7,18 @@
 
 use std::path::PathBuf;
 
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
-/// 内置 SKILL.md：编译期嵌入（不走 tauri resource，跨平台行为一致）
-const SKILL_MD: &str = include_str!("../../skills/ashell-cli/SKILL.md");
+/// 内置 SKILL.md（tauri resource，随安装包分发；构建期由
+/// scripts/sync-skill-resource.mjs 复制到 src-tauri/resources/）
+fn skill_source(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .resolve(
+            "resources/agent/skills/ashell-cli/SKILL.md",
+            tauri::path::BaseDirectory::Resource,
+        )
+        .map_err(|e| format!("无法定位内置技能文档：{e}"))
+}
 
 /// `~/.ashell/bin/ashell-cli[.exe]`
 fn bin_path() -> Result<PathBuf, String> {
@@ -212,15 +220,33 @@ fn skill_global_root() -> Result<PathBuf, String> {
     Ok(home.join(".agents").join("skills"))
 }
 
-/// 按标准技能布局写入：`<根>/ashell-cli/SKILL.md`，返回最终路径
-fn write_skill(root: &std::path::Path) -> Result<PathBuf, String> {
+/// 内置 SKILL.md（tauri resource，随安装包分发；构建期由
+/// scripts/sync-skill-resource.mjs 复制到 src-tauri/resources/）
+fn skill_source(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .resolve(
+            "resources/agent/skills/ashell-cli/SKILL.md",
+            tauri::path::BaseDirectory::Resource,
+        )
+        .map_err(|e| format!("无法定位内置技能文档：{e}"))
+}
+
+/// 按标准技能布局复制到目标根目录：`<根>/ashell-cli/SKILL.md`，返回最终路径
+fn write_skill(root: &std::path::Path, app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let src = skill_source(app)?;
     let dest = root.join("ashell-cli").join("SKILL.md");
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("创建目录 {} 失败：{e}", parent.display()))?;
     }
-    std::fs::write(&dest, SKILL_MD).map_err(|e| format!("写入 {} 失败：{e}", dest.display()))?;
-    log::info!("skill installed: {}", dest.display());
+    std::fs::copy(&src, &dest).map_err(|e| {
+        format!(
+            "复制失败（源 {} → 目标 {}）：{e}",
+            src.display(),
+            dest.display()
+        )
+    })?;
+    log::info!("skill installed: {} → {}", src.display(), dest.display());
     Ok(dest)
 }
 
@@ -233,15 +259,15 @@ pub async fn check_skill_installed() -> Result<Option<String>, String> {
 
 /// 安装到全局技能目录 `~/.agents/skills/ashell-cli/SKILL.md`
 #[tauri::command]
-pub async fn install_skill_global() -> Result<String, String> {
-    let dest = write_skill(&skill_global_root()?)?;
+pub async fn install_skill_global(app: tauri::AppHandle) -> Result<String, String> {
+    let dest = write_skill(&skill_global_root()?, &app)?;
     Ok(dest.to_string_lossy().into_owned())
 }
 
 /// 安装到用户指定的目录（目录选择器选取）；按标准布局写入 `<目录>/ashell-cli/SKILL.md`
 #[tauri::command]
-pub async fn install_skill_to(dest_root: String) -> Result<String, String> {
-    let dest = write_skill(std::path::Path::new(&dest_root))?;
+pub async fn install_skill_to(app: tauri::AppHandle, dest_root: String) -> Result<String, String> {
+    let dest = write_skill(std::path::Path::new(&dest_root), &app)?;
     Ok(dest.to_string_lossy().into_owned())
 }
 
