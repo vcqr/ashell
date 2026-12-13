@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import { RiCloseLine } from "@remixicon/vue"
 import { isTauri, detectMac } from "@/utils/platform"
 import { onTitlebarDblclick } from "@/utils/titlebar"
 import { onBeforeUnmount, onMounted, ref } from "vue"
 import { useI18n } from "vue-i18n"
-import { NButton, NIcon } from "naive-ui"
 
 import WindowControls from "@/components/WindowControls.vue"
 import SettingsPanel from "@/components/settings/SettingsPanel.vue"
@@ -13,13 +11,13 @@ import { listenSettingsGoto, notifySettingsChanged } from "@/utils/settingsSync"
 /**
  * 设置独立窗口（顶栏齿轮 / 空状态 / ⌘, / 供应商深链统一弹出，单实例）。
  *
- * 复用同一 index.html，URL query 携带 tab 深链分区；各分区经 invoke/HTTP
- * 直接访问同进程后端，localStorage 同源共享。窗口为无边框自绘 chrome，
- * 样式与 SFTP/AI 独立窗口一致。
+ * 由 settings.html 轻量入口挂载（src/SettingsApp.vue，不经 App.vue），URL
+ * query 携带 tab 深链分区；各分区经 invoke/HTTP 直接访问同进程后端，
+ * localStorage 同源共享。窗口为无边框自绘 chrome，样式与 SFTP/AI 独立
+ * 窗口一致，关闭走系统窗口控制。
  *
- * 主题状态由 App.vue（solo 窗口同样走完整 App 实例）经 props/v-model 下传，
- * 与原 SettingsModal 的接线一致；变更后经 notifySettingsChanged 广播其他
- * 窗口重放（见 utils/settingsSync）。
+ * 主题状态由 SettingsApp 的 useTheme 实例经 props/v-model 下传；变更后经
+ * notifySettingsChanged 广播其他窗口重放（见 utils/settingsSync）。
  */
 const props = defineProps<{
   themeMode: "system" | "dark" | "light";
@@ -56,16 +54,6 @@ function onThemeModeChange(v: "system" | "dark" | "light") {
   notifySettingsChanged()
 }
 
-function closeWindow() {
-  if (!isTauri) {
-    window.close()
-    return
-  }
-  void import("@tauri-apps/api/window").then(({ getCurrentWindow }) =>
-    getCurrentWindow().close(),
-  )
-}
-
 /** 双击标题栏切换最大化：统一走 onTitlebarDblclick（内建原生路径已被守卫拦下） */
 async function toggleMaximize() {
   if (!isTauri) return
@@ -80,7 +68,8 @@ async function toggleMaximize() {
 
 <template>
   <div class="settingswin-root solo-window">
-    <!-- deep：整条子树可拖拽（可交互元素与 ="false" 区域自动排除），与主窗口头部同策略 -->
+    <!-- deep：整条子树可拖拽（可交互元素与 ="false" 区域自动排除），与主窗口头部同策略。
+         关闭走系统窗口控制（mac 红绿灯 / Win 右侧按钮），不放自定义关闭按钮避免双按钮 -->
     <header
       class="settingswin-header"
       data-tauri-drag-region="deep"
@@ -94,18 +83,6 @@ async function toggleMaximize() {
         <span class="brand-name">{{ t("settings.title") }}</span>
       </div>
       <nav class="drag-spacer" />
-      <NButton
-        quaternary
-        circle
-        size="small"
-        data-tauri-drag-region="false"
-        :title="t('settings.close')"
-        @click="closeWindow"
-      >
-        <template #icon>
-          <NIcon><RiCloseLine /></NIcon>
-        </template>
-      </NButton>
       <WindowControls v-if="!isMac && isTauri" />
     </header>
     <div class="settingswin-body">

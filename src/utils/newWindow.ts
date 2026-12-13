@@ -8,6 +8,16 @@ import { emitSettingsGoto } from "@/utils/settingsSync"
  */
 const WINDOW_TRANSPARENT = detectMac() || detectWindows()
 
+/**
+ * 动态窗口创建时隐藏：默认 visible:true 会让窗口在 WebView 绘制首帧前就
+ * 现身，表现为一闪而过的黑屏（WKWebView 合成是异步的，任何"绘制后早显"
+ * 的脚本时机都抢不过首帧提交）。改为与主窗口（tauri.conf.json）同款：
+ * 创建时不可见，useWindowControls 在 Vue 挂载后 show——首帧即真实面板。
+ * Vue 启动异常的兜底由 index.html 内联脚本承担（3 秒后强制 show 露出
+ * boot-splash）。主窗口不含 newwin 参数，内联脚本对其是 no-op。
+ */
+const HIDDEN_AT_CREATION = { visible: false }
+
 /** Web 端弹出新浏览器窗口；桌面端由 WebviewWindow 实现 */
 function openPopup(url: string, title: string, width: number, height: number): void {
   window.open(url, title, `width=${width},height=${height},noopener`)
@@ -52,6 +62,7 @@ export async function openTabInNewWindow(tab: TerminalTab): Promise<void> {
   const webview = new WebviewWindow(label, {
     url,
     title: tab.title,
+    ...HIDDEN_AT_CREATION,
     width: 1000,
     height: 700,
     decorations: false,
@@ -110,6 +121,7 @@ export async function openSftpInNewWindow(opts: OpenSftpWindowOptions): Promise<
   const webview = new WebviewWindow(label, {
     url,
     title: opts.title ? `SFTP - ${opts.title}` : "SFTP",
+    ...HIDDEN_AT_CREATION,
     width: 1100,
     height: 720,
     minWidth: 860,
@@ -172,6 +184,7 @@ export async function openAiInNewWindow(opts: OpenAiWindowOptions): Promise<void
   const webview = new WebviewWindow(label, {
     url,
     title: opts.title ? `AI - ${opts.title}` : "AI",
+    ...HIDDEN_AT_CREATION,
     width: 480,
     height: 720,
     minWidth: 360,
@@ -225,6 +238,7 @@ export async function openHostInfoInNewWindow(opts: OpenHostInfoWindowOptions): 
   const webview = new WebviewWindow(label, {
     url,
     title: winTitle,
+    ...HIDDEN_AT_CREATION,
     width: 520,
     height: 760,
     minWidth: 400,
@@ -305,7 +319,9 @@ export async function openSettingsInNewWindow(
   seq += 1
   const label = `ashell-settings-${Date.now()}-${seq}`
 
-  const base = window.location.href.split("?")[0]
+  // 轻量独立入口 settings.html：不挂主窗口重型设施，启动百毫秒级
+  // （兼容 dev 相对路径 "/" 与打包后的 ".../index.html" 两种基址）
+  const base = new URL("settings.html", window.location.href.split("?")[0]).href
   const params = new URLSearchParams()
   params.set("newwin", "1")
   params.set("kind", "settings")
@@ -323,6 +339,7 @@ export async function openSettingsInNewWindow(
   const webview = new WebviewWindow(label, {
     url,
     title: winTitle,
+    ...HIDDEN_AT_CREATION,
     width: 980,
     height: 680,
     minWidth: 760,

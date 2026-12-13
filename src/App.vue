@@ -40,7 +40,6 @@ import HostInfoWindow from "@/components/HostInfoWindow.vue";
 import ForwardDrawer from "@/components/ForwardDrawer.vue";
 import TmuxDrawer from "@/components/TmuxDrawer.vue";
 import TemplateDrawer from "@/components/TemplateDrawer.vue";
-import SettingsWindow from "@/components/SettingsWindow.vue";
 import QuitConfirmModal from "@/components/QuitConfirmModal.vue";
 import UpdateChecker from "@/components/UpdateChecker.vue";
 import LoginGate from "@/components/LoginGate.vue";
@@ -56,10 +55,7 @@ import {
   isSettingsWindowOpen,
   openSettingsInNewWindow,
 } from "@/utils/newWindow";
-import {
-  emitSettingsGoto,
-  installSettingsSync,
-} from "@/utils/settingsSync";
+import { installSettingsSync } from "@/utils/settingsSync";
 import { syncUiFontFromStorage } from "@/composables/useUiFont";
 import { syncLocaleFromStorage } from "@/locales";
 import {
@@ -142,11 +138,8 @@ const naiveDateLocale = computed(() =>
 );
 
 const {
-  themeMode,
-  resolvedTheme,
   naiveTheme,
   themeOverrides,
-  themeTitle,
   syncFromStorage: syncThemeFromStorage,
 } = useTheme();
 
@@ -478,12 +471,13 @@ function openProvidersInSettings() {
 // 独立窗口：由 openSftpInNewWindow / openAiInNewWindow / openHostInfoInNewWindow /
 // openSettingsInNewWindow 创建，URL 带 newwin=1&kind=sftp|ai|hostinfo|settings。
 // 走完整 App 实例（providers/api init/theme），但只渲染对应 solo 布局。
+// 设置窗口不走本组件：它是 settings.html 的轻量独立入口（SettingsApp.vue），
+// 仅主窗口/终端弹窗会加载到这里，无 soloSettings 分支。
 const launchParams = new URLSearchParams(window.location.search);
 const soloKind = launchParams.get("newwin") === "1" ? launchParams.get("kind") : null;
 const soloSftp = soloKind === "sftp";
 const soloAi = soloKind === "ai";
 const soloHostInfo = soloKind === "hostinfo";
-const soloSettings = soloKind === "settings";
 
 // 活动栏宽度挂 documentElement：内容区让位计算与右侧抽屉（SFTP / 本地文件 /
 // 模板等，均 Teleport 到 body）共用同一变量。此前挂在 .app-root 上，Teleport
@@ -491,7 +485,7 @@ const soloSettings = soloKind === "settings";
 // 露出一条活动栏宽度的空隙。solo 独立窗口无活动栏，恒为 0。
 watchEffect(() => {
   const w =
-    !soloSftp && !soloAi && !soloHostInfo && !soloSettings && tabs.value.length > 0 && activityBarVisible.value
+    !soloSftp && !soloAi && !soloHostInfo && tabs.value.length > 0 && activityBarVisible.value
       ? "44px"
       : "0px";
   document.documentElement.style.setProperty("--ashell-activity-w", w);
@@ -572,18 +566,8 @@ function toggleQuickConnect() {
   quickConnectOpen.value = !quickConnectOpen.value;
 }
 
-// solo 设置窗口内的快捷键重定向：⌘, 关闭本窗口；⌘⇧M 就地跳供应商分区。
-// 快捷键监听按窗口安装，焦点在设置窗口时命中的是本实例的 handler。
-function closeSelfWindow() {
-  if (!isTauri) {
-    window.close();
-    return;
-  }
-  void import("@tauri-apps/api/window").then(({ getCurrentWindow }) =>
-    getCurrentWindow().close(),
-  );
-}
-
+// 设置窗口内的快捷键重定向（⌘, 关窗 / ⌘⇧M 跳分区）在 SettingsApp.vue 里
+// 自行安装——设置窗口不再加载本组件。
 useGlobalShortcuts({
   isMac,
   tabs,
@@ -592,12 +576,10 @@ useGlobalShortcuts({
   closeTab,
   toggleHosts,
   toggleQuickConnect,
-  toggleSettings: soloSettings ? closeSelfWindow : toggleSettingsWindow,
+  toggleSettings: toggleSettingsWindow,
   toggleAi,
   toggleSftp,
-  toggleAiProviders: soloSettings
-    ? () => emitSettingsGoto("ai-providers")
-    : openProvidersInSettings,
+  toggleAiProviders: openProvidersInSettings,
   toggleHostInfo,
   toggleForward,
   toggleTemplate,
@@ -680,18 +662,10 @@ if (!isTauri) {
         <NNotificationProvider>
           <NotifyBridge />
           <LoginGate>
-            <UpdateChecker
-              v-if="isTauri && !soloSftp && !soloAi && !soloHostInfo && !soloSettings"
-            />
+            <UpdateChecker v-if="isTauri && !soloSftp && !soloAi && !soloHostInfo" />
             <SftpWindow v-if="soloSftp" />
             <AiWindow v-else-if="soloAi" />
             <HostInfoWindow v-else-if="soloHostInfo" />
-            <SettingsWindow
-              v-else-if="soloSettings"
-              v-model:theme-mode="themeMode"
-              :resolved-theme="resolvedTheme"
-              :theme-title="themeTitle"
-            />
             <div v-else class="app-root">
               <!-- 毛玻璃浓度色罩：原生毛玻璃（Windows 的 Acrylic 走 DWM 系统背景
                    路径不接受自定义色罩，macOS 的 UnderWindowBackground 同样无浓度

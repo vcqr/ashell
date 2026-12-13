@@ -47,6 +47,12 @@ export default defineConfig(async () => ({
 
   build: {
     rollupOptions: {
+      // 多页入口：index.html 主应用（含全部窗口复用的完整 App 实例），
+      // settings.html 设置独立窗口的轻量入口（不挂 tabs/终端等重型设施）
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        settings: fileURLToPath(new URL('./settings.html', import.meta.url)),
+      },
       output: {
         // vite 8 (rolldown) 分包：把大体积依赖从主 chunk 拆出并行加载；
         // codemirror 随 FileEditor 异步组件按需加载，其余随主入口并行拉取

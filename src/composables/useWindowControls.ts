@@ -56,10 +56,17 @@ export function useWindowControls(
 
     // tauri.conf 中窗口 visible:false。透明度 CSS 变量已在上面同步设置，
     // 等首帧 DOM patch 后 show，避免透明窗启动先白屏；失败由 Rust fallback 兜底。
+    // show 前再等双 rAF：mount patch 与合成器提交之间有一帧以上的滞后（WKWebView
+    // 异步合成），直接 nextTick show 时屏上残留的还是 boot-splash 的暗色帧——
+    // 表现为动态窗口弹出时"黑一下再出面板"。双 rAF 后首帧即真实内容。
     void nextTick(() => {
-      appWindow.show().catch(() => {
-        // ignore: Rust fallback 会强制 show
-      });
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          appWindow.show().catch(() => {
+            // ignore: Rust fallback 会强制 show
+          });
+        }),
+      );
     });
 
     async function syncMaximized() {
