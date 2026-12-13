@@ -525,9 +525,8 @@ export default {
     cliInstalled: "安装完成",
     addToPath: "加入 PATH",
     cliPathAdded: "已加入 PATH：新开的终端可直接运行 ashell-cli（已打开的终端需重开或重新 source）。",
-    skillStatus: "ZCode：{zcode}；Claude Code：{claude}",
-    skillInstallZcode: "安装到 ZCode",
-    skillInstallClaude: "安装到 Claude Code",
+    skillInstallGlobal: "安装到 ~/.agents",
+    skillInstallPick: "安装到指定目录…",
     skillInstalled: "已安装到 {path}（Agent 重启会话后生效）",
     skillHint: "SKILL.md 让 AI Agent 学会 ashell-cli 的用法与边界；安装后随 Agent 会话自动加载，应用更新后可点一次重新安装。",
     cliPathHintUnix:

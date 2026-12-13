@@ -18,6 +18,7 @@ import { ApiError } from "@/api/client"
 import { useHostStore } from "@/stores/hosts"
 import { getOpPasswordStatus } from "@/api/security"
 import { isWeb, openExternal } from "@/utils/platform"
+import { pickTransferDir } from "@/utils/fileInterop"
 import {
   listAgentTokens,
   listAgentAudit,
@@ -27,7 +28,8 @@ import {
   installCli,
   addCliToPath,
   checkSkillInstalled,
-  installSkill,
+  installSkillGlobal,
+  installSkillTo,
   revokeAgentToken,
   deleteAgentToken,
   type AgentAuditLog,
@@ -94,9 +96,8 @@ let cliUnlisten: (() => void) | null = null
 /** 与本应用同版本的 Release 页：GitHub 直连失败时从这里手动下载 */
 const cliReleaseUrl = ref("https://github.com/vcqr/ashell/releases")
 /** 技能文档落盘路径（null = 未安装） */
-const skillZcode = ref<string | null>(null)
-const skillClaude = ref<string | null>(null)
-const skillInstalling = ref<"zcode" | "claude" | null>(null)
+const skillGlobal = ref<string | null>(null)
+const skillInstalling = ref<"global" | "pick" | null>(null)
 
 async function refreshCli() {
   if (!isDesktop) return
@@ -105,13 +106,10 @@ async function refreshCli() {
   } catch {
     cliPath.value = null
   }
-  for (const t of ["zcode", "claude"] as const) {
-    try {
-      if (t === "zcode") skillZcode.value = await checkSkillInstalled(t)
-      else skillClaude.value = await checkSkillInstalled(t)
-    } catch {
-      /* 检测失败按未安装处理 */
-    }
+  try {
+    skillGlobal.value = await checkSkillInstalled()
+  } catch {
+    /* 检测失败按未安装处理 */
   }
   try {
     const { getVersion } = await import("@tauri-apps/api/app")
@@ -125,12 +123,24 @@ function onManualDownload() {
   openExternal(cliReleaseUrl.value)
 }
 
-async function onInstallSkill(target: "zcode" | "claude") {
-  skillInstalling.value = target
+async function onInstallSkillGlobal() {
+  skillInstalling.value = "global"
   try {
-    const path = await installSkill(target)
-    if (target === "zcode") skillZcode.value = path
-    else skillClaude.value = path
+    skillGlobal.value = await installSkillGlobal()
+    message.success(t("settings.agentTokens.skillInstalled", { path: skillGlobal.value }))
+  } catch (e) {
+    message.error(errMsg(e))
+  } finally {
+    skillInstalling.value = null
+  }
+}
+
+async function onInstallSkillPick() {
+  const dir = await pickTransferDir()
+  if (!dir) return
+  skillInstalling.value = "pick"
+  try {
+    const path = await installSkillTo(dir)
     message.success(t("settings.agentTokens.skillInstalled", { path }))
   } catch (e) {
     message.error(errMsg(e))
@@ -497,29 +507,27 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
       <div class="setting-row">
         <div class="setting-row-main">
           <div class="setting-row-label">SKILL.md</div>
-          <div class="cli-status">
-            {{ t("settings.agentTokens.skillStatus", { zcode: skillZcode ?? t("settings.agentTokens.cliNotInstalled"), claude: skillClaude ?? t("settings.agentTokens.cliNotInstalled") }) }}
-          </div>
+          <div class="cli-status">{{ skillGlobal ?? t("settings.agentTokens.cliNotInstalled") }}</div>
         </div>
         <div class="setting-row-control">
           <NSpace size="small">
             <NButton
               size="small"
               quaternary
-              :loading="skillInstalling === 'zcode'"
+              :loading="skillInstalling === 'global'"
               :disabled="cliPath === null"
-              @click="onInstallSkill('zcode')"
+              @click="onInstallSkillGlobal"
             >
-              {{ t("settings.agentTokens.skillInstallZcode") }}
+              {{ t("settings.agentTokens.skillInstallGlobal") }}
             </NButton>
             <NButton
               size="small"
               quaternary
-              :loading="skillInstalling === 'claude'"
+              :loading="skillInstalling === 'pick'"
               :disabled="cliPath === null"
-              @click="onInstallSkill('claude')"
+              @click="onInstallSkillPick"
             >
-              {{ t("settings.agentTokens.skillInstallClaude") }}
+              {{ t("settings.agentTokens.skillInstallPick") }}
             </NButton>
           </NSpace>
         </div>
