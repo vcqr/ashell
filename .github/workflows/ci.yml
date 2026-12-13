@@ -72,6 +72,15 @@ jobs:
           mkdir -p src-tauri/binaries
           touch "src-tauri/binaries/app-ai-$triple"
 
+      # tauri-build 同样校验 bundle.resources 指向的文件存在。SKILL.md 的源在
+      # skills/ashell-cli/（入库），src-tauri/resources/agent/ 整个目录是构建
+      # 产物被 .gitignore 忽略——本地有文件能跑，CI 检出后缺失会让任何 cargo
+      # 命令失败（build.yml 打包时有同款复制步骤，检查阶段复制源文件即可）
+      - name: 复制 SKILL.md（tauri-build 校验 resources 存在）
+        run: |
+          mkdir -p src-tauri/resources/agent/skills/ashell-cli
+          cp skills/ashell-cli/SKILL.md src-tauri/resources/agent/skills/ashell-cli/SKILL.md
+
       - name: fmt
         run: cargo fmt --all --check
         working-directory: src-tauri
