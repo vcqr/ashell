@@ -66,7 +66,7 @@ async function toggleMaximize() {
 </script>
 
 <template>
-  <div class="aiwin-root">
+  <div class="aiwin-root solo-window">
     <!-- deep：整条子树可拖拽（可交互元素与 ="false" 区域自动排除），与主窗口头部同策略 -->
     <header
       class="aiwin-header"

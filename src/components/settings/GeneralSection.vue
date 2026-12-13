@@ -36,6 +36,7 @@ import {
   type UiFontScalePresetKey,
 } from "@/composables/useUiFont";
 import { contrastTextColor } from "@/utils/color";
+import { notifySettingsChanged } from "@/utils/settingsSync";
 
 const props = defineProps<{ resolvedTheme: ResolvedTheme }>();
 
@@ -199,6 +200,9 @@ const languageOptions: SelectOption[] = [
 
 function onChange(value: LocalePreference) {
   setLocalePreference(value);
+  // 语言不广播到语言 handler 之外（syncLocaleFromStorage 复用 setLocalePreference，
+  // 在其内部通知会形成 A→B→A 风暴），在用户动作入口通知其他窗口重放
+  notifySettingsChanged();
 }
 
 const devtoolsOn = ref(devtoolsEnabled());

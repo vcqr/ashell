@@ -1,5 +1,6 @@
 import { computed, ref, watch, watchEffect } from "vue";
 import { isTauri } from "@/utils/platform";
+import { notifySettingsChanged } from "@/utils/settingsSync";
 
 /**
  * 界面字体设置：字号（仅文字缩放）+ 界面缩放（整体缩放）+ 自定义字体族。
@@ -128,6 +129,18 @@ export function applySavedUiZoom(): void {
 }
 
 /**
+ * 跨窗口设置重放：重读持久化的字号/缩放/字体族（直接给 ref 赋值，不经
+ * set* 动作入口——那会再广播，形成 A→B→A 风暴）。CSS 变量由上方 watchEffect
+ * 自动刷新；界面缩放由 uiZoom 的防抖 watch 自动 applyUiZoom 到本窗口。
+ */
+export function syncUiFontFromStorage(): void {
+  uiFontSize.value = loadRatio(SIZE_KEY);
+  uiZoom.value = loadRatio(ZOOM_KEY);
+  uiFontFamily.value = loadFamily(FAMILY_KEY);
+  uiFontMono.value = loadFamily(MONO_KEY);
+}
+
+/**
  * 界面字体设置。ref 为可写状态，设置页直接 v-model；
  * setFontSize / setUiZoom / resetUiFont 为动作入口。
  */
@@ -141,15 +154,20 @@ export function useUiFont() {
 
   function setFontSize(v: number) {
     uiFontSize.value = Math.min(UI_FONT_SCALE_MAX, Math.max(UI_FONT_SCALE_MIN, v));
+    notifySettingsChanged();
   }
 
   function setSizePreset(key: UiFontScalePresetKey) {
     const preset = UI_FONT_SCALE_PRESETS.find((p) => p.key === key);
-    if (preset) uiFontSize.value = preset.value;
+    if (preset) {
+      uiFontSize.value = preset.value;
+      notifySettingsChanged();
+    }
   }
 
   function setUiZoom(v: number) {
     uiZoom.value = Math.min(UI_FONT_SCALE_MAX, Math.max(UI_FONT_SCALE_MIN, v));
+    notifySettingsChanged();
   }
 
   function resetUiFont() {
@@ -157,6 +175,7 @@ export function useUiFont() {
     uiZoom.value = 1;
     uiFontFamily.value = "";
     uiFontMono.value = "";
+    notifySettingsChanged();
   }
 
   return {

@@ -8,6 +8,7 @@ import {
   lighten,
   normalizeHex,
 } from "@/utils/color";
+import { notifySettingsChanged } from "@/utils/settingsSync";
 import {
   UI_FONT_DEFAULT_STACK,
   UI_MONO_DEFAULT_STACK,
@@ -137,14 +138,21 @@ export function setAccentColor(value: string) {
   const v = value.trim().toLowerCase();
   if (!v || v === "violet") {
     accentColor.value = "";
+    notifySettingsChanged();
     return;
   }
   if (v.startsWith("#")) {
     const n = normalizeHex(v);
-    if (n) accentColor.value = n;
+    if (n) {
+      accentColor.value = n;
+      notifySettingsChanged();
+    }
     return;
   }
-  if (ACCENT_PRESETS.some((p) => p.key === v)) accentColor.value = v;
+  if (ACCENT_PRESETS.some((p) => p.key === v)) {
+    accentColor.value = v;
+    notifySettingsChanged();
+  }
 }
 
 watch(accentColor, (v) => {
@@ -176,7 +184,7 @@ function getSystemTheme(): ResolvedTheme {
 
 /**
  * 主题管理：主题模式（system/dark/light）、强调色、系统主题监听、Naive UI overrides。
- * themeMode 为可写 ref，供 SettingsModal 通过 v-model 修改。
+ * themeMode 为可写 ref，供设置窗口经 v-model 修改。
  */
 export function useTheme() {
   const terminalStore = useTerminalStore();
@@ -384,7 +392,15 @@ export function useTheme() {
     );
   }
 
-  return { themeMode, resolvedTheme, naiveTheme, themeOverrides, themeTitle };
+  // 跨窗口设置重放：重读持久化的主题模式与强调色（直接给 ref 赋值，
+  // 不经 setAccentColor——那会再广播，形成 A→B→A 风暴）；
+  // watchEffect 会自动把 data-ashell-theme 与 --ashell-primary* 刷到本窗口
+  function syncFromStorage() {
+    themeMode.value = loadThemeMode();
+    accentColor.value = loadAccentColor();
+  }
+
+  return { themeMode, resolvedTheme, naiveTheme, themeOverrides, themeTitle, syncFromStorage };
 }
 
 /** naive 主色四项覆盖 */

@@ -53,7 +53,7 @@ async function toggleMaximize() {
 </script>
 
 <template>
-  <div class="hostinfowin-root">
+  <div class="hostinfowin-root solo-window">
     <!-- deep：整条子树可拖拽（可交互元素与 ="false" 区域自动排除），与主窗口头部同策略 -->
     <header
       class="hostinfowin-header"

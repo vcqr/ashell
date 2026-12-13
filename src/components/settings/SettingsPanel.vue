@@ -2,7 +2,6 @@
 import {
   RiAppsLine,
   RiBox3Line,
-  RiCloseLine,
   RiCloudLine,
   RiEqualizerLine,
   RiInboxLine,
@@ -20,11 +19,8 @@ import {
 } from "@remixicon/vue";
 import { computed, nextTick, onBeforeUnmount, ref, watch, type Component } from "vue";
 import {
-  NModal,
-  NCard,
-  NButton,
-  NIcon,
   NInput,
+  NIcon,
 } from "naive-ui";
 
 import { useI18n } from "vue-i18n";
@@ -69,29 +65,27 @@ type SettingsTab =
   | "about";
 
 const props = defineProps<{
-  open: boolean;
   themeMode: ThemeMode;
   resolvedTheme: ResolvedTheme;
   themeTitle: string;
-  /** 打开时直接定位到的分区 key（如 AI 引导卡片「添加供应商」跳转），未传则保持上次位置 */
+  /** 挂载时定位到的分区 key（如 AI 引导卡片「添加供应商」跳转），未传则保持上次位置 */
   initialTab?: string;
 }>();
 
 const emit = defineEmits<{
-  (e: "update:open", value: boolean): void;
   (e: "update:themeMode", value: ThemeMode): void;
 }>();
 
 const { t } = useI18n();
 const activeTab = ref<SettingsTab>("general");
 
-// 带 initialTab 打开时定位到指定分区；不带则沿用上次的 activeTab
-watch(
-  () => [props.open, props.initialTab] as const,
-  ([open, tab]) => {
-    if (open && tab) activeTab.value = tab as SettingsTab;
-  },
-);
+if (props.initialTab) activeTab.value = props.initialTab as SettingsTab;
+
+/** 跳到指定分区：深链「添加供应商」（ashell:settings-goto）经 SettingsWindow 调用 */
+function setTab(tab: string) {
+  activeTab.value = tab as SettingsTab;
+}
+defineExpose({ setTab });
 
 /** 左侧导航按功能域分组：外观/终端/快捷键归"通用"，窗口/托盘/图标/启动归
  *  "系统"，AI 单列，安全/备份归"数据"，关于收尾（无组标题）。 */
@@ -140,10 +134,6 @@ const navGroups = computed<
     items: [{ key: "about", icon: RiInformationLine }],
   },
 ]);
-
-function close() {
-  emit("update:open", false);
-}
 
 // ---- 设置内搜索：对 i18n 文案建分区级索引（含行 label/desc），命中即列出
 // 分区扁平列表并展示命中的具体文案片段，点击跳转；清空恢复分组视图 ----
@@ -197,8 +187,8 @@ function snippetSegments(text: string) {
 const PANEL_HIGHLIGHT = "settings-search-hit";
 let panelObserver: MutationObserver | null = null;
 
-/** 右栏内容根节点。不用模板 ref：NModal 会克隆 slot vnode 重渲染，
- *  克隆链上 ref 丢失（同下方非 scoped 样式注释的坑），DOM 却真实存在 */
+/** 右栏内容根节点。不用模板 ref：窗口壳重渲染 slot vnode 时克隆链上
+ *  ref 可能丢失，DOM 却真实存在 */
 function contentEl(): HTMLElement | null {
   return document.querySelector<HTMLElement>(".settings-content");
 }
@@ -291,155 +281,121 @@ onBeforeUnmount(() => {
   panelObserver = null;
   highlightSupport()?.highlights.delete(PANEL_HIGHLIGHT);
 });
-
-// 关闭弹窗时清空搜索，下次打开回到常规分组视图
-watch(
-  () => props.open,
-  (open) => {
-    if (!open) clearSearch();
-  },
-)
 </script>
 
 <template>
-  <NModal :show="open" :mask-closable="false" @update:show="(v: boolean) => emit('update:open', v)">
-    <NCard
-      style="width: 100vw; height: 100vh; border-radius: 0"
-      :title="t('settings.title')"
-      size="medium"
-      :bordered="false"
-      class="settings-card"
-      role="dialog"
-      aria-modal="true"
-    >
-      <template #header-extra>
-        <NButton
-          quaternary
-          circle
-          size="small"
-          :title="t('settings.close')"
-          @click="close"
+  <div class="settings-layout">
+    <nav class="settings-tabs" :aria-label="t('settings.sections')">
+      <NInput
+        v-model:value="searchQuery"
+        size="small"
+        clearable
+        :placeholder="t('settings.searchPlaceholder')"
+        class="settings-search"
+        @keydown.escape.prevent="clearSearch"
+      />
+      <!-- 搜索态：扁平命中列表（隐藏分组标题，保持 nav 顺序） -->
+      <template v-if="isSearching">
+        <div
+          v-if="searchMatchedTabs.length === 0"
+          class="settings-search-empty"
         >
-          <template #icon>
-            <NIcon><RiCloseLine /></NIcon>
-          </template>
-        </NButton>
-      </template>
-
-      <div class="settings-layout">
-        <nav class="settings-tabs" :aria-label="t('settings.sections')">
-          <NInput
-            v-model:value="searchQuery"
-            size="small"
-            clearable
-            :placeholder="t('settings.searchPlaceholder')"
-            class="settings-search"
-            @keydown.escape.prevent="clearSearch"
-          />
-          <!-- 搜索态：扁平命中列表（隐藏分组标题，保持 nav 顺序） -->
-          <template v-if="isSearching">
-            <div
-              v-if="searchMatchedTabs.length === 0"
-              class="settings-search-empty"
+          {{ t("settings.searchNoMatch") }}
+        </div>
+        <button
+          v-for="key in searchMatchedTabs"
+          :key="key"
+          class="settings-tab"
+          :class="{ active: activeTab === key }"
+          type="button"
+          @click="activeTab = key"
+        >
+          <NIcon :size="16" class="settings-tab-icon">
+            <component :is="tabIcons[key] ?? RiEqualizerLine" />
+          </NIcon>
+          <span class="settings-tab-main">
+            <span class="settings-tab-label">
+              <span
+                v-for="(seg, si) in navLabelSegments(key)"
+                :key="si"
+                :class="{ hit: seg.hit }"
+              >{{ seg.text }}</span>
+            </span>
+            <!-- 命中的具体文案片段：告诉用户"匹配到了这一分区里的什么" -->
+            <span
+              v-if="snippetsFor(key).length"
+              class="settings-tab-snippets"
             >
-              {{ t("settings.searchNoMatch") }}
-            </div>
-            <button
-              v-for="key in searchMatchedTabs"
-              :key="key"
-              class="settings-tab"
-              :class="{ active: activeTab === key }"
-              type="button"
-              @click="activeTab = key"
-            >
-              <NIcon :size="16" class="settings-tab-icon">
-                <component :is="tabIcons[key] ?? RiEqualizerLine" />
-              </NIcon>
-              <span class="settings-tab-main">
-                <span class="settings-tab-label">
+              <template v-for="(sn, i) in snippetsFor(key)" :key="i">
+                <span v-if="i > 0" class="settings-tab-snippet-sep">·</span>
+                <span class="settings-tab-snippet">
                   <span
-                    v-for="(seg, si) in navLabelSegments(key)"
-                    :key="si"
+                    v-for="(seg, j) in snippetSegments(sn)"
+                    :key="j"
                     :class="{ hit: seg.hit }"
                   >{{ seg.text }}</span>
                 </span>
-                <!-- 命中的具体文案片段：告诉用户"匹配到了这一分区里的什么" -->
-                <span
-                  v-if="snippetsFor(key).length"
-                  class="settings-tab-snippets"
-                >
-                  <template v-for="(sn, i) in snippetsFor(key)" :key="i">
-                    <span v-if="i > 0" class="settings-tab-snippet-sep">·</span>
-                    <span class="settings-tab-snippet">
-                      <span
-                        v-for="(seg, j) in snippetSegments(sn)"
-                        :key="j"
-                        :class="{ hit: seg.hit }"
-                      >{{ seg.text }}</span>
-                    </span>
-                  </template>
-                  <span
-                    v-if="extraSnippets(key) > 0"
-                    class="settings-tab-snippet-more"
-                  >+{{ extraSnippets(key) }}</span>
-                </span>
-              </span>
-            </button>
-          </template>
-          <template v-else>
-            <template v-for="group in navGroups" :key="group.label || 'tail'">
-              <div v-if="group.label" class="settings-group-label">
-                {{ group.label }}
-              </div>
-              <button
-                v-for="item in group.items"
-                :key="item.key"
-                class="settings-tab"
-                :class="{ active: activeTab === item.key }"
-                type="button"
-                @click="activeTab = item.key"
-              >
-                <NIcon :size="16" class="settings-tab-icon">
-                  <component :is="item.icon" />
-                </NIcon>
-                {{ t(`settings.tabs.${item.key}`) }}
-              </button>
-            </template>
-          </template>
-        </nav>
-
-        <div class="settings-content">
-          <div class="settings-content-inner">
-            <GeneralSection
-              v-if="activeTab === 'general'"
-              :resolved-theme="resolvedTheme"
-            />
-            <ThemeSection
-              v-else-if="activeTab === 'theme'"
-              :theme-mode="themeMode"
-              :resolved-theme="resolvedTheme"
-              :theme-title="themeTitle"
-              @update:theme-mode="(v: ThemeMode) => emit('update:themeMode', v)"
-            />
-            <TerminalSection v-else-if="activeTab === 'terminal'" />
-            <ShortcutsSection v-else-if="activeTab === 'shortcuts'" />
-            <WindowSection v-else-if="activeTab === 'window'" />
-            <TraySection v-else-if="activeTab === 'tray'" />
-            <IconsSection v-else-if="activeTab === 'icons'" />
-            <StartupSection v-else-if="activeTab === 'startup'" />
-            <AiProvidersSection v-else-if="activeTab === 'ai-providers'" />
-            <AiSection v-else-if="activeTab === 'ai'" />
-            <NotificationSection v-else-if="activeTab === 'notify'" />
-            <RemoteSection v-else-if="activeTab === 'remote'" />
-            <SecuritySection v-else-if="activeTab === 'security'" />
-            <AgentTokensSection v-else-if="activeTab === 'agent-tokens'" />
-            <BackupSection v-else-if="activeTab === 'backup'" />
-            <AboutSection v-else-if="activeTab === 'about'" />
+              </template>
+              <span
+                v-if="extraSnippets(key) > 0"
+                class="settings-tab-snippet-more"
+              >+{{ extraSnippets(key) }}</span>
+            </span>
+          </span>
+        </button>
+      </template>
+      <template v-else>
+        <template v-for="group in navGroups" :key="group.label || 'tail'">
+          <div v-if="group.label" class="settings-group-label">
+            {{ group.label }}
           </div>
-        </div>
+          <button
+            v-for="item in group.items"
+            :key="item.key"
+            class="settings-tab"
+            :class="{ active: activeTab === item.key }"
+            type="button"
+            @click="activeTab = item.key"
+          >
+            <NIcon :size="16" class="settings-tab-icon">
+              <component :is="item.icon" />
+            </NIcon>
+            {{ t(`settings.tabs.${item.key}`) }}
+          </button>
+        </template>
+      </template>
+    </nav>
+
+    <div class="settings-content">
+      <div class="settings-content-inner">
+        <GeneralSection
+          v-if="activeTab === 'general'"
+          :resolved-theme="resolvedTheme"
+        />
+        <ThemeSection
+          v-else-if="activeTab === 'theme'"
+          :theme-mode="themeMode"
+          :resolved-theme="resolvedTheme"
+          :theme-title="themeTitle"
+          @update:theme-mode="(v: ThemeMode) => emit('update:themeMode', v)"
+        />
+        <TerminalSection v-else-if="activeTab === 'terminal'" />
+        <ShortcutsSection v-else-if="activeTab === 'shortcuts'" />
+        <WindowSection v-else-if="activeTab === 'window'" />
+        <TraySection v-else-if="activeTab === 'tray'" />
+        <IconsSection v-else-if="activeTab === 'icons'" />
+        <StartupSection v-else-if="activeTab === 'startup'" />
+        <AiProvidersSection v-else-if="activeTab === 'ai-providers'" />
+        <AiSection v-else-if="activeTab === 'ai'" />
+        <NotificationSection v-else-if="activeTab === 'notify'" />
+        <RemoteSection v-else-if="activeTab === 'remote'" />
+        <SecuritySection v-else-if="activeTab === 'security'" />
+        <AgentTokensSection v-else-if="activeTab === 'agent-tokens'" />
+        <BackupSection v-else-if="activeTab === 'backup'" />
+        <AboutSection v-else-if="activeTab === 'about'" />
       </div>
-    </NCard>
-  </NModal>
+    </div>
+  </div>
 </template>
 
 <style scoped>
@@ -448,6 +404,9 @@ watch(
   gap: 24px;
   flex: 1;
   min-height: 0;
+  width: 100%;
+  padding: 12px 20px 20px;
+  box-sizing: border-box;
 }
 
 .settings-tabs {
@@ -581,20 +540,13 @@ watch(
 </style>
 
 <style>
-/* Not scoped: NModal clones the NCard vnode and re-renders it inside its own
-   BodyWrapper, which strips this component's scope id from .settings-card.
+/* Not scoped: 窗口壳/弹窗壳克隆 slot vnode 重渲染时会剥掉本组件的 scope id。
    See memory: scoped-style-on-child-root-unreliable. */
-.settings-card .n-card-content {
-  min-height: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
 
 /* 设置面板命中高亮：CSS Custom Highlight API 的命名高亮是文档级的，
    与 Range 配套使用（见 script 内 rebuildPanelHighlight），不改 DOM。
-   同样必须留在非 scoped 块。强调色实底 + 对比字（默认紫下为白字，
-   双主题均过 AA；选亮色强调时 useTheme 会内联换成深字），免调参 */
+   强调色实底 + 对比字（默认紫下为白字，双主题均过 AA；选亮色强调时
+   useTheme 会内联换成深字），免调参 */
 ::highlight(settings-search-hit) {
   background-color: var(--ashell-primary);
   color: var(--ashell-primary-contrast, #fff);

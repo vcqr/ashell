@@ -3,6 +3,7 @@ import { reactive, ref, watch } from "vue"
 import type { ITheme } from "@xterm/xterm"
 import { getStoredToken, request } from "@/api/client"
 import { detectMac, detectWindows, isTauri } from "@/utils/platform"
+import { notifySettingsChanged } from "@/utils/settingsSync"
 import {
   defaultTerminalTheme,
   mergeTerminalTheme,
@@ -327,6 +328,8 @@ export const useTerminalStore = defineStore("terminal", () => {
 
   function setWindowOpacity(v: number) {
     const clamped = Math.min(1, Math.max(0.3, v))
+    // 启动自应用（useWindowControls）传入当前值，未变化时不广播
+    const changed = clamped !== windowOpacity.value
     windowOpacity.value = clamped
     try {
       localStorage.setItem(WINDOW_OPACITY_KEY, String(clamped))
@@ -338,9 +341,11 @@ export const useTerminalStore = defineStore("terminal", () => {
       String(clamped),
     )
     applyWindowEffect()
+    if (changed) notifySettingsChanged()
   }
 
   function setWindowBlur(v: boolean) {
+    const changed = v !== windowBlur.value
     windowBlur.value = v
     try {
       localStorage.setItem(WINDOW_BLUR_KEY, String(v))
@@ -348,9 +353,11 @@ export const useTerminalStore = defineStore("terminal", () => {
       // ignore
     }
     applyWindowEffect()
+    if (changed) notifySettingsChanged()
   }
 
   function setWindowBlurStyle(v: WindowBlurStyle) {
+    const changed = v !== windowBlurStyle.value
     windowBlurStyle.value = v
     try {
       localStorage.setItem(WINDOW_BLUR_STYLE_KEY, v)
@@ -358,10 +365,12 @@ export const useTerminalStore = defineStore("terminal", () => {
       // ignore
     }
     applyWindowEffect()
+    if (changed) notifySettingsChanged()
   }
 
   function setAcrylicTint(v: number) {
     const clamped = Math.min(1, Math.max(0, v))
+    const changed = clamped !== acrylicTint.value
     acrylicTint.value = clamped
     try {
       localStorage.setItem(ACRYLIC_TINT_KEY, String(clamped))
@@ -369,10 +378,12 @@ export const useTerminalStore = defineStore("terminal", () => {
       // ignore
     }
     applyWindowEffect()
+    if (changed) notifySettingsChanged()
   }
 
   function setWallpaperOpacity(v: number) {
     const clamped = Math.min(1, Math.max(0, v))
+    const changed = clamped !== wallpaperOpacity.value
     wallpaperOpacity.value = clamped
     try {
       localStorage.setItem(WALLPAPER_OPACITY_KEY, String(clamped))
@@ -383,6 +394,7 @@ export const useTerminalStore = defineStore("terminal", () => {
       "--ashell-wallpaper-opacity",
       String(clamped),
     )
+    if (changed) notifySettingsChanged()
   }
 
   /**
@@ -708,6 +720,8 @@ export const useTerminalStore = defineStore("terminal", () => {
     const { invoke, convertFileSrc } = await import("@tauri-apps/api/core")
     const filePath = await invoke<string>("set_wallpaper", { sourcePath: path })
     wallpaperUrl.value = convertFileSrc(filePath)
+    // 壁纸路径存后端，其他窗口需重跑 loadWallpaper 才能看到（用户动作唯一入口）
+    notifySettingsChanged()
   }
 
   /** Web 端：multipart 上传图片内容设置壁纸 */
@@ -720,6 +734,7 @@ export const useTerminalStore = defineStore("terminal", () => {
       timeout: 0,
     })
     wallpaperUrl.value = webWallpaperUrl()
+    notifySettingsChanged()
   }
 
   async function clearWallpaper() {
@@ -730,6 +745,31 @@ export const useTerminalStore = defineStore("terminal", () => {
       await request("/api/wallpaper", { method: "DELETE" })
     }
     wallpaperUrl.value = null
+    notifySettingsChanged()
+  }
+
+  /**
+   * 跨窗口设置重放：重读持久化的窗口外观（透明度/毛玻璃/色罩/壁纸透明度）
+   * 并重新应用。仅由其他窗口的设置变更广播触发（utils/settingsSync），
+   * 直接给 ref 赋值——不走 set* 动作入口，避免再次广播形成 A→B→A 风暴。
+   */
+  function reloadWindowAppearance() {
+    windowOpacity.value = loadWindowOpacity()
+    windowBlur.value = loadWindowBlur()
+    windowBlurStyle.value = loadWindowBlurStyle()
+    acrylicTint.value = loadAcrylicTint()
+    wallpaperOpacity.value = loadWallpaperOpacity()
+    document.documentElement.style.setProperty(
+      "--ashell-bg-alpha",
+      String(windowOpacity.value),
+    )
+    document.documentElement.style.setProperty(
+      "--ashell-wallpaper-opacity",
+      String(wallpaperOpacity.value),
+    )
+    void applyWindowEffect()
+    // 壁纸路径存后端：设置窗口 set/clear 后本窗口需重新拉取
+    void loadWallpaper()
   }
 
   return {
@@ -771,6 +811,7 @@ export const useTerminalStore = defineStore("terminal", () => {
     setWallpaper,
     uploadWallpaper,
     clearWallpaper,
+    reloadWindowAppearance,
     systemFonts,
     systemFontsLoading,
     loadSystemFonts,

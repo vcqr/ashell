@@ -40,7 +40,7 @@ import HostInfoWindow from "@/components/HostInfoWindow.vue";
 import ForwardDrawer from "@/components/ForwardDrawer.vue";
 import TmuxDrawer from "@/components/TmuxDrawer.vue";
 import TemplateDrawer from "@/components/TemplateDrawer.vue";
-import SettingsModal from "@/components/settings/SettingsModal.vue";
+import SettingsWindow from "@/components/SettingsWindow.vue";
 import QuitConfirmModal from "@/components/QuitConfirmModal.vue";
 import UpdateChecker from "@/components/UpdateChecker.vue";
 import LoginGate from "@/components/LoginGate.vue";
@@ -51,6 +51,17 @@ import { buildTmuxSwitchCommand } from "@/utils/tmux";
 import { installTauriDblclickGuard, onTitlebarDblclick } from "@/utils/titlebar";
 import { installCrossWindowPathDropTarget, installFileDropBridge } from "@/composables/useFileDropBridge";
 import { installDevtoolsShortcut } from "@/utils/devtools";
+import {
+  closeSettingsWindow,
+  isSettingsWindowOpen,
+  openSettingsInNewWindow,
+} from "@/utils/newWindow";
+import {
+  emitSettingsGoto,
+  installSettingsSync,
+} from "@/utils/settingsSync";
+import { syncUiFontFromStorage } from "@/composables/useUiFont";
+import { syncLocaleFromStorage } from "@/locales";
 import {
   formatBinding,
   useKeybindingStore,
@@ -130,8 +141,14 @@ const naiveDateLocale = computed(() =>
   currentLocale.value === "zh-CN" ? dateZhCN : dateEnUS,
 );
 
-const { themeMode, resolvedTheme, naiveTheme, themeOverrides, themeTitle } =
-  useTheme();
+const {
+  themeMode,
+  resolvedTheme,
+  naiveTheme,
+  themeOverrides,
+  themeTitle,
+  syncFromStorage: syncThemeFromStorage,
+} = useTheme();
 
 const {
   hostsOpen,
@@ -421,7 +438,6 @@ const {
   tmuxOpen,
   templateOpen,
   localFilesOpen,
-  settingsOpen,
   activityBarVisible,
   toggleAi,
   toggleSftp,
@@ -430,44 +446,44 @@ const {
   toggleTmux,
   toggleTemplate,
   toggleLocalFiles,
-  toggleSettings,
   toggleActivityBar,
   onSendToAi,
   onSftpSendToAi,
 } = usePanels(activeSftpTab, activeAiTab, activeTerminalTab, aiAssistantRef, activeLocalTab, hasLocalTab);
 
-// ── 供应商管理入口（设置弹窗「模型供应商」分区）──
+// ── 设置独立窗口入口 ──
 //
-// 顶栏独立按钮已移除：引导卡片「添加供应商」与全局快捷键统一打开设置并
-// 定位到该分区；关闭设置后清掉深链，下次打开恢复"记住上次分区"的默认行为。
-const settingsInitialTab = ref<string | undefined>(undefined);
-
-function openProvidersInSettings() {
-  settingsInitialTab.value = "ai-providers";
-  settingsOpen.value = true;
+// 全部入口（顶栏齿轮 / 空状态 / ⌘, / AI 引导卡「添加供应商」）统一弹独立
+// 设置窗口（单实例，见 utils/newWindow）。⌘, 为开关语义：已开则关、未开则开。
+function openSettings(opts: { tab?: string } = {}) {
+  void openSettingsInNewWindow({ ...opts, title: t("settings.title") });
 }
 
-function toggleProvidersInSettings() {
-  if (settingsOpen.value && settingsInitialTab.value === "ai-providers") {
-    settingsOpen.value = false;
-    settingsInitialTab.value = undefined;
-    return;
+function toggleSettingsWindow() {
+  if (isSettingsWindowOpen()) {
+    void closeSettingsWindow();
+  } else {
+    openSettings();
   }
-  openProvidersInSettings();
 }
 
-watch(settingsOpen, (open) => {
-  if (!open) settingsInitialTab.value = undefined;
-});
+// ── 供应商管理入口（设置窗口「模型供应商」分区）──
+//
+// 顶栏独立按钮已移除：引导卡片「添加供应商」与全局快捷键统一打开/聚焦设置
+// 窗口并跳到该分区（已开窗口经 ashell:settings-goto 广播切换分区）。
+function openProvidersInSettings() {
+  openSettings({ tab: "ai-providers" });
+}
 
-// 独立窗口：由 openSftpInNewWindow / openAiInNewWindow / openHostInfoInNewWindow 创建，
-// URL 带 newwin=1&kind=sftp|ai|hostinfo。走完整 App 实例（providers/api init/theme），
-// 但只渲染对应 solo 布局。
+// 独立窗口：由 openSftpInNewWindow / openAiInNewWindow / openHostInfoInNewWindow /
+// openSettingsInNewWindow 创建，URL 带 newwin=1&kind=sftp|ai|hostinfo|settings。
+// 走完整 App 实例（providers/api init/theme），但只渲染对应 solo 布局。
 const launchParams = new URLSearchParams(window.location.search);
 const soloKind = launchParams.get("newwin") === "1" ? launchParams.get("kind") : null;
 const soloSftp = soloKind === "sftp";
 const soloAi = soloKind === "ai";
 const soloHostInfo = soloKind === "hostinfo";
+const soloSettings = soloKind === "settings";
 
 // 活动栏宽度挂 documentElement：内容区让位计算与右侧抽屉（SFTP / 本地文件 /
 // 模板等，均 Teleport 到 body）共用同一变量。此前挂在 .app-root 上，Teleport
@@ -475,7 +491,7 @@ const soloHostInfo = soloKind === "hostinfo";
 // 露出一条活动栏宽度的空隙。solo 独立窗口无活动栏，恒为 0。
 watchEffect(() => {
   const w =
-    !soloSftp && !soloAi && !soloHostInfo && tabs.value.length > 0 && activityBarVisible.value
+    !soloSftp && !soloAi && !soloHostInfo && !soloSettings && tabs.value.length > 0 && activityBarVisible.value
       ? "44px"
       : "0px";
   document.documentElement.style.setProperty("--ashell-activity-w", w);
@@ -499,6 +515,19 @@ installFileDropBridge();
 // SFTP 独立窗口行拖出窗口 → 广播路径，主窗口按屏幕落点派发到终端填充。
 // 每个窗口都装：solo 窗口无终端，落点判定必然为空，天然无副作用
 void installCrossWindowPathDropTarget();
+
+// ── 跨窗口设置重放 ──
+// 设置独立窗口改动落盘并广播（ashell:settings-changed）后，本窗口重读
+// localStorage 重放外观簇：主题/强调色/界面字体与缩放/窗口效果与壁纸/
+// 语言/快捷键。每个窗口都装；origin 过滤防自环，重放全部走直赋值入口，
+// 不会再广播（见 utils/settingsSync 的防自环约定）。
+void installSettingsSync(() => {
+  syncThemeFromStorage();
+  syncUiFontFromStorage();
+  syncLocaleFromStorage();
+  useKeybindingStore().reload();
+  useTerminalStore().reloadWindowAppearance();
+});
 
 // SFTP 面板右键目录 -> 当前终端 cd 到该目录（sendCommand 自动补 \r 执行）
 function onSftpOpenTerminalHere(path: string) {
@@ -543,6 +572,18 @@ function toggleQuickConnect() {
   quickConnectOpen.value = !quickConnectOpen.value;
 }
 
+// solo 设置窗口内的快捷键重定向：⌘, 关闭本窗口；⌘⇧M 就地跳供应商分区。
+// 快捷键监听按窗口安装，焦点在设置窗口时命中的是本实例的 handler。
+function closeSelfWindow() {
+  if (!isTauri) {
+    window.close();
+    return;
+  }
+  void import("@tauri-apps/api/window").then(({ getCurrentWindow }) =>
+    getCurrentWindow().close(),
+  );
+}
+
 useGlobalShortcuts({
   isMac,
   tabs,
@@ -551,10 +592,12 @@ useGlobalShortcuts({
   closeTab,
   toggleHosts,
   toggleQuickConnect,
-  toggleSettings,
+  toggleSettings: soloSettings ? closeSelfWindow : toggleSettingsWindow,
   toggleAi,
   toggleSftp,
-  toggleAiProviders: toggleProvidersInSettings,
+  toggleAiProviders: soloSettings
+    ? () => emitSettingsGoto("ai-providers")
+    : openProvidersInSettings,
   toggleHostInfo,
   toggleForward,
   toggleTemplate,
@@ -637,10 +680,18 @@ if (!isTauri) {
         <NNotificationProvider>
           <NotifyBridge />
           <LoginGate>
-            <UpdateChecker v-if="isTauri && !soloSftp && !soloAi && !soloHostInfo" />
+            <UpdateChecker
+              v-if="isTauri && !soloSftp && !soloAi && !soloHostInfo && !soloSettings"
+            />
             <SftpWindow v-if="soloSftp" />
             <AiWindow v-else-if="soloAi" />
             <HostInfoWindow v-else-if="soloHostInfo" />
+            <SettingsWindow
+              v-else-if="soloSettings"
+              v-model:theme-mode="themeMode"
+              :resolved-theme="resolvedTheme"
+              :theme-title="themeTitle"
+            />
             <div v-else class="app-root">
               <!-- 毛玻璃浓度色罩：原生毛玻璃（Windows 的 Acrylic 走 DWM 系统背景
                    路径不接受自定义色罩，macOS 的 UnderWindowBackground 同样无浓度
@@ -735,7 +786,7 @@ if (!isTauri) {
                   </NTooltip>
                   <NTooltip>
                     <template #trigger>
-                      <NButton circle quaternary size="small" @click="settingsOpen = true">
+                      <NButton circle quaternary size="small" @click="openSettings()">
                         <template #icon>
                           <NIcon :size="16"><RiSettings2Line /></NIcon>
                         </template>
@@ -878,7 +929,7 @@ if (!isTauri) {
                       type="button"
                       class="empty-row"
                       data-testid="empty-open-settings"
-                      @click="settingsOpen = true"
+                      @click="openSettings()"
                     >
                       <NIcon :size="16"><RiSettings2Line /></NIcon>
                       <span class="empty-row-label">{{ t("app.emptyState.settings") }}</span>
@@ -964,14 +1015,6 @@ if (!isTauri) {
                 :sid="activeAiTab?.sid ?? null"
                 :host-name="activeAiTab?.title ?? null"
                 @open-providers="openProvidersInSettings"
-              />
-
-              <SettingsModal
-                v-model:open="settingsOpen"
-                v-model:theme-mode="themeMode"
-                :resolved-theme="resolvedTheme"
-                :theme-title="themeTitle"
-                :initial-tab="settingsInitialTab"
               />
 
               <QuitConfirmModal

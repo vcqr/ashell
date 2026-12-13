@@ -36,6 +36,29 @@ body.window-rounded::after {
     0 2px 8px rgba(0, 0, 0, 0.14);
 }
 
+/* ---------- solo 独立窗口边界 ----------
+ * 无边框透明窗与主窗口同主题同底色，叠放时看不出窗口边缘（body::after
+ * 的外投影被视口裁剪，实际不可见）。内描边环画在内容之上（::after +
+ * pointer-events:none，标题栏自带背景也盖不住）；圆角跟随
+ * body.window-rounded（Windows 最大化 / 全屏时同步变直角）。 */
+.solo-window {
+  position: relative;
+}
+
+.solo-window::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  pointer-events: none;
+  z-index: 100;
+  box-shadow: inset 0 0 0 1px var(--ashell-win-ring);
+}
+
+body:not(.window-rounded) .solo-window::after {
+  border-radius: 0;
+}
+
 :root {
   --ashell-header-h: 40px;
   --ashell-activity-w: 0px;
@@ -48,6 +71,8 @@ body.window-rounded::after {
   --ashell-panel-bg-soft: rgba(33, 33, 40, var(--ashell-bg-alpha));
   --ashell-border: rgba(255, 255, 255, 0.08);
   --ashell-border-soft: rgba(255, 255, 255, 0.06);
+  /* solo 独立窗口边界描边：与主窗口同主题同底色，叠放时勾出窗口轮廓 */
+  --ashell-win-ring: rgba(255, 255, 255, 0.16);
   --ashell-text: rgba(255, 255, 255, 0.92);
   --ashell-text-strong: #fff;
   /* 灰字档按 WCAG AA 提档（对最差的 panel-soft 背景）：muted 0.6→6.6:1，
@@ -94,6 +119,7 @@ body.window-rounded::after {
   --ashell-panel-bg-soft: rgba(244, 244, 248, var(--ashell-bg-alpha));
   --ashell-border: rgba(20, 24, 33, 0.12);
   --ashell-border-soft: rgba(20, 24, 33, 0.08);
+  --ashell-win-ring: rgba(20, 24, 33, 0.22);
   --ashell-text: rgba(20, 24, 33, 0.86);
   --ashell-text-strong: #141821;
   /* 同暗色 AA 提档：muted 0.7→6.6:1、subtle 0.6→4.5:1（对最差的白卡背景） */

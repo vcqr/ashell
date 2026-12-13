@@ -103,6 +103,15 @@ export function setLocalePreference(pref: LocalePreference) {
   i18n.global.locale.value = resolved
 }
 
+/**
+ * 跨窗口设置重放：重读持久化的语言偏好并应用到本窗口。直接复用
+ * setLocalePreference（它不广播通知，不会形成 A→B→A 风暴；托盘语言由
+ * tray store 对 currentLocale 的既有 watch 自动跟随）。
+ */
+export function syncLocaleFromStorage() {
+  setLocalePreference(loadPreference())
+}
+
 const i18n = createI18n({
   legacy: false,
   locale: currentLocale.value,

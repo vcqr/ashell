@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { reactive, ref, watch } from "vue";
 import { detectMac } from "@/utils/platform";
+import { notifySettingsChanged } from "@/utils/settingsSync";
 
 export interface KeyBinding {
   key: string;
@@ -449,6 +450,8 @@ export const useKeybindingStore = defineStore("keybindings", () => {
       binding = { ...binding, key: "digit" };
     }
     bindings[id] = binding;
+    // 用户动作入口：通知其他窗口重放（reload 直接改 bindings，不再触发）
+    notifySettingsChanged();
   }
 
   function resetBinding(id: ShortcutActionId) {
@@ -456,12 +459,25 @@ export const useKeybindingStore = defineStore("keybindings", () => {
     bindings[id] = isMac
       ? { ...def.defaults.mac }
       : { ...def.defaults.win };
+    notifySettingsChanged();
   }
 
   function resetAll() {
     const defaults = defaultBindings();
     for (const def of SHORTCUT_ACTIONS) {
       bindings[def.id] = defaults[def.id];
+    }
+    notifySettingsChanged();
+  }
+
+  /**
+   * 跨窗口设置重放：重读持久化键位。直接改 bindings——deep watch 只会
+   * persist 同值，不走 setBinding/reset* 通知入口，无广播风暴。
+   */
+  function reload() {
+    const stored = loadConfig();
+    for (const key of Object.keys(bindings) as (keyof KeybindingsMap)[]) {
+      bindings[key] = stored[key];
     }
   }
 
@@ -480,5 +496,6 @@ export const useKeybindingStore = defineStore("keybindings", () => {
     resetBinding,
     resetAll,
     getDefaultBinding,
+    reload,
   };
 });

@@ -72,8 +72,6 @@ export function usePanels(
   const tmuxOpen = ref(false);
   const templateOpen = ref(false);
   const localFilesOpen = ref(false);
-  const settingsOpen = ref(false);
-  const aiProvidersOpen = ref(false);
   const activityBarVisible = ref(loadActivityBarVisible());
 
   // 本地文件抽屉固定（停靠）态：固定时其他面板 / tab 切换不自动收起它，
@@ -196,14 +194,6 @@ export function usePanels(
     if (localFilesOpen.value) markSwitchClosed(closeOthers("localFiles"));
   }
 
-  function toggleSettings() {
-    settingsOpen.value = !settingsOpen.value;
-  }
-
-  function toggleAiProviders() {
-    aiProvidersOpen.value = !aiProvidersOpen.value;
-  }
-
   function toggleActivityBar() {
     activityBarVisible.value = !activityBarVisible.value;
   }
@@ -255,8 +245,6 @@ export function usePanels(
     tmuxOpen,
     templateOpen,
     localFilesOpen,
-    settingsOpen,
-    aiProvidersOpen,
     activityBarVisible,
     toggleAi,
     toggleSftp,
@@ -265,8 +253,6 @@ export function usePanels(
     toggleTmux,
     toggleTemplate,
     toggleLocalFiles,
-    toggleSettings,
-    toggleAiProviders,
     toggleActivityBar,
     onSendToAi,
     onSftpSendToAi,
