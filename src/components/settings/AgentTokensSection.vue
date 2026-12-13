@@ -16,11 +16,14 @@ import { useI18n } from "vue-i18n"
 import { ApiError } from "@/api/client"
 import { useHostStore } from "@/stores/hosts"
 import { getOpPasswordStatus } from "@/api/security"
+import { isWeb } from "@/utils/platform"
 import {
   listAgentTokens,
   listAgentAudit,
   clearAgentAudit,
   revealGlobalToken,
+  checkCliInstalled,
+  installCli,
   revokeAgentToken,
   deleteAgentToken,
   type AgentAuditLog,
@@ -73,6 +76,33 @@ const verifyDesc = computed(() =>
       ? t("settings.agentTokens.clearVerifyDesc")
       : undefined,
 )
+
+// CLI 一键安装：仅桌面形态显示（Web / server 形态没有本地文件系统）
+const isDesktop = !isWeb
+const isWin = navigator.userAgent.includes("Windows")
+const cliPath = ref<string | null>(null)
+const cliInstalling = ref(false)
+
+async function refreshCli() {
+  if (!isDesktop) return
+  try {
+    cliPath.value = await checkCliInstalled()
+  } catch {
+    cliPath.value = null
+  }
+}
+
+async function onInstallCli() {
+  cliInstalling.value = true
+  try {
+    cliPath.value = await installCli()
+    message.success(t("settings.agentTokens.cliInstalled"))
+  } catch (e) {
+    message.error(errMsg(e))
+  } finally {
+    cliInstalling.value = false
+  }
+}
 
 const tokenOptions = computed(() => [
   { label: t("settings.agentTokens.auditAllTokens"), value: 0 },
@@ -134,6 +164,7 @@ async function loadMoreAudit() {
 onMounted(() => {
   void refresh()
   void refreshAudit()
+  void refreshCli()
   // 全局令牌「查看」的前置检查用：未设置操作密码时直接提示，不弹验证框
   void getOpPasswordStatus()
     .then((r) => (opSet.value = r.set))
@@ -356,6 +387,33 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
       </div>
     </div>
     <p class="settings-hint">{{ t("settings.agentTokens.globalHint") }}</p>
+
+    <div v-if="isDesktop" class="settings-subgroup">{{ t("settings.agentTokens.cli") }}</div>
+    <div v-if="isDesktop" class="settings-block">
+      <div class="setting-row">
+        <div class="setting-row-main">
+          <div class="setting-row-label">ashell-cli</div>
+          <div class="cli-status">{{ cliPath ?? t("settings.agentTokens.cliNotInstalled") }}</div>
+        </div>
+        <div class="setting-row-control">
+          <NButton
+            size="small"
+            type="primary"
+            :loading="cliInstalling"
+            @click="onInstallCli"
+          >
+            {{
+              cliPath
+                ? t("settings.agentTokens.cliReinstall")
+                : t("settings.agentTokens.cliInstall")
+            }}
+          </NButton>
+        </div>
+      </div>
+      <p v-if="cliPath" class="settings-hint">
+        {{ isWin ? t("settings.agentTokens.cliPathHintWin") : t("settings.agentTokens.cliPathHintUnix") }}
+      </p>
+    </div>
 
     <div class="settings-subgroup">{{ t("settings.agentTokens.tokens") }}</div>
     <div class="settings-block">
@@ -679,6 +737,15 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
   font-family: var(--ashell-mono, monospace);
   font-size: calc(11px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted, #98a2b3);
+}
+
+.cli-status {
+  font-size: calc(12px * var(--ashell-ui-font-scale, 1));
+  color: var(--ashell-text-muted, #98a2b3);
+  font-family: var(--ashell-mono, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .reveal-field {

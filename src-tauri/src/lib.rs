@@ -6,6 +6,8 @@
 // tray/hotkey/commands 中的原生对话框等桌面专属模块用 cfg(feature) 门控。
 
 mod ai_env;
+#[cfg(feature = "desktop")]
+mod cli_install;
 mod commands;
 mod config;
 #[cfg(all(windows, feature = "desktop"))]
@@ -477,6 +479,8 @@ pub fn run() {
             get_ai_dir,
             devtools_set,
             devtools_toggle,
+            cli_install::check_cli_installed,
+            cli_install::install_cli,
             // generate_handler 支持条目级 cfg（宏把属性原样输出到 match 分支）：
             // 注册表右键菜单与资源管理器接管是 Windows 专属，Linux/macOS 桌面构建剔除
             #[cfg(all(windows, feature = "desktop"))]

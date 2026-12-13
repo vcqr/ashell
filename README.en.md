@@ -210,6 +210,7 @@ command is audited, and tokens can expire and be revoked.
 > The desktop installer does not bundle ashell-cli (to avoid shipping the same server stack twice and
 > inflating the package size). Get it through the channels below.
 
+- **One-click install from the desktop app**: *Settings → Agent Access Tokens → Command-line tool* → installs to `~/.ashell/bin` (same version as the app)
 - **Standalone release archive**: `ashell-cli_<version>_<os>_<arch>.tar.gz` / `.zip` (binary + README + SKILL.md)
 - **Docker image**: already installed at `/usr/local/bin/ashell-cli`
 - **From source**:

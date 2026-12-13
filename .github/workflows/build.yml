@@ -220,6 +220,10 @@ jobs:
           name="ashell-cli_${version}_${os}_${arch}.tar.gz"
           tar -czf "$name" -C cli-staging ashell-cli
           echo "CLI_ARCHIVE=$name" >> "$GITHUB_ENV"
+          # 原始二进制：供桌面端「安装 CLI」直接下载（免解压依赖）
+          raw="ashell-cli_${version}_${os}_${arch}"
+          cp "$bin" "$raw"
+          echo "CLI_RAW=$raw" >> "$GITHUB_ENV"
 
       - name: build standalone CLI archive (windows)
         if: startsWith(matrix.platform, 'windows')
@@ -239,6 +243,10 @@ jobs:
           $zip = "ashell-cli_${version}_windows_${arch}.zip"
           Compress-Archive -Path "cli-staging\ashell-cli" -DestinationPath $zip -Force
           "CLI_ARCHIVE=$zip" >> $env:GITHUB_ENV
+          # 原始二进制：供桌面端「安装 CLI」直接下载（免解压依赖）
+          $raw = "ashell-cli_${version}_windows_${arch}.exe"
+          Copy-Item $bin -Destination $raw
+          "CLI_RAW=$raw" >> $env:GITHUB_ENV
 
       - name: upload CLI archive (artifact)
         uses: actions/upload-artifact@v4
@@ -247,6 +255,9 @@ jobs:
           path: |
             ashell-cli_*.tar.gz
             ashell-cli_*.zip
+            ashell-cli_*_x64
+            ashell-cli_*_arm64
+            ashell-cli_*.exe
           if-no-files-found: error
 
       - name: upload CLI archive to release
@@ -254,4 +265,4 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
-        run: gh release upload "$GITHUB_REF_NAME" "$CLI_ARCHIVE" --clobber
+        run: gh release upload "$GITHUB_REF_NAME" "$CLI_ARCHIVE" "$CLI_RAW" --clobber

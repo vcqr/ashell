@@ -517,6 +517,15 @@ export default {
     auditClearConfirm: "将删除全部审计记录（含所有令牌的操作痕迹），此操作不可恢复。确定继续？",
     auditClearBtn: "清空审计",
     auditCleared: "已清空 {count} 条审计记录",
+    cli: "命令行工具",
+    cliNotInstalled: "未安装",
+    cliInstall: "安装",
+    cliReinstall: "重新安装",
+    cliInstalled: "安装完成",
+    cliPathHintUnix:
+      '已安装。把 ~/.ashell/bin 加入 PATH 后可在任意目录直接运行：在 ~/.zshrc / ~/.bashrc 中加 export PATH="$HOME/.ashell/bin:$PATH"',
+    cliPathHintWin:
+      '已安装。把 %USERPROFILE%\\.ashell\\bin 加入用户环境变量 Path 后，可在任意目录直接运行 ashell-cli',
     global: "全局令牌",
     globalHint:
       "内置的根令牌：拥有全部主机权限、可复用已打开的终端，适合临时交给 agent / CLI / MCP 协作。查看需要操作密码；桌面端每次启动会重新生成（重启即失效），服务器形态持久化在 ~/.ashell/web-token。日常自动化建议用下方创建的范围受限令牌。",

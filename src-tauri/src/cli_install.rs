@@ -1,0 +1,108 @@
+//! CLI 一键安装：从 GitHub Release 下载与当前应用**同版本**的 ashell-cli 原始
+//! 二进制，落到 `~/.ashell/bin/` 下并赋予执行权限（Unix）。
+//!
+//! 资产由发布流程上传（build.yml 的 CLI 归档步骤额外上传原始二进制），命名与
+//! CLI 压缩包一致：`ashell-cli_{version}_{os}_{arch}[.exe]`。仅桌面形态暴露
+//! （浏览器 / server 形态没有本地文件系统）。
+
+use std::path::PathBuf;
+
+/// `~/.ashell/bin/ashell-cli[.exe]`
+fn bin_path() -> Result<PathBuf, String> {
+    let ext = if cfg!(windows) { ".exe" } else { "" };
+    Ok(crate::config::app_dir()
+        .map_err(|e| e.to_string())?
+        .join("bin")
+        .join(format!("ashell-cli{ext}")))
+}
+
+/// 平台 → Release 资产命名段（与 build.yml 的 CLI 压缩包命名同一套）
+fn asset_name() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    let (os, arch, ext) = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => ("macos", "arm64", ""),
+        ("macos", "x86_64") => ("macos", "x64", ""),
+        ("linux", "x86_64") => ("linux", "x64", ""),
+        ("linux", "aarch64") => ("linux", "arm64", ""),
+        ("windows", "x86_64") => ("windows", "x64", ".exe"),
+        ("windows", "aarch64") => ("windows", "arm64", ".exe"),
+        // 其余平台组合的兜底会在下载 404 时给出手动下载提示
+        _ => (
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            if cfg!(windows) { ".exe" } else { "" },
+        ),
+    };
+    format!("ashell-cli_{version}_{os}_{arch}{ext}")
+}
+
+/// 已安装则返回路径；未安装返回 `None`
+#[tauri::command]
+pub async fn check_cli_installed() -> Result<Option<String>, String> {
+    let path = bin_path()?;
+    Ok(path.is_file().then(|| path.to_string_lossy().into_owned()))
+}
+
+/// 下载并安装与本应用同版本的 ashell-cli，返回安装路径
+#[tauri::command]
+pub async fn install_cli() -> Result<String, String> {
+    let asset = asset_name();
+    let tag = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let url = format!("https://github.com/vcqr/ashell/releases/download/{tag}/{asset}");
+
+    let resp = reqwest::get(&url)
+        .await
+        .map_err(|e| format!("下载失败：{e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!(
+            "下载失败（HTTP {}）：Release 里没有 {asset}，请到 GitHub Release 页手动下载压缩包",
+            resp.status()
+        ));
+    }
+    let bytes = resp.bytes().await.map_err(|e| format!("下载失败：{e}"))?;
+    if bytes.is_empty() {
+        return Err("下载失败：响应为空".into());
+    }
+
+    let path = bin_path()?;
+    let dir = path
+        .parent()
+        .ok_or_else(|| "无法确定安装目录".to_string())?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("创建目录失败：{e}"))?;
+    std::fs::write(&path, &bytes).map_err(|e| format!("写入失败：{e}"))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("设置执行权限失败：{e}"))?;
+    }
+
+    log::info!(
+        "ashell-cli installed: {} ({} bytes)",
+        path.display(),
+        bytes.len()
+    );
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::asset_name;
+
+    /// macOS arm64 构建上，资产名应与本平台匹配且不含扩展名
+    #[test]
+    fn asset_name_matches_host_platform() {
+        let name = asset_name();
+        assert!(name.starts_with("ashell-cli_"));
+        if cfg!(target_os = "macos") {
+            assert!(name.contains("_macos_"));
+            assert!(!name.ends_with(".exe"));
+        } else if cfg!(target_os = "windows") {
+            assert!(name.contains("_windows_"));
+            assert!(name.ends_with(".exe"));
+        }
+        // 命名段来自白名单，绝不包含反斜杠等路径字符
+        assert!(!name.contains('\\'));
+    }
+}

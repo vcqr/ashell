@@ -1,4 +1,5 @@
 import { request } from './client'
+import { isWeb } from '@/utils/platform'
 
 /** 令牌授权范围（与后端 AgentScopes 一一对应） */
 export interface AgentScopes {
@@ -91,6 +92,20 @@ export function revokeAgentToken(id: number, opPassword: string): Promise<AgentT
 }
 
 /** 永久删除已撤销的令牌（审计快照保留） */
+/** CLI 是否已安装到 ~/.ashell/bin；仅桌面形态可用，Web 形态返回 null */
+export async function checkCliInstalled(): Promise<string | null> {
+  if (isWeb) return null
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<string | null>('check_cli_installed')
+}
+
+/** 一键安装与本应用同版本的 ashell-cli 到 ~/.ashell/bin；返回安装路径（仅桌面形态） */
+export async function installCli(): Promise<string> {
+  if (isWeb) throw new Error('CLI install is desktop-only')
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<string>('install_cli')
+}
+
 /** 查看/复制全局令牌（需操作密码）；`server` 是本机可用的服务地址（桌面端每次启动随机端口） */
 export function revealGlobalToken(opPassword: string): Promise<{ token: string; server: string }> {
   return request<{ token: string; server: string }>('/api/global-token/reveal', {

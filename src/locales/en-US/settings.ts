@@ -519,6 +519,15 @@ export default {
     auditClearConfirm: "All audit records (operations by every token) will be deleted. This cannot be undone. Continue?",
     auditClearBtn: "Clear audit",
     auditCleared: "Cleared {count} audit records",
+    cli: "Command-line tool",
+    cliNotInstalled: "Not installed",
+    cliInstall: "Install",
+    cliReinstall: "Reinstall",
+    cliInstalled: "Installed",
+    cliPathHintUnix:
+      'Installed. Add ~/.ashell/bin to PATH to run ashell-cli from anywhere: add export PATH="$HOME/.ashell/bin:$PATH" to ~/.zshrc / ~/.bashrc',
+    cliPathHintWin:
+      'Installed. Add %USERPROFILE%\\.ashell\\bin to your user PATH environment variable to run ashell-cli from anywhere.',
     global: "Global Token",
     globalHint:
       "The built-in root token: full access to every host plus terminal reuse — for temporarily handing control to an agent / CLI / MCP. Revealing it requires the operation password; the desktop app regenerates it on every start (invalid after restart), the server form persists it in ~/.ashell/web-token. For unattended automation, create a scoped token below instead.",

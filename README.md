@@ -213,6 +213,7 @@ AShell 提供一组面向 AI Agent / 脚本的接口：列出授权范围内的�
 
 > 桌面安装包不随带 ashell-cli（避免重复打包同一套 server 栈导致体积膨胀），通过下面渠道获取。
 
+- **桌面端一键安装**：「设置 → Agent 访问令牌 → 命令行工具」→ 安装到 `~/.ashell/bin`（与本应用同版本）
 - **Release 独立压缩包**：`ashell-cli_<版本>_<os>_<arch>.tar.gz` / `.zip`（二进制 + README + SKILL.md）
 - **Docker 镜像**：镜像内已内置 `/usr/local/bin/ashell-cli`
 - **源码安装**：
