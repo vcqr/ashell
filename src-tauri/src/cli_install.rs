@@ -7,6 +7,8 @@
 
 use std::path::PathBuf;
 
+use tauri::Emitter;
+
 /// `~/.ashell/bin/ashell-cli[.exe]`
 fn bin_path() -> Result<PathBuf, String> {
     let ext = if cfg!(windows) { ".exe" } else { "" };
@@ -44,8 +46,17 @@ pub async fn check_cli_installed() -> Result<Option<String>, String> {
 }
 
 /// 下载并安装与本应用同版本的 ashell-cli，返回安装路径
+/// 下载进度事件：received 已收字节，total 总字节（Content-Length 缺失时为 null）
+#[derive(Clone, serde::Serialize)]
+struct DownloadProgress {
+    received: u64,
+    total: Option<u64>,
+}
+
+/// 下载并安装与本应用同版本的 ashell-cli，返回安装路径。
+/// 下载按流式读取，进度经 `cli-install-progress` 事件广播给前端进度条。
 #[tauri::command]
-pub async fn install_cli() -> Result<String, String> {
+pub async fn install_cli(app: tauri::AppHandle) -> Result<String, String> {
     let asset = asset_name();
     let tag = format!("v{}", env!("CARGO_PKG_VERSION"));
     let url = format!("https://github.com/vcqr/ashell/releases/download/{tag}/{asset}");
@@ -59,8 +70,23 @@ pub async fn install_cli() -> Result<String, String> {
             resp.status()
         ));
     }
-    let bytes = resp.bytes().await.map_err(|e| format!("下载失败：{e}"))?;
-    if bytes.is_empty() {
+    let total = resp.content_length();
+    let mut resp = resp;
+
+    let mut buf: Vec<u8> = Vec::with_capacity(total.unwrap_or(0) as usize + 1);
+    let mut received: u64 = 0;
+    let mut last_emit: u64 = 0;
+    while let Some(chunk) = resp.chunk().await.map_err(|e| format!("下载失败：{e}"))? {
+        received += chunk.len() as u64;
+        buf.extend_from_slice(&chunk);
+        // 限流广播：每 256KB 或收尾时发一次，避免事件风暴
+        if received - last_emit >= 256 * 1024 {
+            last_emit = received;
+            let _ = app.emit("cli-install-progress", DownloadProgress { received, total });
+        }
+    }
+    let _ = app.emit("cli-install-progress", DownloadProgress { received, total });
+    if buf.is_empty() {
         return Err("下载失败：响应为空".into());
     }
 
@@ -69,7 +95,7 @@ pub async fn install_cli() -> Result<String, String> {
         .parent()
         .ok_or_else(|| "无法确定安装目录".to_string())?;
     std::fs::create_dir_all(dir).map_err(|e| format!("创建目录失败：{e}"))?;
-    std::fs::write(&path, &bytes).map_err(|e| format!("写入失败：{e}"))?;
+    std::fs::write(&path, &buf).map_err(|e| format!("写入失败：{e}"))?;
 
     #[cfg(unix)]
     {
@@ -81,7 +107,7 @@ pub async fn install_cli() -> Result<String, String> {
     log::info!(
         "ashell-cli installed: {} ({} bytes)",
         path.display(),
-        bytes.len()
+        buf.len()
     );
     Ok(path.to_string_lossy().into_owned())
 }

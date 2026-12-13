@@ -9,6 +9,7 @@ import {
   NInput,
   NSelect,
   NText,
+  NProgress,
   useMessage,
   useDialog,
 } from "naive-ui"
@@ -82,6 +83,9 @@ const isDesktop = !isWeb
 const isWin = navigator.userAgent.includes("Windows")
 const cliPath = ref<string | null>(null)
 const cliInstalling = ref(false)
+/** 下载进度百分比（Content-Length 缺失时为 null，进度条只转圈） */
+const cliProgress = ref<number | null>(null)
+let cliUnlisten: (() => void) | null = null
 /** 与本应用同版本的 Release 页：GitHub 直连失败时从这里手动下载 */
 const cliReleaseUrl = ref("https://github.com/vcqr/ashell/releases")
 
@@ -106,13 +110,27 @@ function onManualDownload() {
 
 async function onInstallCli() {
   cliInstalling.value = true
+  cliProgress.value = 0
   try {
+    const { listen } = await import("@tauri-apps/api/event")
+    cliUnlisten = await listen<{ received: number; total: number | null }>(
+      "cli-install-progress",
+      (ev) => {
+        const { received, total } = ev.payload
+        cliProgress.value = total
+          ? Math.min(100, Math.round((received / total) * 100))
+          : null
+      },
+    )
     cliPath.value = await installCli()
     message.success(t("settings.agentTokens.cliInstalled"))
   } catch (e) {
     message.error(errMsg(e))
   } finally {
+    cliUnlisten?.()
+    cliUnlisten = null
     cliInstalling.value = false
+    cliProgress.value = null
   }
 }
 
@@ -432,6 +450,15 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
           </NSpace>
         </div>
       </div>
+      <!-- 下载进度：后端按流式读取广播 cli-install-progress 事件 -->
+      <NProgress
+        v-if="cliInstalling"
+        type="line"
+        :percentage="cliProgress ?? 0"
+        :height="8"
+        :border-radius="4"
+        style="max-width: 480px"
+      />
       <p v-if="cliPath" class="settings-hint">
         {{ isWin ? t("settings.agentTokens.cliPathHintWin") : t("settings.agentTokens.cliPathHintUnix") }}
       </p>
