@@ -694,7 +694,8 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
 }
 
 .reveal-field-label {
-  flex: 0 0 auto;
+  /* 固定标签列宽：两行（服务地址 / 令牌）的输入框与复制按钮纵向对齐 */
+  flex: 0 0 72px;
   font-size: calc(13px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-muted, #98a2b3);
 }
