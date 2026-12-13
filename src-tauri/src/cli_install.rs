@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 /// `~/.ashell/bin/ashell-cli[.exe]`
 fn bin_path() -> Result<PathBuf, String> {
@@ -201,6 +201,50 @@ pub async fn add_cli_to_path() -> Result<String, String> {
 
     #[allow(unreachable_code)]
     Err("当前平台不支持自动添加 PATH，请手动配置".into())
+}
+
+/// 技能文档安装目标 → 各家 Agent 的用户级技能目录
+fn skill_dest(target: &str) -> Result<PathBuf, String> {
+    let home = dirs::home_dir().ok_or_else(|| "无法确定用户主目录".to_string())?;
+    match target {
+        "zcode" => Ok(home.join(".zcode/skills/ashell-cli/SKILL.md")),
+        "claude" => Ok(home.join(".claude/skills/ashell-cli/SKILL.md")),
+        _ => Err(format!("未知目标：{target}")),
+    }
+}
+
+/// 内置 SKILL.md（tauri resource，随安装包分发）
+fn skill_source(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .resolve(
+            "skills/ashell-cli/SKILL.md",
+            tauri::path::BaseDirectory::Resource,
+        )
+        .map_err(|e| format!("无法定位内置技能文档：{e}"))
+}
+
+/// 已安装到目标 Agent 的技能目录则返回路径
+#[tauri::command]
+pub async fn check_skill_installed(target: String) -> Result<Option<String>, String> {
+    let dest = skill_dest(&target)?;
+    Ok(dest.is_file().then(|| dest.to_string_lossy().into_owned()))
+}
+
+/// 把内置的 SKILL.md 复制到目标 Agent 的用户技能目录，返回落盘路径
+#[tauri::command]
+pub async fn install_skill(app: tauri::AppHandle, target: String) -> Result<String, String> {
+    let src = skill_source(&app)?;
+    let dest = skill_dest(&target)?;
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("创建目录失败：{e}"))?;
+    }
+    std::fs::copy(&src, &dest).map_err(|e| format!("复制失败：{e}"))?;
+    log::info!(
+        "skill installed for {target}: {} → {}",
+        src.display(),
+        dest.display()
+    );
+    Ok(dest.to_string_lossy().into_owned())
 }
 
 #[cfg(test)]

@@ -26,6 +26,8 @@ import {
   checkCliInstalled,
   installCli,
   addCliToPath,
+  checkSkillInstalled,
+  installSkill,
   revokeAgentToken,
   deleteAgentToken,
   type AgentAuditLog,
@@ -91,6 +93,10 @@ const cliProgress = ref<number | null>(null)
 let cliUnlisten: (() => void) | null = null
 /** 与本应用同版本的 Release 页：GitHub 直连失败时从这里手动下载 */
 const cliReleaseUrl = ref("https://github.com/vcqr/ashell/releases")
+/** 技能文档落盘路径（null = 未安装） */
+const skillZcode = ref<string | null>(null)
+const skillClaude = ref<string | null>(null)
+const skillInstalling = ref<"zcode" | "claude" | null>(null)
 
 async function refreshCli() {
   if (!isDesktop) return
@@ -98,6 +104,14 @@ async function refreshCli() {
     cliPath.value = await checkCliInstalled()
   } catch {
     cliPath.value = null
+  }
+  for (const t of ["zcode", "claude"] as const) {
+    try {
+      if (t === "zcode") skillZcode.value = await checkSkillInstalled(t)
+      else skillClaude.value = await checkSkillInstalled(t)
+    } catch {
+      /* 检测失败按未安装处理 */
+    }
   }
   try {
     const { getVersion } = await import("@tauri-apps/api/app")
@@ -109,6 +123,20 @@ async function refreshCli() {
 
 function onManualDownload() {
   openExternal(cliReleaseUrl.value)
+}
+
+async function onInstallSkill(target: "zcode" | "claude") {
+  skillInstalling.value = target
+  try {
+    const path = await installSkill(target)
+    if (target === "zcode") skillZcode.value = path
+    else skillClaude.value = path
+    message.success(t("settings.agentTokens.skillInstalled", { path }))
+  } catch (e) {
+    message.error(errMsg(e))
+  } finally {
+    skillInstalling.value = null
+  }
 }
 
 async function onAddToPath() {
@@ -465,6 +493,38 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
       <p v-if="cliPath && cliPathAdded" class="settings-hint">
         {{ t("settings.agentTokens.cliPathAdded") }}
       </p>
+
+      <div class="setting-row">
+        <div class="setting-row-main">
+          <div class="setting-row-label">SKILL.md</div>
+          <div class="cli-status">
+            {{ t("settings.agentTokens.skillStatus", { zcode: skillZcode ?? t("settings.agentTokens.cliNotInstalled"), claude: skillClaude ?? t("settings.agentTokens.cliNotInstalled") }) }}
+          </div>
+        </div>
+        <div class="setting-row-control">
+          <NSpace size="small">
+            <NButton
+              size="small"
+              quaternary
+              :loading="skillInstalling === 'zcode'"
+              :disabled="cliPath === null"
+              @click="onInstallSkill('zcode')"
+            >
+              {{ t("settings.agentTokens.skillInstallZcode") }}
+            </NButton>
+            <NButton
+              size="small"
+              quaternary
+              :loading="skillInstalling === 'claude'"
+              :disabled="cliPath === null"
+              @click="onInstallSkill('claude')"
+            >
+              {{ t("settings.agentTokens.skillInstallClaude") }}
+            </NButton>
+          </NSpace>
+        </div>
+      </div>
+      <p class="settings-hint">{{ t("settings.agentTokens.skillHint") }}</p>
     </div>
 
         <div class="settings-subgroup">{{ t("settings.agentTokens.global") }}</div>

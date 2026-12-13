@@ -36,6 +36,7 @@
   "bundle": {
     "active": true,
     "createUpdaterArtifacts": true,
+    "resources": ["../skills/ashell-cli/SKILL.md"],
     "publisher": "vcqr",
     "homepage": "https://github.com/vcqr/ashell",
     "targets": ["deb", "rpm", "dmg", "app", "nsis"],

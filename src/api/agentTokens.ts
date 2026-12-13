@@ -106,6 +106,20 @@ export async function installCli(): Promise<string> {
   return invoke<string>('install_cli')
 }
 
+/** 技能文档是否已装到目标 Agent 的用户技能目录；仅桌面形态可用 */
+export async function checkSkillInstalled(target: "zcode" | "claude"): Promise<string | null> {
+  if (isWeb) return null
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<string | null>('check_skill_installed', { target })
+}
+
+/** 把内置 SKILL.md 复制到目标 Agent 的用户技能目录；返回落盘路径（仅桌面形态） */
+export async function installSkill(target: 'zcode' | 'claude'): Promise<string> {
+  if (isWeb) throw new Error('SKILL install is desktop-only')
+  const { invoke } = await import('@tauri-apps/api/core')
+  return invoke<string>('install_skill', { target })
+}
+
 /** 把 ~/.ashell/bin 加入用户 PATH（幂等）；返回给用户看的状态文案（仅桌面形态） */
 export async function addCliToPath(): Promise<string> {
   if (isWeb) throw new Error('CLI PATH setup is desktop-only')

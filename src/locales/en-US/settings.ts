@@ -527,6 +527,11 @@ export default {
     cliInstalled: "Installed",
     addToPath: "Add to PATH",
     cliPathAdded: "Added to PATH: ashell-cli is available in new terminals (reopen or re-source already-open ones).",
+    skillStatus: "ZCode: {zcode}; Claude Code: {claude}",
+    skillInstallZcode: "Install to ZCode",
+    skillInstallClaude: "Install to Claude Code",
+    skillInstalled: "Installed to {path} (takes effect after the agent restarts its session)",
+    skillHint: "SKILL.md teaches AI agents how to use ashell-cli and its limits. Installed skills load automatically with agent sessions; click again to refresh it after app updates.",
     cliPathHintUnix:
       'Installed. Add ~/.ashell/bin to PATH to run ashell-cli from anywhere: add export PATH="$HOME/.ashell/bin:$PATH" to ~/.zshrc / ~/.bashrc',
     cliPathHintWin:

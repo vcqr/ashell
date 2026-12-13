@@ -482,6 +482,8 @@ pub fn run() {
             cli_install::check_cli_installed,
             cli_install::install_cli,
             cli_install::add_cli_to_path,
+            cli_install::check_skill_installed,
+            cli_install::install_skill,
             // generate_handler 支持条目级 cfg（宏把属性原样输出到 match 分支）：
             // 注册表右键菜单与资源管理器接管是 Windows 专属，Linux/macOS 桌面构建剔除
             #[cfg(all(windows, feature = "desktop"))]

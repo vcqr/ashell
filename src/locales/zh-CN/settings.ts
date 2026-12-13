@@ -525,6 +525,11 @@ export default {
     cliInstalled: "安装完成",
     addToPath: "加入 PATH",
     cliPathAdded: "已加入 PATH：新开的终端可直接运行 ashell-cli（已打开的终端需重开或重新 source）。",
+    skillStatus: "ZCode：{zcode}；Claude Code：{claude}",
+    skillInstallZcode: "安装到 ZCode",
+    skillInstallClaude: "安装到 Claude Code",
+    skillInstalled: "已安装到 {path}（Agent 重启会话后生效）",
+    skillHint: "SKILL.md 让 AI Agent 学会 ashell-cli 的用法与边界；安装后随 Agent 会话自动加载，应用更新后可点一次重新安装。",
     cliPathHintUnix:
       '已安装。把 ~/.ashell/bin 加入 PATH 后可在任意目录直接运行：在 ~/.zshrc / ~/.bashrc 中加 export PATH="$HOME/.ashell/bin:$PATH"',
     cliPathHintWin:
