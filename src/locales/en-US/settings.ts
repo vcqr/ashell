@@ -24,7 +24,7 @@ export default {
     notify: "Notifications",
     remote: "Remote",
     security: "Security",
-    "agent-tokens": "Agent Access Tokens",
+    "agent-tokens": "Agent Integration",
     backup: "Backup & Restore",
     about: "About",
   },
@@ -461,7 +461,7 @@ export default {
     knownHostsDeleteFailed: "Delete failed: {error}",
   },
   agentTokens: {
-    title: "Agent Access Tokens",
+    title: "Agent Integration",
     tokens: "Tokens",
     createBtn: "New Token",
     empty: "No tokens",

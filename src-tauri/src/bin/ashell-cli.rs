@@ -53,7 +53,7 @@ struct Cli {
     token: Option<String>,
 
     /// 全局访问令牌（范围全开，只认参数不读文件；与 --token 互斥）。环境变量
-    /// ASHELL_GLOBAL_TOKEN。值从「设置 → Agent 访问令牌 → 全局令牌」查看
+    /// ASHELL_GLOBAL_TOKEN。值从「设置 → Agent 集成 → 全局令牌」查看
     #[arg(long, global = true, conflicts_with = "token")]
     global_token: Option<String>,
 

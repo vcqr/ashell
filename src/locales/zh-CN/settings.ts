@@ -24,7 +24,7 @@ export default {
     notify: "通知",
     remote: "远程",
     security: "安全",
-    "agent-tokens": "Agent 访问令牌",
+    "agent-tokens": "Agent 集成",
     backup: "备份与恢复",
     about: "关于",
   },
@@ -459,7 +459,7 @@ export default {
     knownHostsDeleteFailed: "删除失败：{error}",
   },
   agentTokens: {
-    title: "Agent 访问令牌",
+    title: "Agent 集成",
     tokens: "令牌",
     createBtn: "新建令牌",
     empty: "暂无令牌",

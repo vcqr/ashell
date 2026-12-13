@@ -415,21 +415,6 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
   <section class="settings-section">
     <div class="settings-section-title">{{ t("settings.agentTokens.title") }}</div>
 
-    <div class="settings-subgroup">{{ t("settings.agentTokens.global") }}</div>
-    <div class="settings-block">
-      <div class="setting-row">
-        <div class="setting-row-main">
-          <div class="setting-row-label">{{ t("settings.agentTokens.global") }}</div>
-        </div>
-        <div class="setting-row-control">
-          <NButton size="small" :loading="revealLoading" @click="onReveal">
-            {{ t("settings.agentTokens.revealBtn") }}
-          </NButton>
-        </div>
-      </div>
-    </div>
-    <p class="settings-hint">{{ t("settings.agentTokens.globalHint") }}</p>
-
     <div v-if="isDesktop" class="settings-subgroup">{{ t("settings.agentTokens.cli") }}</div>
     <div v-if="isDesktop" class="settings-block">
       <div class="setting-row">
@@ -482,7 +467,22 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
       </p>
     </div>
 
-    <div class="settings-subgroup">{{ t("settings.agentTokens.tokens") }}</div>
+        <div class="settings-subgroup">{{ t("settings.agentTokens.global") }}</div>
+    <div class="settings-block">
+      <div class="setting-row">
+        <div class="setting-row-main">
+          <div class="setting-row-label">{{ t("settings.agentTokens.global") }}</div>
+        </div>
+        <div class="setting-row-control">
+          <NButton size="small" :loading="revealLoading" @click="onReveal">
+            {{ t("settings.agentTokens.revealBtn") }}
+          </NButton>
+        </div>
+      </div>
+    </div>
+    <p class="settings-hint">{{ t("settings.agentTokens.globalHint") }}</p>
+
+<div class="settings-subgroup">{{ t("settings.agentTokens.tokens") }}</div>
     <div class="settings-block">
       <div class="agent-tokens-body">
         <div class="agent-tokens-toolbar">

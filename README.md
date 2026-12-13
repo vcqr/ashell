@@ -206,14 +206,14 @@ docker compose up -d --build
 ## Agent 接口（CLI / MCP）
 
 AShell 提供一组面向 AI Agent / 脚本的接口：列出授权范围内的主机 → 建立会话 → 执行命令 → 断连。
-权限由「设置 → 数据与安全 → Agent 访问令牌」签发的令牌决定（授权目录含整棵子树 + 单台主机白名单）：
+权限由「设置 → 数据与安全 → Agent 集成」签发的令牌决定（授权目录含整棵子树 + 单台主机白名单）：
 令牌只能执行命令，拿不到主机凭证、文件、备份等能力；每条命令都记审计，令牌可过期、可撤销。
 
 ### 获取 ashell-cli
 
 > 桌面安装包不随带 ashell-cli（避免重复打包同一套 server 栈导致体积膨胀），通过下面渠道获取。
 
-- **桌面端一键安装**：「设置 → Agent 访问令牌 → 命令行工具」→ 安装到 `~/.ashell/bin`（与本应用同版本）
+- **桌面端一键安装**：「设置 → Agent 集成 → 命令行工具」→ 安装到 `~/.ashell/bin`（与本应用同版本）
 - **Release 独立压缩包**：`ashell-cli_<版本>_<os>_<arch>.tar.gz` / `.zip`（二进制 + README + SKILL.md）
 - **Docker 镜像**：镜像内已内置 `/usr/local/bin/ashell-cli`
 - **源码安装**：
@@ -274,7 +274,7 @@ ashell-cli --global-token <令牌> hosts
 export ASHELL_GLOBAL_TOKEN=<令牌>        # 或用环境变量
 ```
 
-令牌在「设置 → Agent 访问令牌 → 全局令牌 → 查看」获取，需要操作密码；同一弹窗会给出服务地址——
+令牌在「设置 → Agent 集成 → 全局令牌 → 查看」获取，需要操作密码；同一弹窗会给出服务地址——
 桌面端的服务端口每次启动随机分配，令牌也是每次启动重新生成（服务器形态两者都固定）。
 
 - 凭据优先级：命令行 `--global-token` / `--token` > 环境变量 `ASHELL_GLOBAL_TOKEN` / `ASHELL_TOKEN` >
@@ -363,7 +363,7 @@ ashell-cli terminal-exec <sid> -- 'git status'  # 命令会原样出现在用户
 - 目标主机的 SSH 主机密钥需先在 AShell 界面里信任（Agent 侧没有确认环节，不会自动信任）。
 - `exec` 走 exec 通道：无 TTY、shell 无状态（`cd` / `export` 不跨调用保留）。
 - `rm -rf`、关机重启、写块设备等高危命令默认被服务端拦截（Agent 令牌可单独放行）。
-- 每条命令（含被拦截的）都写审计，可在「Agent 访问令牌 → 操作审计」查看；全局访问令牌的操作记为「全局令牌」。
+- 每条命令（含被拦截的）都写审计，可在「Agent 集成 → 操作审计」查看；全局访问令牌的操作记为「全局令牌」。
 - `ashell-cli mcp` 基于 rust-mcp-sdk 2.x（MCP 2026-07-28 无状态协议，无 `initialize` 握手）；
   只支持旧协议握手的客户端会收到 `-32601`，需要改用 rust-mcp-sdk 1.x。
 

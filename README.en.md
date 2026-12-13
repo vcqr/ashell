@@ -201,7 +201,7 @@ docker compose up -d --build
 
 AShell exposes an interface for AI agents and scripts: list the hosts you are authorized for → open a
 session → run a command → disconnect. Access is governed by tokens issued under
-*Settings → Data & Security → Agent Access Tokens* (authorized folders including their subtrees, plus a
+*Settings → Data & Security → Agent Integration* (authorized folders including their subtrees, plus a
 per-host allowlist). A token can only run commands — never host credentials, files or backups — every
 command is audited, and tokens can expire and be revoked.
 
@@ -210,7 +210,7 @@ command is audited, and tokens can expire and be revoked.
 > The desktop installer does not bundle ashell-cli (to avoid shipping the same server stack twice and
 > inflating the package size). Get it through the channels below.
 
-- **One-click install from the desktop app**: *Settings → Agent Access Tokens → Command-line tool* → installs to `~/.ashell/bin` (same version as the app)
+- **One-click install from the desktop app**: *Settings → Agent Integration → Command-line tool* → installs to `~/.ashell/bin` (same version as the app)
 - **Standalone release archive**: `ashell-cli_<version>_<os>_<arch>.tar.gz` / `.zip` (binary + README + SKILL.md)
 - **Docker image**: already installed at `/usr/local/bin/ashell-cli`
 - **From source**:
@@ -273,7 +273,7 @@ ashell-cli --global-token <token> hosts
 export ASHELL_GLOBAL_TOKEN=<token>        # or via environment variable
 ```
 
-Get it under *Settings → Agent Access Tokens → Global Token → Reveal* (requires the operation password).
+Get it under *Settings → Agent Integration → Global Token → Reveal* (requires the operation password).
 The same dialog shows the server address: the desktop app picks a random port and a fresh token on every
 start, while the server form keeps both fixed.
 
@@ -370,7 +370,7 @@ Tools: `list_hosts` / `connect` / `exec` / `disconnect` / `list_sessions` / `lis
 - The target host's SSH host key must already be trusted in the AShell UI (agents have no confirmation step and never auto-trust).
 - `exec` uses an exec channel: no TTY, and the shell is not stateful (`cd` / `export` do not persist across calls).
 - Dangerous commands (`rm -rf`, shutdown/reboot, raw block-device writes, …) are blocked server-side by default; an agent token can opt out.
-- Every command — including blocked ones — is audited under *Agent Access Tokens → Audit*; actions done with the global access token are recorded as “全局令牌”.
+- Every command — including blocked ones — is audited under *Agent Integration → Audit*; actions done with the global access token are recorded as “全局令牌”.
 - `ashell-cli mcp` is built on rust-mcp-sdk 2.x (MCP 2026-07-28, stateless, no `initialize` handshake); clients that only speak the older handshake get `-32601` and need rust-mcp-sdk 1.x.
 
 ---
