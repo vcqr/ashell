@@ -125,7 +125,7 @@ async function toggleMaximize() {
 .settingswin-root {
   height: 100vh;
   width: 100vw;
-  background: var(--ashell-bg);
+  background: var(--ashell-panel-bg);
   --ashell-activity-w: 0px;
   display: flex;
   flex-direction: column;
@@ -140,7 +140,7 @@ async function toggleMaximize() {
   position: relative;
   z-index: 10;
   flex-shrink: 0;
-  background: var(--ashell-bg);
+  background: var(--ashell-panel-bg);
   border-bottom: 1px solid var(--ashell-border);
 }
 

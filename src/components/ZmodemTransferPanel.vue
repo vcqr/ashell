@@ -148,7 +148,7 @@ function barColor(it: ZmodemTransferItem): string | undefined {
   max-height: 42vh;
   display: flex;
   flex-direction: column;
-  background: var(--ashell-bg);
+  background: var(--ashell-panel-bg);
   border: 1px solid var(--ashell-border-soft);
   border-radius: 10px;
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
@@ -181,7 +181,7 @@ function barColor(it: ZmodemTransferItem): string | undefined {
   border: 1px solid var(--ashell-border-soft);
   border-radius: 8px;
   padding: 6px 8px;
-  background: var(--ashell-bg);
+  background: var(--ashell-panel-bg);
 }
 
 .row {

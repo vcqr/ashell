@@ -1147,7 +1147,7 @@ if (!isTauri) {
   justify-content: center;
   gap: 12px;
   color: var(--ashell-text-muted, rgba(128, 128, 128, 0.6));
-  background: var(--ashell-bg-alpha, transparent);
+  background: var(--ashell-panel-bg);
   border: 1px dashed var(--ashell-border, rgba(128, 128, 128, 0.3));
   border-radius: 8px;
   margin: 2px;

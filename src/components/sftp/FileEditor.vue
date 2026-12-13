@@ -657,7 +657,7 @@ const canSave = computed(
 }
 
 .editor-host :deep(.cm-panel.cm-search input.cm-textfield) {
-  background: var(--ashell-bg);
+  background: var(--ashell-panel-bg);
   color: var(--ashell-text);
   border: 1px solid var(--ashell-border);
   border-radius: 4px;

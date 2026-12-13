@@ -145,7 +145,7 @@ async function toggleMaximize() {
 .aiwin-root {
   height: 100vh;
   width: 100vw;
-  background: var(--ashell-bg);
+  background: var(--ashell-panel-bg);
   --ashell-activity-w: 0px;
 }
 
@@ -157,7 +157,7 @@ async function toggleMaximize() {
   gap: 8px;
   position: relative;
   z-index: 10;
-  background: var(--ashell-bg);
+  background: var(--ashell-panel-bg);
   border-bottom: 1px solid var(--ashell-border);
 }
 

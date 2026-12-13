@@ -236,18 +236,21 @@ export function useTheme() {
         // 原为中性灰 rgba(255,255,255,.12)
         closeColorHover: `color-mix(in srgb, ${accent.base} 12%, transparent)`,
         clearColorHover: `color-mix(in srgb, ${accent.base} 12%, transparent)`,
+        // 透明度两层语义（见 main.css --ashell-panel-bg 注释）：bodyColor /
+        // Layout.color 是 canvas 层，跟随窗口透明度透出毛玻璃；card/modal/
+        // popover/sider/header 是文字承载面，固定不透明保可读
         bodyColor: `rgba(19, 19, 22, ${terminalStore.windowOpacity})`,
-        cardColor: `rgba(24, 24, 29, ${terminalStore.windowOpacity})`,
-        modalColor: `rgba(24, 24, 29, ${terminalStore.windowOpacity})`,
-        popoverColor: `rgba(33, 33, 40, ${terminalStore.windowOpacity})`,
+        cardColor: "#18181d",
+        modalColor: "#18181d",
+        popoverColor: "#212128",
         // 暗色 textColor3（alpha .52，5.7:1）本身达 AA 不覆写；placeholder 档
         // （alpha .38，3.6:1）偏虚，提到应用 subtle 档
         placeholderColor: "rgba(255, 255, 255, 0.5)",
       },
       Layout: {
         color: `rgba(19, 19, 22, ${terminalStore.windowOpacity})`,
-        siderColor: `rgba(24, 24, 29, ${terminalStore.windowOpacity})`,
-        headerColor: `rgba(24, 24, 29, ${terminalStore.windowOpacity})`,
+        siderColor: "#18181d",
+        headerColor: "#18181d",
       },
       Tree: {
         nodeTextColor: "rgba(255,255,255,0.85)",
@@ -293,9 +296,9 @@ export function useTheme() {
         closeColorHover: `color-mix(in srgb, ${accent.base} 8%, transparent)`,
         clearColorHover: `color-mix(in srgb, ${accent.base} 8%, transparent)`,
         bodyColor: `rgba(245, 245, 248, ${terminalStore.windowOpacity})`,
-        cardColor: `rgba(255, 255, 255, ${terminalStore.windowOpacity})`,
-        modalColor: `rgba(255, 255, 255, ${terminalStore.windowOpacity})`,
-        popoverColor: `rgba(255, 255, 255, ${terminalStore.windowOpacity})`,
+        cardColor: "#ffffff",
+        modalColor: "#ffffff",
+        popoverColor: "#ffffff",
         // 亮色 textColor3 默认实色 #767C82 只有 4.22:1、placeholder 更虚，
         // 都提到 ink 62%（~4.9:1）过 AA
         textColor3: "rgba(20, 24, 33, 0.62)",
@@ -303,8 +306,8 @@ export function useTheme() {
       },
       Layout: {
         color: `rgba(245, 245, 248, ${terminalStore.windowOpacity})`,
-        siderColor: `rgba(255, 255, 255, ${terminalStore.windowOpacity})`,
-        headerColor: `rgba(255, 255, 255, ${terminalStore.windowOpacity})`,
+        siderColor: "#ffffff",
+        headerColor: "#ffffff",
       },
       Tree: {
         nodeTextColor: "rgba(20,24,33,0.86)",

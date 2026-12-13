@@ -163,7 +163,7 @@ function statusLabel(s: TransferStatus): string {
   border: 1px solid var(--ashell-border-soft);
   border-radius: 8px;
   padding: 8px 10px;
-  background: var(--ashell-bg);
+  background: var(--ashell-panel-bg);
 }
 
 .row {

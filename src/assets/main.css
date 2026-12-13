@@ -67,8 +67,12 @@ body:not(.window-rounded) .solo-window::after {
   --ashell-bg: rgba(19, 19, 22, var(--ashell-bg-alpha));
   --ashell-bg-solid: #131316;
   --ashell-terminal-bg: var(--ashell-bg);
-  --ashell-panel-bg: rgba(24, 24, 29, var(--ashell-bg-alpha));
-  --ashell-panel-bg-soft: rgba(33, 33, 40, var(--ashell-bg-alpha));
+  /* 两层透明度语义：canvas 层（窗口底色/终端/壁纸）跟随窗口透明度滑杆透出
+     桌面与毛玻璃；面板层（抽屉/设置/卡片/naive 卡片弹层）固定不透明，承载
+     文字的表面不吃透明度——否则文字底下是未糊化的桌面，可读性崩塌
+     （原生毛玻璃只糊化窗口背后，应用内层与层之间没有模糊） */
+  --ashell-panel-bg: #18181d;
+  --ashell-panel-bg-soft: #212128;
   --ashell-border: rgba(255, 255, 255, 0.08);
   --ashell-border-soft: rgba(255, 255, 255, 0.06);
   /* solo 独立窗口边界描边：与主窗口同主题同底色，叠放时勾出窗口轮廓 */
@@ -115,8 +119,8 @@ body:not(.window-rounded) .solo-window::after {
 :root[data-ashell-theme='light'] {
   --ashell-bg: rgba(245, 245, 248, var(--ashell-bg-alpha));
   --ashell-bg-solid: #f5f5f8;
-  --ashell-panel-bg: rgba(255, 255, 255, var(--ashell-bg-alpha));
-  --ashell-panel-bg-soft: rgba(244, 244, 248, var(--ashell-bg-alpha));
+  --ashell-panel-bg: #ffffff;
+  --ashell-panel-bg-soft: #f4f4f8;
   --ashell-border: rgba(20, 24, 33, 0.12);
   --ashell-border-soft: rgba(20, 24, 33, 0.08);
   --ashell-win-ring: rgba(20, 24, 33, 0.22);
