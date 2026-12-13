@@ -522,6 +522,7 @@ export default {
     cli: "Command-line tool",
     cliNotInstalled: "Not installed",
     cliInstall: "Install",
+    cliManualDownload: "Manual download",
     cliReinstall: "Reinstall",
     cliInstalled: "Installed",
     cliPathHintUnix:

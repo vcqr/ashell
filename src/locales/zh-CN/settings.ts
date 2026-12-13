@@ -520,6 +520,7 @@ export default {
     cli: "命令行工具",
     cliNotInstalled: "未安装",
     cliInstall: "安装",
+    cliManualDownload: "手动下载",
     cliReinstall: "重新安装",
     cliInstalled: "安装完成",
     cliPathHintUnix:

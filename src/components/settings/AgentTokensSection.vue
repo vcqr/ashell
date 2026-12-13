@@ -16,7 +16,7 @@ import { useI18n } from "vue-i18n"
 import { ApiError } from "@/api/client"
 import { useHostStore } from "@/stores/hosts"
 import { getOpPasswordStatus } from "@/api/security"
-import { isWeb } from "@/utils/platform"
+import { isWeb, openExternal } from "@/utils/platform"
 import {
   listAgentTokens,
   listAgentAudit,
@@ -82,6 +82,8 @@ const isDesktop = !isWeb
 const isWin = navigator.userAgent.includes("Windows")
 const cliPath = ref<string | null>(null)
 const cliInstalling = ref(false)
+/** 与本应用同版本的 Release 页：GitHub 直连失败时从这里手动下载 */
+const cliReleaseUrl = ref("https://github.com/vcqr/ashell/releases")
 
 async function refreshCli() {
   if (!isDesktop) return
@@ -90,6 +92,16 @@ async function refreshCli() {
   } catch {
     cliPath.value = null
   }
+  try {
+    const { getVersion } = await import("@tauri-apps/api/app")
+    cliReleaseUrl.value = `https://github.com/vcqr/ashell/releases/tag/v${await getVersion()}`
+  } catch {
+    cliReleaseUrl.value = "https://github.com/vcqr/ashell/releases"
+  }
+}
+
+function onManualDownload() {
+  openExternal(cliReleaseUrl.value)
 }
 
 async function onInstallCli() {
@@ -396,18 +408,28 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
           <div class="cli-status">{{ cliPath ?? t("settings.agentTokens.cliNotInstalled") }}</div>
         </div>
         <div class="setting-row-control">
-          <NButton
-            size="small"
-            type="primary"
-            :loading="cliInstalling"
-            @click="onInstallCli"
-          >
-            {{
-              cliPath
-                ? t("settings.agentTokens.cliReinstall")
-                : t("settings.agentTokens.cliInstall")
-            }}
-          </NButton>
+          <NSpace size="small">
+            <NButton
+              size="small"
+              quaternary
+              :title="cliReleaseUrl"
+              @click="onManualDownload"
+            >
+              {{ t("settings.agentTokens.cliManualDownload") }}
+            </NButton>
+            <NButton
+              size="small"
+              type="primary"
+              :loading="cliInstalling"
+              @click="onInstallCli"
+            >
+              {{
+                cliPath
+                  ? t("settings.agentTokens.cliReinstall")
+                  : t("settings.agentTokens.cliInstall")
+              }}
+            </NButton>
+          </NSpace>
         </div>
       </div>
       <p v-if="cliPath" class="settings-hint">
