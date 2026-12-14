@@ -156,6 +156,7 @@ export function deleteAgentToken(id: number): Promise<AgentToken> {
 
 export function listAgentAudit(params?: {
   token_id?: number
+  host_id?: number
   /** keyset 分页：取 id 小于该值的更早记录（首页不传） */
   before_id?: number
   limit?: number

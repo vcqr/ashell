@@ -18,7 +18,7 @@ import { ApiError } from "@/api/client"
 import { useHostStore } from "@/stores/hosts"
 import { getOpPasswordStatus } from "@/api/security"
 import { isWeb, openExternal } from "@/utils/platform"
-import { pickTransferDir } from "@/utils/fileInterop"
+import { pickTransferDir, saveTextFile } from "@/utils/fileInterop"
 import {
   listAgentTokens,
   listAgentAudit,
@@ -71,8 +71,13 @@ const verifyShow = ref(false)
 const audit = ref<AgentAuditLog[]>([])
 const auditLoading = ref(false)
 const auditTokenId = ref<number | null>(null)
+const auditHostId = ref<number | null>(null)
+/** 导出中（拉全量 + 写文件） */
+const auditExporting = ref(false)
 /** 审计每页条数；返回不足一页 = 已到最早记录，隐藏「加载更多」 */
 const AUDIT_PAGE_SIZE = 50
+/** 导出时单页拉取条数（后端上限 1000），全量 1 万条 ≤10 页 */
+const AUDIT_EXPORT_PAGE_SIZE = 1000
 const auditExhausted = ref(false)
 
 const verifyDesc = computed(() =>
@@ -189,6 +194,15 @@ const tokenOptions = computed(() => [
   ...tokens.value.map((tk) => ({ label: tk.name, value: tk.id })),
 ])
 
+// 与 AgentTokenModal 的范围选择器一致：label 带地址，按名称或 IP 都能搜到
+const hostOptions = computed(() => [
+  { label: t("settings.agentTokens.auditAllHosts"), value: 0 },
+  ...hostStore.hosts.map((h) => ({
+    label: `${h.name} (${h.addr}${h.port && h.port !== "22" ? `:${h.port}` : ""})`,
+    value: h.id,
+  })),
+])
+
 function errMsg(e: unknown): string {
   if (e instanceof ApiError) return e.message
   return String(e)
@@ -210,6 +224,7 @@ async function refreshAudit() {
   try {
     const rows = await listAgentAudit({
       token_id: auditTokenId.value || undefined,
+      host_id: auditHostId.value || undefined,
       limit: AUDIT_PAGE_SIZE,
     })
     audit.value = rows
@@ -229,6 +244,7 @@ async function loadMoreAudit() {
   try {
     const rows = await listAgentAudit({
       token_id: auditTokenId.value || undefined,
+      host_id: auditHostId.value || undefined,
       before_id: last.id,
       limit: AUDIT_PAGE_SIZE,
     })
@@ -238,6 +254,87 @@ async function loadMoreAudit() {
     message.error(errMsg(e))
   } finally {
     auditLoading.value = false
+  }
+}
+
+// ── 审计导出：按当前令牌/主机筛选拉全量 → CSV → saveTextFile（桌面存盘 / Web 下载） ──
+
+/** CSV 列头（kind: exec = 远程执行，session = 本地会话事件） */
+const AUDIT_CSV_HEADERS = [
+  "created_at",
+  "kind",
+  "outcome",
+  "token",
+  "host",
+  "host_addr",
+  "command",
+  "detail",
+  "exit_status",
+  "sid",
+]
+
+/** CSV 标准转义：全字段引号包裹、内部引号翻倍，命令里的换行/逗号/引号都安全 */
+function csvField(v: string): string {
+  return `"${v.replace(/"/g, '""')}"`
+}
+
+function buildAuditCsv(rows: AgentAuditLog[]): string {
+  const lines = [AUDIT_CSV_HEADERS.join(",")]
+  for (const r of rows) {
+    lines.push(
+      [
+        r.created_at ?? "",
+        r.command ? "exec" : "session",
+        r.outcome,
+        r.token_name ?? "",
+        r.host_name ?? "",
+        r.host_addr ?? "",
+        r.command,
+        r.detail ?? "",
+        r.exit_status === null ? "" : String(r.exit_status),
+        r.sid ?? "",
+      ]
+        .map(csvField)
+        .join(","),
+    )
+  }
+  // BOM：Excel 打开 UTF-8 中文不乱码
+  return `\uFEFF${lines.join("\n")}\n`
+}
+
+/** 导出符合当前筛选的全部记录（不限于已加载的页） */
+async function exportAudit() {
+  auditExporting.value = true
+  try {
+    const all: AgentAuditLog[] = []
+    let beforeId: number | undefined
+    // 1 万条上限下 ≤10 页；20 轮保险丝防异常死循环
+    for (let i = 0; i < 20; i++) {
+      const rows = await listAgentAudit({
+        token_id: auditTokenId.value || undefined,
+        host_id: auditHostId.value || undefined,
+        before_id: beforeId,
+        limit: AUDIT_EXPORT_PAGE_SIZE,
+      })
+      all.push(...rows)
+      if (rows.length < AUDIT_EXPORT_PAGE_SIZE) break
+      beforeId = all[all.length - 1]?.id
+    }
+    if (all.length === 0) {
+      message.warning(t("settings.agentTokens.auditEmpty"))
+      return
+    }
+    const ts = new Date().toISOString().replace(/[:.]/g, "").slice(0, -1)
+    const saved = await saveTextFile(`ashell-audit-${ts}.csv`, buildAuditCsv(all), ["csv"])
+    if (saved) {
+      message.success(
+        t("settings.agentTokens.auditExported", { count: all.length, path: saved }),
+      )
+    }
+  } catch (e) {
+    message.error(errMsg(e))
+  } finally {
+    auditExporting.value = false
   }
 }
 
@@ -447,6 +544,13 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
   if (outcome === "timeout") return "warning"
   return "default"
 }
+
+/** command 为空即非执行类事件（建连/断开/回收/丢弃）：发生在本地会话层，没有远程命令 */
+function kindLabel(row: AgentAuditLog): string {
+  return row.command
+    ? t("settings.agentTokens.auditExec")
+    : t("settings.agentTokens.auditSession")
+}
 </script>
 
 <template>
@@ -464,7 +568,7 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
           <NSpace size="small">
             <NButton
               size="small"
-              quaternary
+              secondary
               :title="cliReleaseUrl"
               @click="onManualDownload"
             >
@@ -630,9 +734,20 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
           <NSelect
             v-model:value="auditTokenId"
             :options="tokenOptions"
+            filterable
             style="width: 200px"
             @update:value="refreshAudit"
           />
+          <NSelect
+            v-model:value="auditHostId"
+            :options="hostOptions"
+            filterable
+            style="width: 240px"
+            @update:value="refreshAudit"
+          />
+          <NButton size="small" :loading="auditExporting" @click="exportAudit">
+            {{ t("settings.agentTokens.auditExport") }}
+          </NButton>
           <NButton size="small" quaternary :loading="auditLoading" @click="refreshAudit">
             {{ t("common.refresh") }}
           </NButton>
@@ -653,6 +768,7 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
         <div v-else class="agent-audit-list">
           <div v-for="row in audit" :key="row.id" class="agent-audit-row">
             <span class="agent-audit-time">{{ row.created_at }}</span>
+            <NTag size="tiny" :bordered="false">{{ kindLabel(row) }}</NTag>
             <NTag size="tiny" :type="outcomeType(row.outcome)">{{ row.outcome }}</NTag>
             <span class="agent-audit-token">{{ row.token_name ?? "-" }}</span>
             <span class="agent-audit-host">{{ row.host_name ?? "-" }}</span>
@@ -661,7 +777,11 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
               class="agent-audit-addr"
               :title="row.host_addr"
             >{{ row.host_addr }}</span>
-            <code class="agent-audit-cmd" :title="row.command">{{ row.command }}</code>
+            <code
+              class="agent-audit-cmd"
+              :class="{ 'agent-audit-event': !row.command }"
+              :title="row.command || row.detail || ''"
+            >{{ row.command || row.detail || "" }}</code>
             <span class="agent-audit-exit">
               {{ row.exit_status === null ? "" : `exit ${row.exit_status}` }}
             </span>
@@ -910,6 +1030,13 @@ function outcomeType(outcome: string): "success" | "error" | "warning" | "defaul
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 本地会话事件行：命令位显示 detail 说明文字，弱化为普通文本 */
+.agent-audit-event {
+  font-family: inherit;
+  font-style: italic;
+  color: var(--ashell-text-muted, #98a2b3);
 }
 
 .agent-audit-exit {

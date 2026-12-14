@@ -6,10 +6,10 @@ import {
   RiEqualizerLine,
   RiInboxLine,
   RiInformationLine,
-  RiKey2Line,
   RiKeyboardLine,
   RiNotification3Line,
   RiPaletteLine,
+  RiRobot2Line,
   RiRocketLine,
   RiShieldCheckLine,
   RiSmartphoneLine,
@@ -117,6 +117,7 @@ const navGroups = computed<
     items: [
       { key: "ai-providers", icon: RiBox3Line },
       { key: "ai", icon: RiSparklingLine },
+      { key: "agent-tokens", icon: RiRobot2Line },
       { key: "notify", icon: RiNotification3Line },
       { key: "remote", icon: RiSmartphoneLine },
     ],
@@ -125,7 +126,6 @@ const navGroups = computed<
     label: t("settings.groups.data"),
     items: [
       { key: "security", icon: RiShieldCheckLine },
-      { key: "agent-tokens", icon: RiKey2Line },
       { key: "backup", icon: RiCloudLine },
     ],
   },
