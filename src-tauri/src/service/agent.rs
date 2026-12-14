@@ -226,7 +226,7 @@ pub async fn write_audit(pool: &DbPool, entry: AuditEntry) -> AppResult<()> {
         }
         entry.command[..cut].to_string()
     } else {
-        entry.command
+        entry.command.clone()
     };
 
     sqlx::query(
@@ -247,6 +247,9 @@ pub async fn write_audit(pool: &DbPool, entry: AuditEntry) -> AppResult<()> {
     .execute(pool)
     .await?;
 
+    // JSONL 镜像：给 tail -f / 日志采集用；失败不影响落库与请求
+    mirror_audit(&entry, &command).await;
+
     // 清理不必每次都跑：每 AUDIT_PRUNE_EVERY 条触发一次
     if AUDIT_WRITES.fetch_add(1, Ordering::Relaxed) % AUDIT_PRUNE_EVERY == AUDIT_PRUNE_EVERY - 1 {
         if let Err(e) = prune_audit(pool).await {
@@ -254,6 +257,76 @@ pub async fn write_audit(pool: &DbPool, entry: AuditEntry) -> AppResult<()> {
         }
     }
     Ok(())
+}
+
+// ── 审计 JSONL 镜像 ──
+// 库是结构化查询的源（筛选/保留策略/清空门禁都在库里），镜像只负责把每条记录
+// 以 JSON 行追加到应用数据目录，供 tail -f 与日志采集器直接消费。
+
+/// 镜像文件名（位于 app_dir()，即 ~/.ashell；docker 形态在数据卷 /data/.ashell 内）
+const AUDIT_MIRROR_FILE: &str = "agent-audit.jsonl";
+/// 镜像超过该大小轮转为 .1（只保留一代）；库有 90 天/1 万条裁剪，镜像靠轮转控盘
+const AUDIT_MIRROR_MAX_BYTES: u64 = 50 * 1024 * 1024;
+
+/// 串行化镜像追加：并发请求下保证整行不被交错写坏
+static AUDIT_MIRROR_LOCK: LazyLock<tokio::sync::Mutex<()>> =
+    LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+/// 镜像路径；未初始化全局配置（单测/极早期）时返回 None 跳过，避免测试写真实用户目录
+fn audit_mirror_path() -> Option<std::path::PathBuf> {
+    if crate::config::global().is_none() {
+        return None;
+    }
+    crate::config::app_dir().ok().map(|d| d.join(AUDIT_MIRROR_FILE))
+}
+
+/// 追加一条审计到 JSONL 镜像；任何失败只告警，绝不影响落库与请求
+async fn mirror_audit(entry: &AuditEntry, command: &str) {
+    let Some(path) = audit_mirror_path() else {
+        return;
+    };
+    let line = serde_json::json!({
+        "ts": chrono::Local::now().to_rfc3339(),
+        "outcome": entry.outcome,
+        "token_id": entry.token_id,
+        "token_name": entry.token_name,
+        "host_id": entry.host_id,
+        "host_name": entry.host_name,
+        "host_addr": entry.host_addr,
+        "sid": entry.sid,
+        "command": command,
+        "exit_status": entry.exit_status,
+        "detail": entry.detail,
+    });
+    let mut bytes = match serde_json::to_vec(&line) {
+        Ok(b) => b,
+        Err(e) => {
+            log::warn!("serialize audit mirror failed: {e}");
+            return;
+        }
+    };
+    bytes.push(b'\n');
+
+    let _guard = AUDIT_MIRROR_LOCK.lock().await;
+    if let Err(e) = append_audit_mirror(&path, &bytes).await {
+        log::warn!("append audit mirror failed: {e}");
+    }
+}
+
+/// 追加前检查大小，超限先轮转为 .1（rename 在 Unix 上覆盖同名旧备份）
+async fn append_audit_mirror(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Ok(meta) = tokio::fs::metadata(path).await {
+        if meta.len() >= AUDIT_MIRROR_MAX_BYTES {
+            tokio::fs::rename(path, path.with_extension("jsonl.1")).await?;
+        }
+    }
+    use tokio::io::AsyncWriteExt;
+    let mut f = tokio::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)
+        .await?;
+    f.write_all(bytes).await
 }
 
 /// 清理过期与超量审计记录
@@ -273,11 +346,6 @@ pub async fn prune_audit(pool: &DbPool) -> AppResult<()> {
     Ok(())
 }
 
-/// 查询审计记录（按 id 倒序 + keyset 分页）。
-///
-/// `token_id` 缺省 = 全部令牌；`before_id` 缺省 = 第一页，传上一页最小 id 即
-/// 取更早的一页——审计表上限 1 万条，keyset 与前端「加载更多」语义天然对齐，
-/// 且深翻不会像 OFFSET 一样越翻越慢。
 /// 一键清空全部审计记录，返回删除的行数。
 ///
 /// 清空动作本身不再写审计（表已空，无处可记），以服务端日志留痕；仅管理员
@@ -287,52 +355,45 @@ pub async fn clear_audit(pool: &DbPool) -> AppResult<u64> {
         .execute(pool)
         .await?
         .rows_affected();
+    // JSONL 镜像与库保持一致：库清空后镜像同步截断（best-effort）
+    if let Some(path) = audit_mirror_path() {
+        let _guard = AUDIT_MIRROR_LOCK.lock().await;
+        if let Err(e) = tokio::fs::write(&path, b"").await {
+            log::warn!("truncate audit mirror failed: {e}");
+        }
+    }
     Ok(cleared)
 }
 
+/// 查询审计记录（按 id 倒序 + keyset 分页）。
+///
+/// `token_id`/`host_id` 缺省 = 不过滤；`before_id` 缺省 = 第一页，传上一页最小
+/// id 即取更早的一页——审计表上限 1 万条，keyset 与前端「加载更多」语义天然
+/// 对齐，且深翻不会像 OFFSET 一样越翻越慢。
 pub async fn list_audit(
     pool: &DbPool,
     token_id: Option<i64>,
+    host_id: Option<i64>,
     before_id: Option<i64>,
     limit: i64,
 ) -> AppResult<Vec<AgentAuditLog>> {
     let limit = limit.clamp(1, 1000);
-    let rows = match (token_id, before_id) {
-        (Some(id), Some(before)) => sqlx::query_as::<_, AgentAuditLog>(
-            "SELECT * FROM agent_audit_logs WHERE token_id = ? AND id < ? ORDER BY id DESC LIMIT ?",
-        )
-        .bind(id)
-        .bind(before)
-        .bind(limit)
+    // 筛选条件均可选：动态拼 WHERE（token / host / keyset 游标任意组合）
+    let mut qb = sqlx::QueryBuilder::new("SELECT * FROM agent_audit_logs WHERE 1=1");
+    if let Some(id) = token_id {
+        qb.push(" AND token_id = ").push_bind(id);
+    }
+    if let Some(id) = host_id {
+        qb.push(" AND host_id = ").push_bind(id);
+    }
+    if let Some(before) = before_id {
+        qb.push(" AND id < ").push_bind(before);
+    }
+    qb.push(" ORDER BY id DESC LIMIT ").push_bind(limit);
+    let rows = qb
+        .build_query_as::<AgentAuditLog>()
         .fetch_all(pool)
-        .await?,
-        (Some(id), None) => {
-            sqlx::query_as::<_, AgentAuditLog>(
-                "SELECT * FROM agent_audit_logs WHERE token_id = ? ORDER BY id DESC LIMIT ?",
-            )
-            .bind(id)
-            .bind(limit)
-            .fetch_all(pool)
-            .await?
-        }
-        (None, Some(before)) => {
-            sqlx::query_as::<_, AgentAuditLog>(
-                "SELECT * FROM agent_audit_logs WHERE id < ? ORDER BY id DESC LIMIT ?",
-            )
-            .bind(before)
-            .bind(limit)
-            .fetch_all(pool)
-            .await?
-        }
-        (None, None) => {
-            sqlx::query_as::<_, AgentAuditLog>(
-                "SELECT * FROM agent_audit_logs ORDER BY id DESC LIMIT ?",
-            )
-            .bind(limit)
-            .fetch_all(pool)
-            .await?
-        }
-    };
+        .await?;
     Ok(rows)
 }
 
@@ -696,28 +757,78 @@ mod tests {
         }
 
         // 第一页：最新 3 条
-        let page1 = list_audit(&pool, None, None, 3).await.unwrap();
+        let page1 = list_audit(&pool, None, None, None, 3).await.unwrap();
         let ids: Vec<i64> = page1.iter().map(|r| r.id).collect();
         assert_eq!(ids, [7, 6, 5]);
 
         // 以页尾 id 为游标翻下一页
-        let page2 = list_audit(&pool, None, Some(*ids.last().unwrap()), 3)
+        let page2 = list_audit(&pool, None, None, Some(*ids.last().unwrap()), 3)
             .await
             .unwrap();
         let ids2: Vec<i64> = page2.iter().map(|r| r.id).collect();
         assert_eq!(ids2, [4, 3, 2]);
 
         // 最后一页不足页大小：前端据此隐藏「加载更多」
-        let page3 = list_audit(&pool, None, Some(*ids2.last().unwrap()), 3)
+        let page3 = list_audit(&pool, None, None, Some(*ids2.last().unwrap()), 3)
             .await
             .unwrap();
         assert_eq!(page3.iter().map(|r| r.id).collect::<Vec<_>>(), [1]);
 
         // token 过滤与 keyset 组合
-        let filtered = list_audit(&pool, Some(1), Some(*ids.last().unwrap()), 3)
+        let filtered = list_audit(&pool, Some(1), None, Some(*ids.last().unwrap()), 3)
             .await
             .unwrap();
         assert_eq!(filtered.iter().map(|r| r.id).collect::<Vec<_>>(), [4, 3, 2]);
+
+        pool.close().await;
+    }
+
+    /// host 过滤：只返回该主机的记录，可与 token 过滤组合
+    #[tokio::test]
+    async fn audit_host_filter_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::models::init_pool(&dir.path().join("audit-host.db"))
+            .await
+            .unwrap();
+
+        for (i, host) in [1i64, 2, 1, 3].into_iter().enumerate() {
+            write_audit(
+                &pool,
+                AuditEntry {
+                    token_id: Some(1),
+                    token_name: Some(format!("t{i}")),
+                    host_id: Some(host),
+                    host_name: Some(format!("h{host}")),
+                    host_addr: None,
+                    sid: None,
+                    command: format!("cmd-{i}"),
+                    exit_status: None,
+                    outcome: "ok",
+                    detail: None,
+                },
+            )
+            .await
+            .unwrap();
+        }
+
+        let host1 = list_audit(&pool, None, Some(1), None, 100)
+            .await
+            .unwrap();
+        assert_eq!(host1.len(), 2);
+        assert!(host1.iter().all(|r| r.host_id == Some(1)));
+
+        // host 与 token、keyset 组合：host=1 的最新一条之后再取
+        let combined = list_audit(&pool, Some(1), Some(1), host1.first().map(|r| r.id), 100)
+            .await
+            .unwrap();
+        assert_eq!(combined.len(), 1);
+        assert_eq!(combined[0].host_id, Some(1));
+
+        // 不存在的主机：空结果
+        let none = list_audit(&pool, None, Some(999), None, 100)
+            .await
+            .unwrap();
+        assert!(none.is_empty());
 
         pool.close().await;
     }

@@ -245,8 +245,7 @@ pub fn set_global(cfg: AppConfig) {
     let _ = GLOBAL_CONFIG.set(cfg);
 }
 
-/// 获取全局配置
-#[allow(dead_code)]
+/// 获取全局配置（未初始化时返回 None，如单测环境）
 pub fn global() -> Option<&'static AppConfig> {
     GLOBAL_CONFIG.get()
 }

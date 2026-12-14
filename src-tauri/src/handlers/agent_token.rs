@@ -52,6 +52,7 @@ pub struct UpdateTokenReq {
 #[derive(Debug, Deserialize)]
 pub struct AuditQuery {
     pub token_id: Option<i64>,
+    pub host_id: Option<i64>,
     /// keyset 分页：取 id 小于该值的更早记录（首页不传）
     pub before_id: Option<i64>,
     /// 每页条数，默认 50，上限 1000
@@ -177,6 +178,6 @@ pub async fn audit(
 ) -> AppResult<Json<ApiResponse<Vec<AgentAuditLog>>>> {
     let limit = q.limit.unwrap_or(50);
     Ok(ApiResponse::ok(
-        agent_svc::list_audit(&state.db, q.token_id, q.before_id, limit).await?,
+        agent_svc::list_audit(&state.db, q.token_id, q.host_id, q.before_id, limit).await?,
     ))
 }

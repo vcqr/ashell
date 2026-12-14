@@ -134,6 +134,29 @@ enum Command {
         cmd: Vec<String>,
     },
 
+    /// 查看 Agent 操作审计（主人视角数据：仅全局访问令牌可用，Agent 令牌无权读取）
+    Audit {
+        /// 只看某个令牌（agent_tokens.id）
+        #[arg(long)]
+        token_id: Option<i64>,
+
+        /// 只看某台主机（hosts.id）
+        #[arg(long)]
+        host_id: Option<i64>,
+
+        /// 返回条数（1-1000；--follow 模式为首屏与每轮轮询条数）
+        #[arg(
+            long,
+            default_value_t = 50,
+            value_parser = clap::value_parser!(i64).range(1..=1000)
+        )]
+        limit: i64,
+
+        /// 持续轮询新记录（类似 tail -f，Ctrl-C 退出）
+        #[arg(short = 'f', long)]
+        follow: bool,
+    },
+
     /// 以 stdio 方式启动 MCP 服务端（由 AI Agent 客户端拉起，协议走标准输入输出）
     Mcp,
 
@@ -422,6 +445,57 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             }
             terminal_exec(&client, opts, &sid, &cmd, timeout, allow_dangerous).await
         }
+        Command::Audit {
+            token_id,
+            host_id,
+            limit,
+            follow,
+        } => {
+            // 审计挂在 api 路由器（全局令牌门禁），是 CLI 唯一的非 /api/agent 调用：
+            // 审计是主人视角数据，全局令牌即主人；Agent 令牌无权读取（防提权），
+            // 因此也不作为 MCP 工具暴露。
+            let mut path = format!("/api/agent-audit?limit={limit}");
+            if let Some(t) = token_id {
+                path.push_str(&format!("&token_id={t}"));
+            }
+            if let Some(h) = host_id {
+                path.push_str(&format!("&host_id={h}"));
+            }
+
+            let data = match call(&client, opts, reqwest::Method::GET, &path, None).await {
+                Ok(d) => d,
+                Err(e) => {
+                    let msg = format!("{e:#}");
+                    if msg.contains("unauthorized") {
+                        bail!(
+                            "{msg}\n审计为主人视角数据，需要全局令牌：\
+                             ashell-cli --global-token <token> audit ..."
+                        );
+                    }
+                    bail!("{msg}");
+                }
+            };
+            if opts.json {
+                println!("{data}");
+                return Ok(0);
+            }
+
+            let mut last_seen = print_audit(&data, None);
+            if !follow {
+                if last_seen.is_none() {
+                    println!("(no audit records)");
+                }
+                return Ok(0);
+            }
+            eprintln!("following audit log, Ctrl-C to stop");
+            loop {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                match call(&client, opts, reqwest::Method::GET, &path, None).await {
+                    Ok(d) => last_seen = print_audit(&d, last_seen),
+                    Err(e) => eprintln!("poll failed: {e:#}"),
+                }
+            }
+        }
         Command::Mcp => {
             mcp::serve(opts.clone()).await?;
             Ok(0)
@@ -681,6 +755,53 @@ pub async fn call(
     }
 
     Ok(value.get("data").cloned().unwrap_or(Value::Null))
+}
+
+/// 打印审计行（服务端按 id 降序返回）；`since` 给定时只打印 id 更大的新行。
+/// 返回本轮见到的最大 id（无新行时沿用传入值），供 `--follow` 增量轮询。
+fn print_audit(data: &Value, since: Option<i64>) -> Option<i64> {
+    let Some(list) = data.as_array() else {
+        return None;
+    };
+    let mut max = since;
+    for r in list {
+        let id = r.get("id").and_then(Value::as_i64).unwrap_or(0);
+        if let Some(seen) = since {
+            if id <= seen {
+                break; // 降序列表：碰到已见过的行即可停止
+            }
+        }
+        let created = r.get("created_at").and_then(Value::as_str).unwrap_or("-");
+        let outcome = r.get("outcome").and_then(Value::as_str).unwrap_or("-");
+        let token = r.get("token_name").and_then(Value::as_str).unwrap_or("-");
+        let host = r.get("host_name").and_then(Value::as_str).unwrap_or("-");
+        let addr = r.get("host_addr").and_then(Value::as_str).unwrap_or("-");
+        // 远程执行行显示命令；本地会话事件行 command 为空，退回 detail 说明
+        let cmd = r.get("command").and_then(Value::as_str).unwrap_or("");
+        let detail = r.get("detail").and_then(Value::as_str).unwrap_or("");
+        let what = if cmd.is_empty() { detail } else { cmd };
+        let exit = r
+            .get("exit_status")
+            .and_then(Value::as_i64)
+            .map(|e| format!("exit {e}"))
+            .unwrap_or_default();
+        println!(
+            "{id:<6} {created:<19} {outcome:<8} {token:<12} {host:<14} {addr:<18} {} {exit}",
+            truncate_str(what, 48)
+        );
+        if max.map_or(true, |m| id > m) {
+            max = Some(id);
+        }
+    }
+    max
+}
+
+/// 按字符数截断并加省略号，避免超长命令破坏终端排版（字符边界安全）
+fn truncate_str(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        return s.to_string();
+    }
+    s.chars().take(max_chars - 1).collect::<String>() + "…"
 }
 
 fn print_hosts(data: &Value, as_json: bool) {

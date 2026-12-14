@@ -35,6 +35,8 @@ ashell-cli terminal-sessions            # 用户已打开的终端（sid / 类�
 ashell-cli terminal-exec <sid> -- 'git status'
 ashell-cli sessions                     # 本凭据名下的会话
 ashell-cli disconnect <sid>             # 断开会话
+ashell-cli audit                        # 操作审计（需全局令牌；Agent 令牌无权读取，不必尝试）
+ashell-cli audit --host-id 12 -f        # 只看主机 12 并持续跟随新记录（Ctrl-C 退出）
 ashell-cli --json exec 12 -- df -h      # 机器可读输出（含 sid / reused / kept_alive）
 ```
 
