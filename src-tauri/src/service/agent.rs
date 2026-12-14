@@ -277,7 +277,9 @@ fn audit_mirror_path() -> Option<std::path::PathBuf> {
     if crate::config::global().is_none() {
         return None;
     }
-    crate::config::app_dir().ok().map(|d| d.join(AUDIT_MIRROR_FILE))
+    crate::config::app_dir()
+        .ok()
+        .map(|d| d.join(AUDIT_MIRROR_FILE))
 }
 
 /// 追加一条审计到 JSONL 镜像；任何失败只告警，绝不影响落库与请求
@@ -390,10 +392,7 @@ pub async fn list_audit(
         qb.push(" AND id < ").push_bind(before);
     }
     qb.push(" ORDER BY id DESC LIMIT ").push_bind(limit);
-    let rows = qb
-        .build_query_as::<AgentAuditLog>()
-        .fetch_all(pool)
-        .await?;
+    let rows = qb.build_query_as::<AgentAuditLog>().fetch_all(pool).await?;
     Ok(rows)
 }
 
@@ -811,9 +810,7 @@ mod tests {
             .unwrap();
         }
 
-        let host1 = list_audit(&pool, None, Some(1), None, 100)
-            .await
-            .unwrap();
+        let host1 = list_audit(&pool, None, Some(1), None, 100).await.unwrap();
         assert_eq!(host1.len(), 2);
         assert!(host1.iter().all(|r| r.host_id == Some(1)));
 
@@ -825,9 +822,7 @@ mod tests {
         assert_eq!(combined[0].host_id, Some(1));
 
         // 不存在的主机：空结果
-        let none = list_audit(&pool, None, Some(999), None, 100)
-            .await
-            .unwrap();
+        let none = list_audit(&pool, None, Some(999), None, 100).await.unwrap();
         assert!(none.is_empty());
 
         pool.close().await;
