@@ -760,9 +760,7 @@ pub async fn call(
 /// 打印审计行（服务端按 id 降序返回）；`since` 给定时只打印 id 更大的新行。
 /// 返回本轮见到的最大 id（无新行时沿用传入值），供 `--follow` 增量轮询。
 fn print_audit(data: &Value, since: Option<i64>) -> Option<i64> {
-    let Some(list) = data.as_array() else {
-        return None;
-    };
+    let list = data.as_array()?;
     let mut max = since;
     for r in list {
         let id = r.get("id").and_then(Value::as_i64).unwrap_or(0);
@@ -789,7 +787,7 @@ fn print_audit(data: &Value, since: Option<i64>) -> Option<i64> {
             "{id:<6} {created:<19} {outcome:<8} {token:<12} {host:<14} {addr:<18} {} {exit}",
             truncate_str(what, 48)
         );
-        if max.map_or(true, |m| id > m) {
+        if max.is_none_or(|m| id > m) {
             max = Some(id);
         }
     }
