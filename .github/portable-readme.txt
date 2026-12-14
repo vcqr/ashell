@@ -11,6 +11,9 @@ AShell v{{VERSION}} Windows 便携版
 - conpty.dll        本地终端 ConPTY 组件（同上）
 - winpty.dll        本地终端 winpty 组件（无 ConPTY 老系统回退，勿单独删除）
 - winpty-agent.exe  本地终端 winpty 代理进程（同上，须与 winpty.dll 同目录）
+- resources\agent\skills\ashell-cli\SKILL.md
+                    ashell-cli 技能文档（应用内「安装技能文档」会复制到
+                    Agent 的技能目录；手动分发时可整目录拷走）
 
 注意事项
 --------
