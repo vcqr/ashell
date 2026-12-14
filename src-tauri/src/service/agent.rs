@@ -274,9 +274,7 @@ static AUDIT_MIRROR_LOCK: LazyLock<tokio::sync::Mutex<()>> =
 
 /// 镜像路径；未初始化全局配置（单测/极早期）时返回 None 跳过，避免测试写真实用户目录
 fn audit_mirror_path() -> Option<std::path::PathBuf> {
-    if crate::config::global().is_none() {
-        return None;
-    }
+    crate::config::global()?;
     crate::config::app_dir()
         .ok()
         .map(|d| d.join(AUDIT_MIRROR_FILE))
