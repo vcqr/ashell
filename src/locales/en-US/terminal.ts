@@ -27,6 +27,8 @@ export default {
     copySshAddr: "Copy SSH address",
     rename: "Rename",
     exportSession: "Export session content...",
+    newTab: "New tab",
+    closeTab: "Close tab",
     closeCurrent: "Close current",
     closeRight: "Close to the right",
     closeLeft: "Close to the left",

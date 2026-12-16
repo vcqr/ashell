@@ -397,6 +397,19 @@ function onDisconnectActionChange(value: DisconnectAction) {
           </div>
         </div>
       </template>
+
+      <div class="settings-subgroup">{{ t("settings.terminal.accessibility") }}</div>
+      <div class="settings-block">
+        <div class="setting-row">
+          <div class="setting-row-main">
+            <div class="setting-row-label">{{ t("settings.terminal.screenReader") }}</div>
+            <div class="setting-row-desc">{{ t("settings.terminal.screenReaderDesc") }}</div>
+          </div>
+          <div class="setting-row-control">
+            <NSwitch v-model:value="terminalStore.screenReaderEnabled" />
+          </div>
+        </div>
+      </div>
     </NForm>
     <NSpace style="margin-top: 16px">
       <NPopconfirm @positive-click="terminalStore.resetDefaults()">

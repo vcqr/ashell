@@ -415,7 +415,13 @@ async function exportCurrent() {
         aria-modal="true"
       >
         <template #header-extra>
-          <NButton quaternary circle size="small" @click="importShow = false">
+          <NButton
+            quaternary
+            circle
+            size="small"
+            :aria-label="t('common.close')"
+            @click="importShow = false"
+          >
             <template #icon>
               <NIcon><RiCloseLine /></NIcon>
             </template>

@@ -27,6 +27,8 @@ export default {
     copySshAddr: "复制 SSH 地址",
     rename: "重命名",
     exportSession: "导出会话内容...",
+    newTab: "新建标签页",
+    closeTab: "关闭标签页",
     closeCurrent: "关闭当前",
     closeRight: "关闭右边其他",
     closeLeft: "关闭左边其他",

@@ -1253,6 +1253,7 @@ async function onRefresh() {
               quaternary
               circle
               type="primary"
+              :aria-label="t('hosts.ctxMenu.newHost')"
               @click="newHostAtSelection"
             >
               <template #icon>
@@ -1268,6 +1269,7 @@ async function onRefresh() {
               size="small"
               quaternary
               circle
+              :aria-label="t('hosts.tree.newFolder')"
               @click="newFolderAtSelection"
             >
               <template #icon>
@@ -1284,6 +1286,7 @@ async function onRefresh() {
               quaternary
               circle
               :type="batchMode ? 'primary' : 'default'"
+              :aria-label="batchMode ? t('hosts.tree.batchExit') : t('hosts.tree.batchMode')"
               @click="batchMode = !batchMode"
             >
               <template #icon>
@@ -1300,6 +1303,7 @@ async function onRefresh() {
               quaternary
               circle
               :type="hostsPinned ? 'primary' : 'default'"
+              :aria-label="hostsPinned ? t('hosts.tree.unpin') : t('hosts.tree.pin')"
               @click="hostsPinned = !hostsPinned"
             >
               <template #icon>
@@ -1317,6 +1321,7 @@ async function onRefresh() {
               size="small"
               quaternary
               circle
+              :aria-label="t('common.close')"
               @click="emit('close')"
             >
               <template #icon>
@@ -1350,6 +1355,7 @@ async function onRefresh() {
                   quaternary
                   circle
                   :type="viewMode === 'tree' ? 'default' : 'primary'"
+                  :aria-label="t('hosts.tree.viewMode')"
                 >
                   <template #icon>
                     <NIcon :size="16">
@@ -1368,6 +1374,7 @@ async function onRefresh() {
                 quaternary
                 circle
                 :disabled="flatMode"
+                :aria-label="allExpanded ? t('hosts.tree.collapseAll') : t('hosts.tree.expandAll')"
                 @click="toggleAllExpand"
               >
                 <template #icon>

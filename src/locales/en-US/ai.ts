@@ -9,6 +9,7 @@ export default {
   rowDuration: "lasted {sec}s",
   workingFor: "Worked {sec}s",
   interrupt: "Interrupt current response",
+  send: "Send",
   restart: "Restart session (clear history and restart sidecar)",
   settings: "Settings",
   close: "Close",

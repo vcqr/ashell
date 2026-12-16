@@ -212,11 +212,16 @@ async function onDelete(id: number) {
               :key="tpl.id"
               class="tpl-item"
             >
-              <div class="tpl-info" @click="runCommand(tpl.command)">
+              <!-- 运行模板命令的主操作：用原生 button 保证键盘可达与读屏可发现 -->
+              <button
+                type="button"
+                class="tpl-info"
+                @click="runCommand(tpl.command)"
+              >
                 <div class="tpl-title">{{ tpl.title }}</div>
                 <div class="tpl-command"><code>{{ tpl.command }}</code></div>
                 <div v-if="tpl.description" class="tpl-desc">{{ tpl.description }}</div>
-              </div>
+              </button>
               <div class="tpl-actions">
                 <button
                   class="tpl-action-btn"
@@ -400,6 +405,21 @@ async function onDelete(id: number) {
   flex: 1;
   min-width: 0;
   cursor: pointer;
+  /* 原生 button 重置：视觉与原 div 一致 */
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+}
+
+.tpl-info:focus-visible {
+  outline: 2px solid var(--ashell-primary, #6d5ae8);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .tpl-title {

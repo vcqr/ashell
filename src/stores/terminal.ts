@@ -37,6 +37,8 @@ export interface TerminalConfig {
   unicode11Enabled: boolean
   searchHotkeyEnabled: boolean
   ligaturesEnabled: boolean
+  /** 读屏模式（xterm screenReaderMode）：把终端输出同步到 aria-live 区域供屏幕阅读器朗读，开启后有少量性能开销 */
+  screenReaderEnabled: boolean
   progressEnabled: boolean
   commandSuggestEnabled: boolean
   /** 行时间戳：在终端左侧 gutter 按行显示该行输出/指令到达的时间 */
@@ -101,6 +103,7 @@ const DEFAULT_CONFIG: TerminalConfig = {
   unicode11Enabled: true,
   searchHotkeyEnabled: true,
   ligaturesEnabled: false,
+  screenReaderEnabled: false,
   progressEnabled: true,
   commandSuggestEnabled: true,
   lineTimestampEnabled: false,
@@ -209,6 +212,10 @@ function loadConfig(): TerminalConfig {
         typeof parsed.ligaturesEnabled === "boolean"
           ? parsed.ligaturesEnabled
           : DEFAULT_CONFIG.ligaturesEnabled,
+      screenReaderEnabled:
+        typeof parsed.screenReaderEnabled === "boolean"
+          ? parsed.screenReaderEnabled
+          : DEFAULT_CONFIG.screenReaderEnabled,
       progressEnabled:
         typeof parsed.progressEnabled === "boolean"
           ? parsed.progressEnabled
@@ -262,6 +269,7 @@ export const useTerminalStore = defineStore("terminal", () => {
   const unicode11Enabled = ref<boolean>(initial.unicode11Enabled)
   const searchHotkeyEnabled = ref<boolean>(initial.searchHotkeyEnabled)
   const ligaturesEnabled = ref<boolean>(initial.ligaturesEnabled)
+  const screenReaderEnabled = ref<boolean>(initial.screenReaderEnabled)
   const progressEnabled = ref<boolean>(initial.progressEnabled)
   const commandSuggestEnabled = ref<boolean>(initial.commandSuggestEnabled)
   const lineTimestampEnabled = ref<boolean>(initial.lineTimestampEnabled)
@@ -519,6 +527,7 @@ export const useTerminalStore = defineStore("terminal", () => {
         unicode11Enabled: unicode11Enabled.value,
         searchHotkeyEnabled: searchHotkeyEnabled.value,
         ligaturesEnabled: ligaturesEnabled.value,
+        screenReaderEnabled: screenReaderEnabled.value,
         progressEnabled: progressEnabled.value,
         commandSuggestEnabled: commandSuggestEnabled.value,
         lineTimestampEnabled: lineTimestampEnabled.value,
@@ -549,6 +558,7 @@ export const useTerminalStore = defineStore("terminal", () => {
       unicode11Enabled,
       searchHotkeyEnabled,
       ligaturesEnabled,
+      screenReaderEnabled,
       progressEnabled,
       commandSuggestEnabled,
       lineTimestampEnabled,
@@ -577,6 +587,7 @@ export const useTerminalStore = defineStore("terminal", () => {
     unicode11Enabled.value = DEFAULT_CONFIG.unicode11Enabled
     searchHotkeyEnabled.value = DEFAULT_CONFIG.searchHotkeyEnabled
     ligaturesEnabled.value = DEFAULT_CONFIG.ligaturesEnabled
+    screenReaderEnabled.value = DEFAULT_CONFIG.screenReaderEnabled
     progressEnabled.value = DEFAULT_CONFIG.progressEnabled
     commandSuggestEnabled.value = DEFAULT_CONFIG.commandSuggestEnabled
     lineTimestampEnabled.value = DEFAULT_CONFIG.lineTimestampEnabled
@@ -788,6 +799,7 @@ export const useTerminalStore = defineStore("terminal", () => {
     unicode11Enabled,
     searchHotkeyEnabled,
     ligaturesEnabled,
+    screenReaderEnabled,
     progressEnabled,
     commandSuggestEnabled,
     lineTimestampEnabled,

@@ -9,6 +9,7 @@ export default {
   rowDuration: "持续了 {sec} 秒",
   workingFor: "已工作 {sec} 秒",
   interrupt: "中断当前回复",
+  send: "发送",
   restart: "重新开始会话（清空历史并重启 sidecar）",
   settings: "设置",
   close: "关闭",

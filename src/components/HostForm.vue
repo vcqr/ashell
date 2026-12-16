@@ -527,12 +527,18 @@ function onOpPasswordDone() {
                   :placeholder="props.mode === 'edit' ? t('hosts.form.passwordPlaceholder') : t('hosts.form.passwordOptional')"
                 >
                   <template v-if="isEditableHost" #suffix>
-                    <div class="eye-toggle" @click="handlePasswordEyeClick">
+                    <button
+                      type="button"
+                      class="eye-toggle"
+                      :aria-label="passwordVisible ? t('hosts.form.hidePassword') : t('hosts.form.showPassword')"
+                      :aria-pressed="passwordVisible"
+                      @click="handlePasswordEyeClick"
+                    >
                       <NIcon :size="18">
                         <RiEyeOffLine v-if="passwordVisible" />
                         <RiEyeLine v-else />
                       </NIcon>
-                    </div>
+                    </button>
                   </template>
                 </NInput>
               </NFormItem>
@@ -550,11 +556,17 @@ function onOpPasswordDone() {
                           : t('hosts.form.privateKeyOptional')
                       "
                     />
-                    <div v-if="isEditableHost" class="private-key-eye" @click="startReveal('private_key')">
+                    <button
+                      v-if="isEditableHost"
+                      type="button"
+                      class="private-key-eye"
+                      :aria-label="t('hosts.form.revealPrivateKey')"
+                      @click="startReveal('private_key')"
+                    >
                       <NIcon :size="16">
                         <RiEyeLine />
                       </NIcon>
-                    </div>
+                    </button>
                   </div>
                 </NFormItem>
 
@@ -848,6 +860,10 @@ function onOpPasswordDone() {
   border-radius: 4px;
   color: var(--ashell-text-3, #999);
   transition: color 0.2s, background 0.2s;
+  /* 原生 button 重置：视觉与原 div 一致 */
+  background: none;
+  border: none;
+  padding: 0;
 }
 .private-key-eye:hover {
   color: inherit;
@@ -859,6 +875,10 @@ function onOpPasswordDone() {
   align-items: center;
   color: var(--ashell-text-3, #999);
   transition: color 0.2s;
+  /* 原生 button 重置：视觉与原 div 一致 */
+  background: none;
+  border: none;
+  padding: 0;
 }
 .eye-toggle:hover {
   color: inherit;

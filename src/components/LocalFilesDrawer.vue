@@ -268,6 +268,7 @@ onBeforeUnmount(() => {
                 quaternary
                 circle
                 :type="pinned ? 'primary' : 'default'"
+                :aria-label="pinned ? t('terminal.localFiles.unpin') : t('terminal.localFiles.pin')"
                 @click="pinned = !pinned"
               >
                 <template #icon>

@@ -2739,6 +2739,7 @@ defineExpose({
             type="primary"
             circle
             :disabled="!canSend"
+            :aria-label="t('ai.send')"
             @click="sendMessage"
           >
             <template #icon>
@@ -2749,6 +2750,7 @@ defineExpose({
             v-else
             type="error"
             circle
+            :aria-label="t('ai.interrupt')"
             @click="handleStopSession"
           >
             <template #icon>

@@ -3521,7 +3521,7 @@ function openInStandaloneWindow() {
               </template>
               <div class="bm-pop">
                 <!-- 收藏/取消收藏当前目录：星标从路径栏收进浮层，路径栏少一个图标 -->
-                <div class="bm-add" @click="toggleBookmark">
+                <button type="button" class="bm-add" @click="toggleBookmark">
                   <NIcon :size="14" :color="isBookmarked ? '#f1c27d' : undefined">
                     <RiStarFill v-if="isBookmarked" />
                     <RiStarLine v-else />
@@ -3529,11 +3529,18 @@ function openInStandaloneWindow() {
                   <span>{{
                     isBookmarked ? t("sftp.bookmarks.remove") : t("sftp.bookmarks.add")
                   }}</span>
-                </div>
+                </button>
                 <div class="bm-section">{{ t("sftp.bookmarks.title") }}</div>
                 <template v-if="bookmarks.length > 0">
                   <div v-for="b in bookmarks" :key="b.path" class="bm-item">
-                    <span class="bm-path" :title="b.path" @click="void load(b.path)">{{
+                    <span
+                      class="bm-path"
+                      role="button"
+                      tabindex="0"
+                      :title="b.path"
+                      @click="void load(b.path)"
+                      @keydown.enter.prevent="void load(b.path)"
+                    >{{
                       b.path
                     }}</span>
                     <NButton
@@ -3559,7 +3566,14 @@ function openInStandaloneWindow() {
                     :key="p"
                     class="bm-item"
                   >
-                    <span class="bm-path" :title="p" @click="void load(p)">{{ p }}</span>
+                    <span
+                      class="bm-path"
+                      role="button"
+                      tabindex="0"
+                      :title="p"
+                      @click="void load(p)"
+                      @keydown.enter.prevent="void load(p)"
+                    >{{ p }}</span>
                   </div>
                 </template>
                 <div v-else class="bm-empty">{{ t("sftp.bookmarks.noRecent") }}</div>
@@ -3839,6 +3853,7 @@ function openInStandaloneWindow() {
                   size="small"
                   quaternary
                   class="ai-prompt-btn"
+                  :aria-label="t('terminal.sendToAi')"
                   @click="submitAiPrompt"
                 >
                   <NIcon :size="14">
@@ -3854,6 +3869,7 @@ function openInStandaloneWindow() {
                   size="small"
                   quaternary
                   class="ai-prompt-btn"
+                  :aria-label="t('common.close')"
                   @click="cancelAiPrompt"
                 >
                   <NIcon :size="14">
@@ -4374,6 +4390,13 @@ function openInStandaloneWindow() {
   color: var(--ashell-accent, #80b5ff);
 }
 
+/* 键盘导航时的焦点指示（role="button" 的路径项） */
+.bm-path:focus-visible {
+  outline: 2px solid var(--ashell-primary, #6d5ae8);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+
 .bm-empty {
   font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-subtle);
@@ -4390,6 +4413,17 @@ function openInStandaloneWindow() {
   font-size: calc(12px * var(--ashell-ui-font-scale, 1));
   color: var(--ashell-text-strong);
   cursor: pointer;
+  /* 原生 button 重置：视觉与原 div 一致 */
+  background: none;
+  border: none;
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
+}
+
+.bm-add:focus-visible {
+  outline: 2px solid var(--ashell-primary, #6d5ae8);
+  outline-offset: 1px;
 }
 
 .bm-add:hover {

@@ -749,6 +749,7 @@ if (!isTauri) {
                         quaternary
                         size="small"
                         :type="activityBarVisible ? 'primary' : 'default'"
+                        :aria-label="activityBarVisible ? t('app.hideSidebar') : t('app.showSidebar')"
                         @click="activityBarVisible = !activityBarVisible"
                       >
                         <template #icon>
@@ -760,7 +761,13 @@ if (!isTauri) {
                   </NTooltip>
                   <NTooltip>
                     <template #trigger>
-                      <NButton circle quaternary size="small" @click="openSettings()">
+                      <NButton
+                        circle
+                        quaternary
+                        size="small"
+                        :aria-label="t('app.settings')"
+                        @click="openSettings()"
+                      >
                         <template #icon>
                           <NIcon :size="16"><RiSettings2Line /></NIcon>
                         </template>

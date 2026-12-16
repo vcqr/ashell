@@ -1806,6 +1806,8 @@ onMounted(() => {
     // 包装、DOM 经 CSS 变量生效），两条渲染路径都支持
     cursorWidth: termStore.cursorWidth,
     scrollback: termStore.scrollback,
+    // 读屏模式：输出同步到 aria-live 区域，供屏幕阅读器朗读（设置里可开关）
+    screenReaderMode: termStore.screenReaderEnabled,
     allowProposedApi: true,
     theme: termStore.getActiveTerminalTheme(),
     ...(isLocalOnWindows
@@ -2109,6 +2111,14 @@ watch(
   },
 )
 
+// 读屏模式是 xterm 原生支持运行时切换的 option，直接赋值即可生效
+watch(
+  () => termStore.screenReaderEnabled,
+  (enabled) => {
+    if (term) term.options.screenReaderMode = enabled
+  },
+)
+
 watch(
   () => termStore.progressEnabled,
   (enabled) => {
@@ -2265,7 +2275,12 @@ onBeforeUnmount(() => {
         </NTooltip>
         <NTooltip trigger="hover">
           <template #trigger>
-            <button type="button" class="search-icon-btn" @click="runSearch('previous')">
+            <button
+              type="button"
+              class="search-icon-btn"
+              :aria-label="t('terminal.search.previous')"
+              @click="runSearch('previous')"
+            >
               <NIcon :size="14"><ArrowUpIcon /></NIcon>
             </button>
           </template>
@@ -2273,7 +2288,12 @@ onBeforeUnmount(() => {
         </NTooltip>
         <NTooltip trigger="hover">
           <template #trigger>
-            <button type="button" class="search-icon-btn" @click="runSearch('next')">
+            <button
+              type="button"
+              class="search-icon-btn"
+              :aria-label="t('terminal.search.next')"
+              @click="runSearch('next')"
+            >
               <NIcon :size="14"><ArrowDownIcon /></NIcon>
             </button>
           </template>
@@ -2281,7 +2301,12 @@ onBeforeUnmount(() => {
         </NTooltip>
         <NTooltip trigger="hover">
           <template #trigger>
-            <button type="button" class="search-icon-btn" @click="closeSearchBar">
+            <button
+              type="button"
+              class="search-icon-btn"
+              :aria-label="t('terminal.search.close')"
+              @click="closeSearchBar"
+            >
               <NIcon :size="14"><CloseIcon /></NIcon>
             </button>
           </template>
@@ -2329,6 +2354,7 @@ onBeforeUnmount(() => {
               size="small"
               quaternary
               class="ai-prompt-send"
+              :aria-label="t('terminal.sendToAi')"
               @click="submitAiPrompt"
             >
               <NIcon :size="14">
@@ -2344,6 +2370,7 @@ onBeforeUnmount(() => {
               size="small"
               quaternary
               class="ai-prompt-close"
+              :aria-label="t('common.close')"
               @click="cancelAiPrompt"
             >
               <NIcon :size="14">

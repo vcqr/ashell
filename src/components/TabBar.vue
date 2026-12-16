@@ -786,6 +786,7 @@ onBeforeUnmount(() => {
             text
             size="tiny"
             class="tab-close"
+            :aria-label="t('terminal.tabBar.closeTab')"
             @pointerdown.stop
             @click.stop="confirmCloseSingle(tab.key)"
           >
@@ -810,7 +811,7 @@ onBeforeUnmount(() => {
       :options="newTabOptions"
       @select="onNewSelect"
     >
-      <NButton text size="small" class="add-tab-btn">
+      <NButton text size="small" class="add-tab-btn" :aria-label="t('terminal.tabBar.newTab')">
         <template #icon>
           <NIcon :size="16"><RiAddLine /></NIcon>
         </template>
