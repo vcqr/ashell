@@ -233,6 +233,17 @@ textarea:focus-visible {
   display: none;
 }
 
+/* ---------- NRadioButton 字形垂直居中校正 ----------
+ * naive 用 line-height 撑高按钮，行盒基线由字体栈首个拉丁字体（Inter）
+ * 提供，苹方等 CJK 字形按该基线绘制会整体偏下（28px 按钮里约 1px），
+ * 视觉上不居中。按字号的相对量上移校正（标准档约 1px，随「界面字号」
+ * 缩放同步）；relative 不影响布局流。仅作用于单选按钮，NButton 等走
+ * flex 居中不受此影响 */
+.n-radio-button .n-radio__label {
+  position: relative;
+  top: -0.07em;
+}
+
 /* TipWithKeys 的键位段：文案后追加的快捷键（⌘, / Ctrl+,），细线隔开
  * 降一档存在感；tooltip 底恒为深色（naive 默认），白色半透明在两种
  * 主题下都可读 */
