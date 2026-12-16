@@ -15,7 +15,6 @@ import {
   NNotificationProvider,
   NIcon,
   NButton,
-  NTooltip,
   NSpace,
   zhCN,
   enUS,
@@ -40,6 +39,8 @@ import HostInfoWindow from "@/components/HostInfoWindow.vue";
 import ForwardDrawer from "@/components/ForwardDrawer.vue";
 import TmuxDrawer from "@/components/TmuxDrawer.vue";
 import TemplateDrawer from "@/components/TemplateDrawer.vue";
+import TipWithKeys from "@/components/TipWithKeys.vue";
+import SettingsModal from "@/components/settings/SettingsModal.vue";
 import QuitConfirmModal from "@/components/QuitConfirmModal.vue";
 import UpdateChecker from "@/components/UpdateChecker.vue";
 import LoginGate from "@/components/LoginGate.vue";
@@ -50,11 +51,6 @@ import { buildTmuxSwitchCommand } from "@/utils/tmux";
 import { installTauriDblclickGuard, onTitlebarDblclick } from "@/utils/titlebar";
 import { installCrossWindowPathDropTarget, installFileDropBridge } from "@/composables/useFileDropBridge";
 import { installDevtoolsShortcut } from "@/utils/devtools";
-import {
-  closeSettingsWindow,
-  isSettingsWindowOpen,
-  openSettingsInNewWindow,
-} from "@/utils/newWindow";
 import { installSettingsSync } from "@/utils/settingsSync";
 import { syncUiFontFromStorage } from "@/composables/useUiFont";
 import { syncLocaleFromStorage } from "@/locales";
@@ -138,6 +134,9 @@ const naiveDateLocale = computed(() =>
 );
 
 const {
+  themeMode,
+  resolvedTheme,
+  themeTitle,
   naiveTheme,
   themeOverrides,
   syncFromStorage: syncThemeFromStorage,
@@ -431,6 +430,7 @@ const {
   tmuxOpen,
   templateOpen,
   localFilesOpen,
+  settingsOpen,
   activityBarVisible,
   toggleAi,
   toggleSftp,
@@ -439,40 +439,50 @@ const {
   toggleTmux,
   toggleTemplate,
   toggleLocalFiles,
+  toggleSettings,
   toggleActivityBar,
   onSendToAi,
   onSftpSendToAi,
 } = usePanels(activeSftpTab, activeAiTab, activeTerminalTab, aiAssistantRef, activeLocalTab, hasLocalTab);
 
-// ── 设置独立窗口入口 ──
+// ── 设置弹窗入口 ──
 //
-// 全部入口（顶栏齿轮 / 空状态 / ⌘, / AI 引导卡「添加供应商」）统一弹独立
-// 设置窗口（单实例，见 utils/newWindow）。⌘, 为开关语义：已开则关、未开则开。
+// 全部入口（顶栏齿轮 / 空状态 / ⌘, / AI 引导卡「添加供应商」）统一打开主窗口
+// 内的设置弹窗（支持拖动移动与拖拽缩放，见 settings/SettingsModal.vue）。
+// ⌘, 走 usePanels 的 toggleSettings 开关语义；深链 tab 经 settingsInitialTab
+// 定位，关闭后清掉，下次打开恢复「记住上次分区」的默认行为。
+const settingsInitialTab = ref<string | undefined>(undefined);
+
 function openSettings(opts: { tab?: string } = {}) {
-  void openSettingsInNewWindow({ ...opts, title: t("settings.title") });
+  settingsInitialTab.value = opts.tab;
+  settingsOpen.value = true;
 }
 
-function toggleSettingsWindow() {
-  if (isSettingsWindowOpen()) {
-    void closeSettingsWindow();
-  } else {
-    openSettings();
-  }
-}
-
-// ── 供应商管理入口（设置窗口「模型供应商」分区）──
+// ── 供应商管理入口（设置弹窗「模型供应商」分区）──
 //
-// 顶栏独立按钮已移除：引导卡片「添加供应商」与全局快捷键统一打开/聚焦设置
-// 窗口并跳到该分区（已开窗口经 ashell:settings-goto 广播切换分区）。
+// 顶栏独立按钮已移除：引导卡片「添加供应商」与全局快捷键统一打开设置弹窗
+// 并定位到该分区。
 function openProvidersInSettings() {
   openSettings({ tab: "ai-providers" });
 }
 
-// 独立窗口：由 openSftpInNewWindow / openAiInNewWindow / openHostInfoInNewWindow /
-// openSettingsInNewWindow 创建，URL 带 newwin=1&kind=sftp|ai|hostinfo|settings。
-// 走完整 App 实例（providers/api init/theme），但只渲染对应 solo 布局。
-// 设置窗口不走本组件：它是 settings.html 的轻量独立入口（SettingsApp.vue），
-// 仅主窗口/终端弹窗会加载到这里，无 soloSettings 分支。
+// ⌘⇧M 开关语义：已开且停在供应商分区则关闭，否则打开并跳过去
+function toggleProvidersInSettings() {
+  if (settingsOpen.value && settingsInitialTab.value === "ai-providers") {
+    settingsOpen.value = false;
+    settingsInitialTab.value = undefined;
+    return;
+  }
+  openProvidersInSettings();
+}
+
+watch(settingsOpen, (open) => {
+  if (!open) settingsInitialTab.value = undefined;
+});
+
+// 独立窗口：由 openSftpInNewWindow / openAiInNewWindow / openHostInfoInNewWindow
+// 创建，URL 带 newwin=1&kind=sftp|ai|hostinfo。走完整 App 实例
+// （providers/api init/theme），但只渲染对应 solo 布局。
 const launchParams = new URLSearchParams(window.location.search);
 const soloKind = launchParams.get("newwin") === "1" ? launchParams.get("kind") : null;
 const soloSftp = soloKind === "sftp";
@@ -511,10 +521,11 @@ installFileDropBridge();
 void installCrossWindowPathDropTarget();
 
 // ── 跨窗口设置重放 ──
-// 设置独立窗口改动落盘并广播（ashell:settings-changed）后，本窗口重读
-// localStorage 重放外观簇：主题/强调色/界面字体与缩放/窗口效果与壁纸/
-// 语言/快捷键。每个窗口都装；origin 过滤防自环，重放全部走直赋值入口，
-// 不会再广播（见 utils/settingsSync 的防自环约定）。
+// 主窗口设置弹窗改动落盘并广播（ashell:settings-changed）后，solo 独立
+// 窗口（SFTP/AI/主机信息）在本组件的这份监听里重读 localStorage 重放
+// 外观簇：主题/强调色/界面字体与缩放/窗口效果与壁纸/语言/快捷键。每个
+// 窗口都装；origin 过滤防自环，重放全部走直赋值入口，不会再广播（见
+// utils/settingsSync 的防自环约定）。
 void installSettingsSync(() => {
   syncThemeFromStorage();
   syncUiFontFromStorage();
@@ -566,8 +577,8 @@ function toggleQuickConnect() {
   quickConnectOpen.value = !quickConnectOpen.value;
 }
 
-// 设置窗口内的快捷键重定向（⌘, 关窗 / ⌘⇧M 跳分区）在 SettingsApp.vue 里
-// 自行安装——设置窗口不再加载本组件。
+// ⌘, / ⌘⇧M 等面板快捷键统一在 useGlobalShortcuts 安装：主窗口与 solo
+// 独立窗口共用本组件，各自实例独立监听。
 useGlobalShortcuts({
   isMac,
   tabs,
@@ -576,10 +587,10 @@ useGlobalShortcuts({
   closeTab,
   toggleHosts,
   toggleQuickConnect,
-  toggleSettings: toggleSettingsWindow,
+  toggleSettings,
   toggleAi,
   toggleSftp,
-  toggleAiProviders: openProvidersInSettings,
+  toggleAiProviders: toggleProvidersInSettings,
   toggleHostInfo,
   toggleForward,
   toggleTemplate,
@@ -698,19 +709,23 @@ if (!isTauri) {
                   </div>
                   <span class="brand-name">AShell</span>
                 </div>
-                <NButton
-                  quaternary
-                  circle
-                  size="small"
-                  class="collapse-btn"
-                  data-tauri-drag-region="false"
-                  :title="hostsOpen ? t('app.hideHosts') : t('app.showHosts')"
-                  @click="hostsOpen = !hostsOpen"
-                >
-                  <template #icon>
-                    <NIcon :size="16"><RiMenuLine /></NIcon>
+                <TipWithKeys action="panel.hosts">
+                  <template #trigger>
+                    <NButton
+                      quaternary
+                      circle
+                      size="small"
+                      class="collapse-btn"
+                      data-tauri-drag-region="false"
+                      @click="hostsOpen = !hostsOpen"
+                    >
+                      <template #icon>
+                        <NIcon :size="16"><RiMenuLine /></NIcon>
+                      </template>
+                    </NButton>
                   </template>
-                </NButton>
+                  {{ hostsOpen ? t("app.hideHosts") : t("app.showHosts") }}
+                </TipWithKeys>
                 <div class="tabs-wrap" data-tauri-drag-region="false">
                   <TabBar
                     :tabs="tabs"
@@ -742,7 +757,7 @@ if (!isTauri) {
                   class="header-actions"
                   data-tauri-drag-region="false"
                 >
-                  <NTooltip v-if="tabs.length > 0">
+                  <TipWithKeys v-if="tabs.length > 0" action="panel.activityBar">
                     <template #trigger>
                       <NButton
                         circle
@@ -758,8 +773,8 @@ if (!isTauri) {
                       </NButton>
                     </template>
                     {{ activityBarVisible ? t("app.hideSidebar") : t("app.showSidebar") }}
-                  </NTooltip>
-                  <NTooltip>
+                  </TipWithKeys>
+                  <TipWithKeys action="panel.settings">
                     <template #trigger>
                       <NButton
                         circle
@@ -774,7 +789,7 @@ if (!isTauri) {
                       </NButton>
                     </template>
                     {{ t("app.settings") }}
-                  </NTooltip>
+                  </TipWithKeys>
                 </NSpace>
                 <WindowControls v-if="!isMac && isTauri" />
               </header>
@@ -996,6 +1011,14 @@ if (!isTauri) {
                 :sid="activeAiTab?.sid ?? null"
                 :host-name="activeAiTab?.title ?? null"
                 @open-providers="openProvidersInSettings"
+              />
+
+              <SettingsModal
+                v-model:open="settingsOpen"
+                v-model:theme-mode="themeMode"
+                :resolved-theme="resolvedTheme"
+                :theme-title="themeTitle"
+                :initial-tab="settingsInitialTab"
               />
 
               <QuitConfirmModal

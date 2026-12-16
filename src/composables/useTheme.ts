@@ -261,11 +261,18 @@ export function useTheme() {
         textColorPressedPrimary: buttonText,
         textColorFocusPrimary: buttonText,
       },
-      // 按钮提示气泡（NTooltip）：强调色实底 + 对比文字，取代原固定深灰
-      // （naive 默认 composite(baseColor, 黑85%)，与主题无关）
+      // 按钮提示气泡（NTooltip）：回归 naive 默认中性深灰底——强调色实底
+      // 悬停在小按钮上太抢眼；只收紧尺寸与间距（naive 默认 14px 字 +
+      // 8px 14px 内边距 + 距按钮 10px，在小圆按钮上又大又远）。字号对齐
+      // Mini/Tiny 12px 档；间距经 peers.Popover 覆写 space/spaceArrow——
+      // 带 arrow 模式的 margin 取 spaceArrow，arrow 已在 main.css 隐藏，
+      // 两档一并压到 3px。均只作用于 Tooltip，不影响其他弹出层
       Tooltip: {
-        color: accent.base,
-        textColor: buttonText,
+        padding: "2px 6px",
+        borderRadius: "6px",
+        peers: {
+          Popover: { fontSize: scaledFont(12), space: "3px", spaceArrow: "3px" },
+        },
       },
     };
   });
@@ -320,8 +327,11 @@ export function useTheme() {
       },
       // 提示气泡（暗色注释同）
       Tooltip: {
-        color: accent.base,
-        textColor: buttonText,
+        padding: "2px 6px",
+        borderRadius: "6px",
+        peers: {
+          Popover: { fontSize: scaledFont(12), space: "3px", spaceArrow: "3px" },
+        },
       },
     };
   });

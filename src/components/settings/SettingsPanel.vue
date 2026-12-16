@@ -81,11 +81,12 @@ const activeTab = ref<SettingsTab>("general");
 
 if (props.initialTab) activeTab.value = props.initialTab as SettingsTab;
 
-/** 跳到指定分区：深链「添加供应商」（ashell:settings-goto）经 SettingsWindow 调用 */
+/** 跳到指定分区：深链「添加供应商」（AI 引导卡 / ⌘⇧M）经 SettingsModal 调用。
+ *  activeTab 一并暴露：设置弹窗关闭前据此记住「上次所在分区」 */
 function setTab(tab: string) {
   activeTab.value = tab as SettingsTab;
 }
-defineExpose({ setTab });
+defineExpose({ setTab, activeTab });
 
 /** 左侧导航按功能域分组：外观/终端/快捷键归"通用"，窗口/托盘/图标/启动归
  *  "系统"，AI 单列，安全/备份归"数据"，关于收尾（无组标题）。 */
@@ -187,7 +188,7 @@ function snippetSegments(text: string) {
 const PANEL_HIGHLIGHT = "settings-search-hit";
 let panelObserver: MutationObserver | null = null;
 
-/** 右栏内容根节点。不用模板 ref：窗口壳重渲染 slot vnode 时克隆链上
+/** 右栏内容根节点。不用模板 ref：弹窗壳重渲染 slot vnode 时克隆链上
  *  ref 可能丢失，DOM 却真实存在 */
 function contentEl(): HTMLElement | null {
   return document.querySelector<HTMLElement>(".settings-content");

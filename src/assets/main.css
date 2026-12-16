@@ -226,6 +226,24 @@ textarea:focus-visible {
   outline: none;
 }
 
+/* ---------- Tooltip（按钮提示气泡） ----------
+ * 去掉指向小箭头：迷你气泡无针更干净（macOS 原生 tooltip 也无箭头），
+ * 尺寸/底色由 useTheme 的 Tooltip 主题覆盖收紧（中性深灰 + 12px 字） */
+.n-tooltip .n-popover-arrow-wrapper {
+  display: none;
+}
+
+/* TipWithKeys 的键位段：文案后追加的快捷键（⌘, / Ctrl+,），细线隔开
+ * 降一档存在感；tooltip 底恒为深色（naive 默认），白色半透明在两种
+ * 主题下都可读 */
+.tip-keys {
+  margin-left: 6px;
+  padding-left: 6px;
+  border-left: 1px solid rgba(255, 255, 255, 0.28);
+  opacity: 0.82;
+  letter-spacing: 0.3px;
+}
+
 /* ---------- 设置页共享样式 ----------
  * 原先在各 settings section 的 scoped 样式里各复制一份，抽到这里统一维护。
  * .settings-block 是分组卡片：一组设置项聚合成一块圆角卡片，组内行用细分隔线
@@ -263,11 +281,14 @@ textarea:focus-visible {
 }
 
 /* 分组卡片：一组设置项聚合成一块圆角卡片，组内行用细分隔线隔开
- * （iOS/macOS 设置的 inset grouped 风格）；组标题用 .settings-subgroup 浮在卡片上方 */
+ * （iOS/macOS 设置的 inset grouped 风格）；组标题用 .settings-subgroup 浮在卡片上方。
+ * 卡片底按「界面强调色」淡染（5%，与各组件 color-mix 惯例一致）：
+ * 设置页大面积底色保持中性，由卡片出面跟随主题色，与选中态/控件同色相；
+ * 比例压低保持素净，高亮度强调色（青柠/金）下仍可读 */
 .settings-block {
   margin-top: 8px;
   padding: 4px 16px;
-  background: var(--ashell-panel-bg-soft);
+  background: color-mix(in srgb, var(--ashell-primary) 5%, var(--ashell-panel-bg-soft));
   border-radius: 10px;
 }
 

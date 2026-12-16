@@ -22,6 +22,7 @@ import { useI18n } from "vue-i18n"
 import { useBroadcastStore } from "@/stores/broadcast"
 import { useSemanticColors } from "@/composables/useSemanticColors"
 import BroadcastPopover from "@/components/BroadcastPopover.vue"
+import TipWithKeys from "@/components/TipWithKeys.vue"
 import type { TerminalTab } from "@/types"
 
 const { t } = useI18n()
@@ -122,7 +123,7 @@ function renderIcon(comp: unknown) {
     <div class="ab-divider" />
 
     <!-- 模板命令 -->
-    <NTooltip placement="left" :show-arrow="false">
+    <TipWithKeys placement="left" :show-arrow="false" action="panel.template">
       <template #trigger>
         <button
           class="ab-btn"
@@ -135,7 +136,7 @@ function renderIcon(comp: unknown) {
         </button>
       </template>
       {{ hasTerminalSession ? t("terminal.activityBar.templates") : t("terminal.activityBar.templatesDisabled") }}
-    </NTooltip>
+    </TipWithKeys>
 
     <!-- 文件浏览入口按激活 tab 类型互斥切换：
          本地终端 -> 本地文件；远程（SSH/Telnet/串口）-> SFTP -->
@@ -153,7 +154,7 @@ function renderIcon(comp: unknown) {
       {{ t("terminal.activityBar.localFiles") }}
     </NTooltip>
 
-    <NTooltip v-else placement="left" :show-arrow="false">
+    <TipWithKeys v-else placement="left" :show-arrow="false" action="panel.sftp">
       <template #trigger>
         <button
           class="ab-btn"
@@ -166,10 +167,10 @@ function renderIcon(comp: unknown) {
         </button>
       </template>
       {{ hasActiveSession ? t("terminal.activityBar.sftp") : t("terminal.activityBar.sftpDisabled") }}
-    </NTooltip>
+    </TipWithKeys>
 
     <!-- 主机信息 -->
-    <NTooltip placement="left" :show-arrow="false">
+    <TipWithKeys placement="left" :show-arrow="false" action="panel.hostInfo">
       <template #trigger>
         <button
           class="ab-btn"
@@ -182,10 +183,10 @@ function renderIcon(comp: unknown) {
         </button>
       </template>
       {{ hasActiveSession ? t("terminal.activityBar.hostInfo") : t("terminal.activityBar.hostInfoDisabled") }}
-    </NTooltip>
+    </TipWithKeys>
 
     <!-- 端口转发 -->
-    <NTooltip placement="left" :show-arrow="false">
+    <TipWithKeys placement="left" :show-arrow="false" action="panel.forward">
       <template #trigger>
         <button
           class="ab-btn"
@@ -198,7 +199,7 @@ function renderIcon(comp: unknown) {
         </button>
       </template>
       {{ hasActiveSession ? t("terminal.activityBar.forward") : t("terminal.activityBar.forwardDisabled") }}
-    </NTooltip>
+    </TipWithKeys>
 
     <!-- tmux 会话 -->
     <NTooltip placement="left" :show-arrow="false">
@@ -217,7 +218,7 @@ function renderIcon(comp: unknown) {
     </NTooltip>
 
     <!-- AI 助手 -->
-    <NTooltip v-if="aiEnabled" placement="left" :show-arrow="false">
+    <TipWithKeys v-if="aiEnabled" placement="left" :show-arrow="false" action="panel.ai">
       <template #trigger>
         <button
           class="ab-btn"
@@ -230,7 +231,7 @@ function renderIcon(comp: unknown) {
         </button>
       </template>
       {{ hasAiSession ? t("terminal.activityBar.ai") : t("terminal.activityBar.aiDisabled") }}
-    </NTooltip>
+    </TipWithKeys>
   </aside>
 </template>
 

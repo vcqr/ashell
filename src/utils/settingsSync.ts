@@ -5,9 +5,10 @@ import { getWindowId, isTauri } from "@/utils/platform"
 /**
  * 跨窗口设置同步。
  *
- * 设置独立窗口化后，每个窗口仍是独立的 Vue + Pinia 实例（localStorage 同源
- * 共享但无事件通知），本模块提供一条轻量广播：设置窗口改动落盘后通知其他
- * 窗口重读 localStorage 并重放（主题/强调色/界面字体/窗口外观/快捷键/语言）。
+ * 主窗口内嵌设置弹窗，而 SFTP/AI/主机信息等仍是独立窗口（每个窗口都是
+ * 独立的 Vue + Pinia 实例，localStorage 同源共享但无事件通知），本模块
+ * 提供一条轻量广播：设置改动落盘后通知其他窗口重读 localStorage 并重放
+ * （主题/强调色/界面字体/窗口外观/快捷键/语言）。
  *
  * 防自环约定：广播 payload 携带 origin（Tauri window label / Web 标签页 id），
  * 接收方忽略自己的事件。重放侧必须直接给 ref 赋值或走不走通知的入口，
@@ -16,7 +17,6 @@ import { getWindowId, isTauri } from "@/utils/platform"
  */
 
 const CHANGED_EVENT = "ashell:settings-changed"
-const GOTO_EVENT = "ashell:settings-goto"
 
 interface SettingsChangedPayload {
   origin: string
@@ -48,19 +48,5 @@ export async function installSettingsSync(
   return busListen<SettingsChangedPayload>(CHANGED_EVENT, (payload) => {
     if (payload?.origin === self) return;
     onChanged();
-  })
-}
-
-/** 请求设置窗口跳到指定分区（深链「添加供应商」/ 窗口内 ⌘⇧M 共用） */
-export function emitSettingsGoto(tab: string): void {
-  busEmit<{ tab: string }>(GOTO_EVENT, { tab })
-}
-
-/** 订阅跳分区请求；仅设置窗口安装，无 origin 过滤（幂等跳转） */
-export async function listenSettingsGoto(
-  handler: (tab: string) => void,
-): Promise<UnlistenFn> {
-  return busListen<{ tab: string }>(GOTO_EVENT, (payload) => {
-    if (payload?.tab) handler(payload.tab)
   })
 }
