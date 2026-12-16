@@ -244,6 +244,23 @@ textarea:focus-visible {
   letter-spacing: 0.3px;
 }
 
+/* TabBar 右键菜单的键位段（labelWithKeys 渲染）：文案占满、键位右对齐，
+ * VSCode/IDE 菜单的排版惯例。下拉菜单 Teleport 到 body，走全局样式 */
+.menu-keys-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  width: 100%;
+}
+
+.menu-keys {
+  opacity: 0.62;
+  font-size: calc(11px * var(--ashell-ui-font-scale, 1));
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+}
+
 /* ---------- 设置页共享样式 ----------
  * 原先在各 settings section 的 scoped 样式里各复制一份，抽到这里统一维护。
  * .settings-block 是分组卡片：一组设置项聚合成一块圆角卡片，组内行用细分隔线

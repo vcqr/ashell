@@ -36,6 +36,11 @@ import { useBroadcastStore } from '@/stores/broadcast'
 import { shellOptionsForPlatform } from '@/stores/startup'
 import { useTerminalProfilesStore } from '@/stores/terminalProfiles'
 import { useLocalPtyCapable } from '@/composables/useLocalPtyCapable'
+import {
+  formatBinding,
+  useKeybindingStore,
+  type ShortcutActionId,
+} from '@/stores/keybindings'
 import type { TerminalTab } from '@/types'
 
 const props = defineProps<{
@@ -80,9 +85,25 @@ const dialog = useDialog()
 const iconStore = useIconStore()
 const broadcastStore = useBroadcastStore()
 const profilesStore = useTerminalProfilesStore()
+const keybindingStore = useKeybindingStore()
 
 function renderMenuIcon(comp: unknown) {
   return () => h(NIcon, null, { default: () => h(comp as never) })
+}
+
+/** 菜单文案 + 键位段：动作有绑定时在文案后追加右对齐的键位（⌘W 等，
+ * 跟随用户自定义键位与平台差异），无绑定/未传动作返回原文案。
+ * 与 TipWithKeys 的 tooltip 键位提示同一设计语言 */
+function labelWithKeys(label: string, action?: ShortcutActionId) {
+  const keys = action
+    ? formatBinding(keybindingStore.getBinding(action)).join("+")
+    : ""
+  if (!keys) return label
+  return () =>
+    h("span", { class: "menu-keys-row" }, [
+      label,
+      h("span", { class: "menu-keys" }, keys),
+    ])
 }
 
 /** 图标库文件名 → <img>（shell 类型/自定义启动项的菜单图标）；无图标回退默认终端图标 */
@@ -317,7 +338,7 @@ const newTabOptions = computed<DropdownOption[]>(() => [
     icon: renderMenuIcon(RiServerLine),
   },
   {
-    label: t('terminal.tabBar.newLocal'),
+    label: labelWithKeys(t('terminal.tabBar.newLocal'), 'tab.new'),
     key: 'local',
     icon: renderMenuIcon(RiTerminalBoxLine),
     disabled: !localPtyCapable.value,
@@ -406,16 +427,22 @@ const ctxMenuOptions = computed<DropdownOption[]>(() => {
     },
     // 分屏：未分屏时是"把该 tab 放到旁边格"，已分屏时变成切换布局 / 取消分屏
     {
-      label: props.splitEnabled
-        ? t('terminal.tabBar.switchSideBySide')
-        : t('terminal.tabBar.splitRight'),
+      label: labelWithKeys(
+        props.splitEnabled
+          ? t('terminal.tabBar.switchSideBySide')
+          : t('terminal.tabBar.splitRight'),
+        'view.splitRight',
+      ),
       key: 'split-h',
       icon: renderMenuIcon(RiArrowLeftRightLine),
     },
     {
-      label: props.splitEnabled
-        ? t('terminal.tabBar.switchTopBottom')
-        : t('terminal.tabBar.splitDown'),
+      label: labelWithKeys(
+        props.splitEnabled
+          ? t('terminal.tabBar.switchTopBottom')
+          : t('terminal.tabBar.splitDown'),
+        'view.splitDown',
+      ),
       key: 'split-v',
       icon: renderMenuIcon(RiArrowUpDownLine),
     },
@@ -423,9 +450,12 @@ const ctxMenuOptions = computed<DropdownOption[]>(() => {
       ? []
       : [
           {
-            label: props.splitEnabled
-              ? t('terminal.tabBar.switchGrid')
-              : t('terminal.tabBar.splitGrid'),
+            label: labelWithKeys(
+              props.splitEnabled
+                ? t('terminal.tabBar.switchGrid')
+                : t('terminal.tabBar.splitGrid'),
+              'view.splitGrid',
+            ),
             key: 'split-grid',
             icon: renderMenuIcon(RiGridLine),
           },
@@ -433,7 +463,7 @@ const ctxMenuOptions = computed<DropdownOption[]>(() => {
     ...(props.splitEnabled
       ? [
           {
-            label: t('terminal.tabBar.splitClose'),
+            label: labelWithKeys(t('terminal.tabBar.splitClose'), 'view.splitClose'),
             key: 'split-close',
             icon: renderMenuIcon(RiCloseLine),
           },
@@ -457,7 +487,7 @@ const ctxMenuOptions = computed<DropdownOption[]>(() => {
     },
     { type: 'divider', key: 'd2' },
     {
-      label: t('terminal.tabBar.closeCurrent'),
+      label: labelWithKeys(t('terminal.tabBar.closeCurrent'), 'tab.close'),
       key: 'close',
       icon: renderMenuIcon(RiCloseLine),
     },
