@@ -3027,7 +3027,7 @@ defineExpose({
   background: linear-gradient(
     135deg,
     var(--ashell-primary) 0%,
-    #4a8cff 100%
+    var(--ashell-primary-pressed) 100%
   );
   display: flex;
   align-items: center;
