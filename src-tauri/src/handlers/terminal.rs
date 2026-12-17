@@ -1063,9 +1063,12 @@ const LOOSE_FILTER_WINDOW: Duration = Duration::from_secs(60);
 /// 回显恰好以扣留前缀字符结尾」——request marker 剥离前缀以 `printf` 开头，
 /// 行首 p 键入的逐字节回显与之同形；建连 hook / 宽松过滤器的 `__arc(){` 前
 /// 缀同理（Python dunders）。无超时会把这类回显无限期扣在 pending 里不上屏。
-/// 同一回显 burst 的跨块拆分毫秒级连续到达，远快于该超时，剥离不受影响；
-/// 用户键入的回显超时后由中继的冲刷定时器取走扣留字节上屏。
-const ECHO_HOLD_TTL: Duration = Duration::from_millis(60);
+///
+/// TTL 取值实测标定：ZLE/readline 对注入行的回显是逐字节/分段到达的，段间
+/// 隔实测可达数百毫秒——60ms 时冲刷把 marker 回显的 printf 前缀提前放出
+/// （终端与 AI 收集输出均出现残渣，已用修复前代码对照复现）；500ms 下同一
+/// 注入剥离干净。代价：武装窗口内用户键入的回显最多延迟一个 TTL 上屏。
+const ECHO_HOLD_TTL: Duration = Duration::from_millis(500);
 
 impl LooseEchoFilter {
     /// 从注入行构造；行内找不到 token 时返回 None（两种变体行体都含该
@@ -1174,11 +1177,21 @@ struct RequestMarkerFilter {
     pending: Vec<u8>,
     /// 最近一次转发的字节：跨块判断命中是否起于行首用
     last_forwarded: Option<u8>,
-    /// 是否已武装：本会话出现过 9;11 注入（AI/Agent 命令执行）后才启用。
-    /// 未武装时 feed 原样直通——剥离前缀以 `printf` 开头，普通会话（从未
-    /// 注入）若常驻扫描，行首 p 键入的逐字节回显会被前缀扣留误伤。
+    /// 是否武装：false = 直通。主链路在 9;11 注入时武装；收集副本路径
+    /// （collect_send_output）随收集实例常驻武装
     armed: bool,
+    /// 武装窗口截止：主链路注入时刷新（None = 常驻，仅收集路径）。窗口过期
+    /// 后 feed 原样直通并冲刷残留扣留——剥离前缀以 `printf` 开头，常驻扫描
+    /// 会把行首 p 键入的逐字节回显当跨块前缀扣留。窗口外迟到的旧 marker
+    /// 回显由收集副本的常驻剥离器兜底，AI 输出不受主链路直通影响。
+    armed_until: Option<Instant>,
 }
+
+/// 9;11 剥离的武装窗口：覆盖注入后回显到达的正常时序（毫秒级）与常见排队
+/// 延迟；窗口外迟到的旧 marker 回显不再由主链路剥离（终端可能见到一行残
+/// 渣，收集副本仍会剥净，AI 输出干净）。窗口越短，窗口内用户键入受前缀扣
+/// 留影响（≤ECHO_HOLD_TTL）的时间越短
+const REQUEST_MARKER_WINDOW: Duration = Duration::from_secs(5);
 
 enum MarkerMatch {
     Complete { start: usize, end: usize },
@@ -1198,20 +1211,35 @@ impl RequestMarkerFilter {
             pending: Vec::new(),
             last_forwarded: None,
             armed: false,
+            armed_until: None,
         }
     }
 
-    /// 首次 9;11 注入后武装，启用认形态剥离；此后常驻（排队场景下旧 marker
-    /// 回显可能延迟到后一次注入之后才到达）
+    /// 主链路：9;11 注入时武装并刷新窗口（排队场景下旧 marker 回显可能延迟
+    /// 到后一次注入之后才到达，每次注入都顺延窗口）
     fn arm(&mut self) {
         self.armed = true;
+        self.armed_until = Some(Instant::now() + REQUEST_MARKER_WINDOW);
+    }
+
+    /// 收集副本路径：随收集实例常驻武装，生命周期即本次收集，无窗口过期
+    fn arm_resident(&mut self) {
+        self.armed = true;
+        self.armed_until = None;
     }
 
     fn feed(&mut self, data: &[u8]) -> Vec<u8> {
-        // 未武装：本会话尚无 9;11 注入，直通。既省掉逐字节扫描，也避免
-        // 前缀扣留误伤普通键入回显（p 与 printf 前缀同形）
-        if !self.armed {
-            return data.to_vec();
+        // 未武装或窗口过期：冲刷残留扣留后原样直通。既省掉逐字节扫描，也
+        // 避免前缀扣留误伤普通键入回显（p 与 printf 前缀同形）
+        let expired = self.armed_until.is_some_and(|d| Instant::now() >= d);
+        if !self.armed || expired {
+            if expired {
+                self.armed = false;
+                self.armed_until = None;
+            }
+            let mut out = std::mem::take(&mut self.pending);
+            out.extend_from_slice(data);
+            return out;
         }
         let mut buf = std::mem::take(&mut self.pending);
         buf.extend_from_slice(data);
@@ -3197,6 +3225,23 @@ mod tests {
     }
 
     #[test]
+    fn request_marker_filter_window_expiry_passes_through_and_flushes() {
+        // 主链路窗口制：武装窗口内行首 p 回显被前缀扣留；窗口过期后直通，
+        // 且此前扣留的字节一并冲刷（不丢显）。
+        let mut f = armed_request_filter();
+        assert!(f.feed(b"p").is_empty());
+        assert!(f.has_pending());
+        // 窗口过期（测试内直接拨快截止时间）
+        f.armed_until = Some(Instant::now() - Duration::from_secs(1));
+        assert_eq!(f.feed(b"p"), b"pp", "过期后应先冲刷扣留再直通新字节");
+        assert!(!f.has_pending());
+        assert!(!f.armed);
+        // 过期后不再剥离：marker 形态原样直通（AI 输出由收集副本兜底）
+        let m = "printf '\\033]9;11;bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb;%s\\007' \"$?\"";
+        assert_eq!(f.feed(m.as_bytes()), m.as_bytes());
+    }
+
+    #[test]
     fn flush_releases_held_single_p_echo() {
         // 行首 p 键入的逐字节回显与 request marker 前缀（printf…）同形被
         // 扣留；中继扣留超时冲刷按流内顺序取走扣留字节上屏，不丢显。
@@ -3743,6 +3788,11 @@ async fn collect_send_output(
     label: &str,
 ) -> SendResult {
     let mut echo_stripper = CwdEchoStripper::new(echo_target);
+    // 收集副本的常驻认形态剥离：主链路剥离已改为注入窗口制（见
+    // RequestMarkerFilter.armed_until），窗口外迟到的旧 9;11 marker 回显在
+    // 这里兜底剥净，保证 AI 输出干净，与主链路是否直通无关
+    let mut request_filter = RequestMarkerFilter::new();
+    request_filter.arm_resident();
     let mut got_output = false;
     let mut prompt_seen = false;
     let mut raw = String::new();
@@ -3774,6 +3824,9 @@ async fn collect_send_output(
                 match msg {
                     Ok(chunk) => {
                         let cleaned = echo_stripper.feed(chunk.as_bytes());
+                        // 再过认形态 9;11 剥离：当次/迟到的 marker 回显都不进
+                        // AI 输出；尾部前缀扣留由收尾统一冲刷
+                        let cleaned = request_filter.feed(&cleaned);
                         if cleaned.is_empty() {
                             continue;
                         }
@@ -3813,6 +3866,7 @@ async fn collect_send_output(
                         truncated = true;
                         // 缺口两侧不能继续拼回显或 OSC；丢掉各自不完整尾部。
                         let _ = echo_stripper.take_pending();
+                        let _ = request_filter.take_pending();
                         if let Some(s) = scanner.as_mut() {
                             s.reset_partial();
                         }
@@ -3855,6 +3909,12 @@ async fn collect_send_output(
         // 未收到本次请求的确认事件时，旧事件/部分事件都不能泄漏为退出码。
         _ => (false, None),
     };
+    // 收尾冲刷认形态剥离器的扣留：输出若以 printf 前缀字符结尾（如无换行
+    // 的 `printf p`），pending 里的字节属于真实输出，必须进结果，不能丢
+    let tail = request_filter.take_pending();
+    if !tail.is_empty() {
+        raw.push_str(&String::from_utf8_lossy(&tail));
+    }
     SendResult {
         output: util::strip_ansi(&raw),
         exit_code,
