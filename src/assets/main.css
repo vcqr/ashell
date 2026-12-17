@@ -245,14 +245,18 @@ textarea:focus-visible {
 }
 
 /* TipWithKeys 的键位段：文案后追加的快捷键（⌘, / Ctrl+,），细线隔开
- * 降一档存在感；tooltip 底恒为深色（naive 默认），白色半透明在两种
- * 主题下都可读 */
+ * 降一档存在感。分隔线按 tooltip 底色适配：深色主题气泡为暗底白线，
+ * 浅色主题气泡为强调色淡彩浅底、用深色线 */
 .tip-keys {
   margin-left: 6px;
   padding-left: 6px;
   border-left: 1px solid rgba(255, 255, 255, 0.28);
   opacity: 0.82;
   letter-spacing: 0.3px;
+}
+
+:root[data-ashell-theme="light"] .tip-keys {
+  border-left-color: rgba(20, 24, 33, 0.24);
 }
 
 /* TabBar 右键菜单的键位段（labelWithKeys 渲染）：文案占满、键位右对齐，

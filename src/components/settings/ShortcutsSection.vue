@@ -155,12 +155,15 @@ onBeforeUnmount(() => {
                 </span>
               </template>
               <template v-else-if="store.getBinding(action.id)">
+                <!-- 键位标签用 primary：文字/底色/描边跟随「界面强调色」
+                     （useTheme 已把强调色映射到 naive primaryColor），
+                     原固定 info 蓝与主题无关 -->
                 <NTag
                   v-for="(part, i) in formatBinding(store.getBinding(action.id))"
                   :key="i"
                   size="small"
                   :bordered="true"
-                  type="info"
+                  type="primary"
                 >
                   {{ part }}
                 </NTag>

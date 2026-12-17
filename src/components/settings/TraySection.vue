@@ -236,12 +236,13 @@ onBeforeUnmount(() => {
                 {{ t("settings.tray.hotkeyRecording") }}
               </span>
               <template v-else-if="hotkeyStore.accelerator">
+                <!-- 键位牌与「快捷键」分区同语言：primary 跟随界面强调色 -->
                 <NTag
                   v-for="part in hotkeyStore.accelerator.split('+')"
                   :key="part"
                   size="small"
                   :bordered="true"
-                  type="info"
+                  type="primary"
                 >
                   {{ part }}
                 </NTag>

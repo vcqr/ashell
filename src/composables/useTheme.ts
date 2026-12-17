@@ -7,6 +7,8 @@ import {
   darken,
   lighten,
   normalizeHex,
+  parseHex,
+  relativeLuminance,
 } from "@/utils/color";
 import { notifySettingsChanged } from "@/utils/settingsSync";
 import {
@@ -261,13 +263,16 @@ export function useTheme() {
         textColorPressedPrimary: buttonText,
         textColorFocusPrimary: buttonText,
       },
-      // 按钮提示气泡（NTooltip）：回归 naive 默认中性深灰底——强调色实底
-      // 悬停在小按钮上太抢眼；只收紧尺寸与间距（naive 默认 14px 字 +
-      // 8px 14px 内边距 + 距按钮 10px，在小圆按钮上又大又远）。字号对齐
-      // Mini/Tiny 12px 档；间距经 peers.Popover 覆写 space/spaceArrow——
-      // 带 arrow 模式的 margin 取 spaceArrow，arrow 已在 main.css 隐藏，
-      // 两档一并压到 3px。均只作用于 Tooltip，不影响其他弹出层
+      // 按钮提示气泡（NTooltip）：强调色淡染底 + 浅字，取代纯中性深灰——
+      // 色相随主题走但饱和度压低，不抢焦点（原强调色实底太抢眼）。
+      // 尺寸紧凑：naive 默认 14px 字 + 8px 14px 内边距 + 距按钮 10px，在
+      // 小圆按钮上又大又远。字号对齐 Mini/Tiny 12px 档；间距经
+      // peers.Popover 覆写 space/spaceArrow——带 arrow 模式的 margin 取
+      // spaceArrow，arrow 已在 main.css 隐藏，两档一并压到 3px。
+      // tip-keys 键位段的分隔线颜色在 main.css 按主题适配
       Tooltip: {
+        color: `color-mix(in srgb, ${accent.base} 18%, #1c1c22)`,
+        textColor: "rgba(255, 255, 255, 0.9)",
         padding: "2px 6px",
         borderRadius: "6px",
         peers: {
@@ -277,7 +282,25 @@ export function useTheme() {
     };
   });
 
-  const lightThemeOverrides = computed<GlobalThemeOverrides>(() => {
+  /**
+ * 提示气泡（浅色主题）底色与文字：强调色淡彩底（base 10% 混白），
+ * 文字优先用深强调色（pressed）；高亮度强调色（青/青柠/亮黄自定义等）
+ * 的 pressed 对淡彩底对比不足（实测 4.37 / 4.04 / 1.66，WCAG AA 小文本
+ * 要求 4.5），不达标时回落深中性字。
+ */
+function tooltipTextOnTint(base: string, pressed: string): string {
+  const rgb = parseHex(base);
+  if (!rgb) return "#1f2329";
+  const bg = { r: rgb.r * 0.1 + 255 * 0.9, g: rgb.g * 0.1 + 255 * 0.9, b: rgb.b * 0.1 + 255 * 0.9 };
+  const lumBg = relativeLuminance(
+    `#${[bg.r, bg.g, bg.b].map((c) => Math.round(c).toString(16).padStart(2, "0")).join("")}`,
+  );
+  const lumText = relativeLuminance(pressed);
+  const [hi, lo] = lumBg > lumText ? [lumBg, lumText] : [lumText, lumBg];
+  return (hi + 0.05) / (lo + 0.05) >= 4.5 ? pressed : "#1f2329";
+}
+
+const lightThemeOverrides = computed<GlobalThemeOverrides>(() => {
     const accent = resolveAccent(accentColor.value, "light");
     const buttonText = contrastTextColor(accent.base);
     return {
@@ -325,13 +348,22 @@ export function useTheme() {
         textColorPressedPrimary: buttonText,
         textColorFocusPrimary: buttonText,
       },
-      // 提示气泡（暗色注释同）
+      // 提示气泡（暗色注释同）：浅色主题用白底淡彩 + 深强调色字，
+      // 对比不足的高亮度强调色自动回落深中性字（见 tooltipTextOnTint）
       Tooltip: {
+        color: `color-mix(in srgb, ${accent.base} 10%, #ffffff)`,
+        textColor: tooltipTextOnTint(accent.base, accent.pressed),
         padding: "2px 6px",
         borderRadius: "6px",
         peers: {
           Popover: { fontSize: scaledFont(12), space: "3px", spaceArrow: "3px" },
         },
+      },
+      // 键位标签（NTag primary）：文字用深一档 pressed——base 色在浅底卡片
+      // 上对高亮度强调色（青柠/金）只有约 3-4:1，不达 AA；pressed 全预设
+      // ≥4.5。深色主题 base 本身是亮档，保持默认即可
+      Tag: {
+        textColorPrimary: accent.pressed,
       },
     };
   });
