@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { buildWsUrl, request } from '@/api/client'
 import { isTauri } from '@/utils/platform'
 import type { AiUsageStats, ChatMessage, ProcessStep } from '@/types'
@@ -91,9 +91,13 @@ function emptySession(ssid: string): AiSession {
 export const useAiStore = defineStore('ai', () => {
   /** ssid -> session */
   const sessions = ref<Record<string, AiSession>>({})
-  /** 流式显示层：当前打字中的段文本（每拍更新只重渲染该文本节点） */
+  /** 流式显示层：当前打字中的段文本。文本每 50ms 一拍更新——消费方必须
+   * 在独立子组件（AiStreamText）里读取，避免整面板跟随每拍重渲染 */
   const liveText = ref<LiveStreamText | null>(null)
-  /** 每秒节拍（由动画循环每拍刷新）：驱动活动组/行耗时的周期性重渲染 */
+  /** 当前打字段的消息 id（派生：值不变不触发依赖方重算，供 segLive 等
+   *  语义判断使用——它们只关心 liveText 属于哪条消息，不关心每拍的文本） */
+  const liveTextMsgId = computed(() => liveText.value?.msgId ?? null)
+  /** 每秒节拍（动画循环内按秒去重刷新）：驱动活动组/行耗时的周期性重渲染 */
   const nowTick = ref(Date.now())
 
   function ensure(ssid: string): AiSession {
@@ -191,9 +195,14 @@ export const useAiStore = defineStore('ai', () => {
   function ensureStreamAnimator() {
     if (streamTimer !== null) return;
     streamTimer = setInterval(() => {
-      // 节拍刷新：活动组/行耗时依赖 nowTick（该循环实测持续在跑，比组件侧
-      // 自建定时器可靠）
-      nowTick.value = Date.now();
+      // 耗时显示按秒去重刷新：活动组/行耗时以秒为单位展示（该循环实测持续
+      // 在跑，比组件侧自建定时器可靠）。每拍都写 nowTick 会让读取它的
+      // 组件渲染 effect 以 20Hz 整体重渲染，拖垮主线程、挤压终端键盘与
+      // 回显处理；秒级去重后至多 1Hz，且仅在真的有依赖时触发渲染
+      const now = Date.now();
+      if (Math.floor(now / 1000) !== Math.floor(nowTick.value / 1000)) {
+        nowTick.value = now;
+      }
       for (const s of Object.values(sessions.value)) {
         // 顺序化打字：thinking 段存在期间（含 FINAL 后的收尾排空阶段），正文一律
         // 不打——有的模型交替发送 thinking/text delta，「FINAL 才放行」仍会在
@@ -741,6 +750,7 @@ export const useAiStore = defineStore('ai', () => {
   return {
     sessions,
     liveText,
+    liveTextMsgId,
     nowTick,
     ensure,
     get,

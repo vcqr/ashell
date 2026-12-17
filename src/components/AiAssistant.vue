@@ -66,6 +66,7 @@ import sqlLang from "highlight.js/lib/languages/sql";
 import typescriptLang from "highlight.js/lib/languages/typescript";
 import xmlLang from "highlight.js/lib/languages/xml";
 import yamlLang from "highlight.js/lib/languages/yaml";
+import AiStreamText from "@/components/AiStreamText.vue";
 
 hljs.registerLanguage("bash", bashLang);
 hljs.registerLanguage("shell", shellLang);
@@ -611,7 +612,9 @@ function segLive(seg: Extract<ChatSegment, { kind: "activity" }>): boolean {
     (m) =>
       m.role === "assistant" &&
       !m.approval &&
-      (!m.isStreaming || !!m.content || aiStore.liveText?.msgId === m.id),
+      // 读 liveTextMsgId（派生 computed，值不变不触发重算）而非 liveText
+      // 本体：这里只关心打字段属于哪条消息，不应跟随每拍文本更新
+      (!m.isStreaming || !!m.content || aiStore.liveTextMsgId === m.id),
   );
 }
 
@@ -2340,15 +2343,13 @@ defineExpose({
                             :class="{ open: rowOpen(`t${m.id}`) }"
                           ><RiArrowDownSLine /></NIcon>
                         </button>
-                        <div
-                          v-if="aiStore.liveText?.msgId === m.id"
-                          class="activity-row-body streaming-raw"
-                        >{{ aiStore.liveText.text }}</div>
-                        <div
-                          v-else-if="rowOpen(`t${m.id}`)"
-                          class="activity-row-body markdown-body"
-                          v-html="parseMarkdown(m.content)"
-                        />
+                        <AiStreamText :msg-id="m.id" body-class="activity-row-body">
+                          <div
+                            v-if="rowOpen(`t${m.id}`)"
+                            class="activity-row-body markdown-body"
+                            v-html="parseMarkdown(m.content)"
+                          />
+                        </AiStreamText>
                       </template>
                       <template v-else-if="m.isProcess && m.processSteps">
                         <template v-for="(step, i) in m.processSteps" :key="`${m.id}:${i}`">
@@ -2497,14 +2498,13 @@ defineExpose({
                       class="markdown-body bare-text"
                       v-html="parseMarkdown(seg.msg.content)"
                     />
-                    <div
-                      v-else-if="aiStore.liveText?.msgId === seg.msg.id"
-                      class="bare-text streaming-raw"
-                    >{{ aiStore.liveText.text }}</div>
-                    <!-- 空流式泡占位：正文开段到首字到达间的等待点阵 -->
-                    <div v-else class="stream-wait">
-                      <span class="dot" /><span class="dot" /><span class="dot" />
-                    </div>
+                    <!-- 流式打字经 AiStreamText 隔离每拍更新；无打字段时回退到
+                         等待点阵（正文开段到首字到达之间） -->
+                    <AiStreamText v-else :msg-id="seg.msg.id" body-class="bare-text">
+                      <div class="stream-wait">
+                        <span class="dot" /><span class="dot" /><span class="dot" />
+                      </div>
+                    </AiStreamText>
                     <div class="bubble-footer bare-footer">
                       <span class="bubble-time">{{ seg.msg.time }}</span>
                       <!-- 用量统计在回答完整呈现后才显示（流式打字期间隐藏） -->

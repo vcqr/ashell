@@ -799,6 +799,11 @@ impl CwdEchoStripper {
         std::mem::take(&mut self.pending)
     }
 
+    /// 是否有跨块扣留的字节（中继扣留超时冲刷的武装判定用）
+    fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     /// 附加日志标签（会话 sid）
     fn with_label(mut self, label: &str) -> Self {
         self.label = label.to_string();
@@ -1054,6 +1059,14 @@ const SWALLOW_SLACK: usize = 64;
 /// 兜底窗口：主剥离器 20s 超时之外再留迟到回显余量
 const LOOSE_FILTER_WINDOW: Duration = Duration::from_secs(60);
 
+/// 前缀扣留的兜底超时：剥离器无法区分「注入行回显跨块拆分」与「用户键入
+/// 回显恰好以扣留前缀字符结尾」——request marker 剥离前缀以 `printf` 开头，
+/// 行首 p 键入的逐字节回显与之同形；建连 hook / 宽松过滤器的 `__arc(){` 前
+/// 缀同理（Python dunders）。无超时会把这类回显无限期扣在 pending 里不上屏。
+/// 同一回显 burst 的跨块拆分毫秒级连续到达，远快于该超时，剥离不受影响；
+/// 用户键入的回显超时后由中继的冲刷定时器取走扣留字节上屏。
+const ECHO_HOLD_TTL: Duration = Duration::from_millis(60);
+
 impl LooseEchoFilter {
     /// 从注入行构造；行内找不到 token 时返回 None（两种变体行体都含该
     /// 标记，不该发生）
@@ -1136,6 +1149,16 @@ impl LooseEchoFilter {
         }
         out
     }
+
+    /// 取走跨块扣留的尾巴（中继扣留超时冲刷用）
+    fn take_pending(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.pending)
+    }
+
+    /// 是否有跨块扣留的字节（中继扣留超时冲刷的武装判定用）
+    fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
 }
 
 /// 请求级 marker（OSC 9;11）回显的常驻宽松剥离器：认形态不认 request id。
@@ -1151,6 +1174,10 @@ struct RequestMarkerFilter {
     pending: Vec<u8>,
     /// 最近一次转发的字节：跨块判断命中是否起于行首用
     last_forwarded: Option<u8>,
+    /// 是否已武装：本会话出现过 9;11 注入（AI/Agent 命令执行）后才启用。
+    /// 未武装时 feed 原样直通——剥离前缀以 `printf` 开头，普通会话（从未
+    /// 注入）若常驻扫描，行首 p 键入的逐字节回显会被前缀扣留误伤。
+    armed: bool,
 }
 
 enum MarkerMatch {
@@ -1170,10 +1197,22 @@ impl RequestMarkerFilter {
         Self {
             pending: Vec::new(),
             last_forwarded: None,
+            armed: false,
         }
     }
 
+    /// 首次 9;11 注入后武装，启用认形态剥离；此后常驻（排队场景下旧 marker
+    /// 回显可能延迟到后一次注入之后才到达）
+    fn arm(&mut self) {
+        self.armed = true;
+    }
+
     fn feed(&mut self, data: &[u8]) -> Vec<u8> {
+        // 未武装：本会话尚无 9;11 注入，直通。既省掉逐字节扫描，也避免
+        // 前缀扣留误伤普通键入回显（p 与 printf 前缀同形）
+        if !self.armed {
+            return data.to_vec();
+        }
         let mut buf = std::mem::take(&mut self.pending);
         buf.extend_from_slice(data);
         let mut out = Vec::with_capacity(buf.len());
@@ -1266,6 +1305,80 @@ impl RequestMarkerFilter {
             })
             .unwrap_or(0)
     }
+
+    /// 取走跨块扣留的字节（中继扣留超时冲刷用）
+    fn take_pending(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.pending)
+    }
+
+    /// 是否有跨块扣留的字节（中继扣留超时冲刷的武装判定用）
+    fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+}
+
+/// 按流内时间先后冲刷各级回显剥离器的跨块扣留，返回 (应上屏字节, 冲刷后
+/// 是否仍有扣留)。
+///
+/// 越靠下游的剥离器扣住的字节在流内越早（上游 hold 的是最新 chunk 的尾部
+/// ——同一 chunk 自头向尾流经全链，各层只扣得住自己那一层的尾巴），所以
+/// 冲刷顺序为 request → marker → loose → hook。每段只补过其尚未经过的下游
+/// 剥离器；feed 会先并回自身 pending 再匹配，因此下游 pending 必须在喂入
+/// 上游段之前取走，避免已评估的字节被重复评估或乱序拼接。冲刷中下游重新
+/// 扣住的字节留在其 pending 里，由调用方重新武装定时器下一轮取走。
+fn flush_echo_pending(
+    hook: &mut Option<CwdEchoStripper>,
+    loose: &mut Option<LooseEchoFilter>,
+    marker: &mut Option<CwdEchoStripper>,
+    request: &mut RequestMarkerFilter,
+) -> (Vec<u8>, bool) {
+    // request 段：已过全链，直出
+    let mut out = request.take_pending();
+    // marker 段：补过 request
+    let seg = marker
+        .as_mut()
+        .map(CwdEchoStripper::take_pending)
+        .unwrap_or_default();
+    if !seg.is_empty() {
+        out.extend_from_slice(&request.feed(&seg));
+    }
+    // loose 段：补过 marker → request
+    let seg = loose
+        .as_mut()
+        .map(LooseEchoFilter::take_pending)
+        .unwrap_or_default();
+    if !seg.is_empty() {
+        let seg = match marker.as_mut() {
+            Some(s) => s.feed(&seg),
+            None => seg,
+        };
+        if !seg.is_empty() {
+            out.extend_from_slice(&request.feed(&seg));
+        }
+    }
+    // hook 段：补过 loose → marker → request
+    let seg = hook
+        .as_mut()
+        .map(CwdEchoStripper::take_pending)
+        .unwrap_or_default();
+    if !seg.is_empty() {
+        let seg = match loose.as_mut() {
+            Some(f) => f.feed(&seg),
+            None => seg,
+        };
+        let seg = match marker.as_mut() {
+            Some(s) => s.feed(&seg),
+            None => seg,
+        };
+        if !seg.is_empty() {
+            out.extend_from_slice(&request.feed(&seg));
+        }
+    }
+    let still_held = hook.as_ref().is_some_and(CwdEchoStripper::has_pending)
+        || loose.as_ref().is_some_and(LooseEchoFilter::has_pending)
+        || marker.as_ref().is_some_and(CwdEchoStripper::has_pending)
+        || request.has_pending();
+    (out, still_held)
 }
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -2108,12 +2221,28 @@ async fn run_terminal(
     let eof_grace = tokio::time::sleep(SESSION_EOF_GRACE);
     tokio::pin!(eof_grace);
     let mut eof_seen = false;
+    // 回显剥离器扣留超时冲刷定时器：任一剥离器在 Data 分支链尾仍扣着跨块
+    // 尾部时武装（前缀扣留会误扣用户键入的回显，见 ECHO_HOLD_TTL 注释），
+    // 到点由冲刷分支取走扣留字节上屏
+    let hold_timer = tokio::time::sleep(ECHO_HOLD_TTL);
+    tokio::pin!(hold_timer);
+    let mut echo_hold_armed = false;
 
     let closed = false;
     loop {
         tokio::select! {
             // 外部命令注入（POST /api/ssh/send/{sid}）
             Some(data) = cmd_rx.recv() => {
+                // 9;11 请求级 marker 注入后武装常驻剥离器；此前 feed 直通，
+                // 普通会话（从未 AI/Agent 注入）的键入回显不做前缀扣留
+                if data
+                    .trim_end_matches('\n')
+                    .lines()
+                    .last()
+                    .is_some_and(|l| is_request_marker_line(l.trim()))
+                {
+                    request_marker_filter.arm();
+                }
                 if let Err(e) = channel.data(data.as_bytes()).await {
                     session_end_code = Some(classify_session_end_err(&e));
                     break;
@@ -2373,6 +2502,24 @@ async fn run_terminal(
                                     .await;
                             }
                         }
+                        // 任一剥离器在链尾仍扣着跨块尾部：武装冲刷定时器。
+                        // 前缀扣留会误扣用户键入的回显（见 ECHO_HOLD_TTL 注释），
+                        // 只在「无扣留 → 有扣留」的跳变时设定超时点，同一次
+                        // burst 的后续块不重置计时，保证扣留最长存续一个 TTL。
+                        let any_held = hook_echo_strip.as_ref().is_some_and(CwdEchoStripper::has_pending)
+                            || loose_echo_filter.as_ref().is_some_and(LooseEchoFilter::has_pending)
+                            || marker_echo_strip.as_ref().is_some_and(CwdEchoStripper::has_pending)
+                            || request_marker_filter.has_pending();
+                        if any_held {
+                            if !echo_hold_armed {
+                                echo_hold_armed = true;
+                                hold_timer
+                                    .as_mut()
+                                    .reset(tokio::time::Instant::now() + ECHO_HOLD_TTL);
+                            }
+                        } else {
+                            echo_hold_armed = false;
+                        }
                         reset_terminal_idle(&mut idle_timer, host_idle_secs, sid);
                     }
                     // exit-status = 正常退出；exit-signal = 进程被信号杀死
@@ -2429,6 +2576,33 @@ async fn run_terminal(
                     reset_idle(&mut idle_timer, Duration::from_secs(eff_secs));
                 } else {
                     reset_terminal_idle(&mut idle_timer, host_idle_secs, sid);
+                }
+            }
+            _ = &mut hold_timer, if echo_hold_armed => {
+                echo_hold_armed = false;
+                let (bytes, still_held) = flush_echo_pending(
+                    &mut hook_echo_strip,
+                    &mut loose_echo_filter,
+                    &mut marker_echo_strip,
+                    &mut request_marker_filter,
+                );
+                if !bytes.is_empty() {
+                    push_limited(&mut sudo_buf, &bytes, PROMPT_BUF_LIMIT);
+                    if output_tx.receiver_count() > 0 {
+                        let _ = output_tx.send(util::utf8_safe(&mut utf8_tail, &bytes));
+                    }
+                    if ws_tx.send(Message::Binary(bytes.into())).await.is_err() {
+                        session_end_code = Some("channel_closed");
+                        break;
+                    }
+                }
+                if still_held {
+                    // 下游重新扣住了冲出的字节（如 hook 冲出的 __arc 前缀被
+                    // 宽松过滤器再扣）：重新武装定时器，最长再等一个 TTL
+                    echo_hold_armed = true;
+                    hold_timer
+                        .as_mut()
+                        .reset(tokio::time::Instant::now() + ECHO_HOLD_TTL);
                 }
             }
             _ = &mut eof_grace, if eof_seen => {
@@ -2806,6 +2980,13 @@ mod tests {
 
     /* ---------- cwd 注入行回显剥离 ---------- */
 
+    /// 构造已武装的 RequestMarkerFilter（模拟本会话已发生过 9;11 注入）
+    fn armed_request_filter() -> RequestMarkerFilter {
+        let mut f = RequestMarkerFilter::new();
+        f.arm();
+        f
+    }
+
     /// 构造一段「MOTD + 提示符 + 注入行回显 + 新提示符」的输出流
     fn echo_stream(target: &str, wrap_at: Option<usize>) -> Vec<u8> {
         let mut stream = b"Last login: ...".to_vec();
@@ -2963,7 +3144,7 @@ mod tests {
     #[test]
     fn request_marker_filter_strips_delayed_old_echo() {
         // 排队场景：前一条的 9;11 回显（uuid 与本次无关）延迟到达，也要剥。
-        let mut f = RequestMarkerFilter::new();
+        let mut f = armed_request_filter();
         let old = "printf '\\033]9;11;aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;%s\\007' \"$?\"";
         let out = f.feed(format!("host$ {old}\r\nout\r\n").as_bytes());
         let text = String::from_utf8_lossy(&out);
@@ -2973,7 +3154,7 @@ mod tests {
 
     #[test]
     fn request_marker_filter_byte_by_byte() {
-        let mut f = RequestMarkerFilter::new();
+        let mut f = armed_request_filter();
         let m = "printf '\\033]9;11;bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb;%s\\007' \"$?\"";
         let line = format!("host$ {m}\r\nout\r\n");
         let mut all = Vec::new();
@@ -2987,7 +3168,7 @@ mod tests {
 
     #[test]
     fn request_marker_filter_ignores_normal_output() {
-        let mut f = RequestMarkerFilter::new();
+        let mut f = armed_request_filter();
         let data = b"printf 'hello'\r\nnormal output\r\n";
         assert_eq!(f.feed(data), data);
     }
@@ -2995,11 +3176,83 @@ mod tests {
     #[test]
     fn request_marker_filter_passes_through_non_marker_prefix() {
         // 含 9;11 前缀但 id 非 hex：先扣留，下一块证明非 marker 后放行，不误剥。
-        let mut f = RequestMarkerFilter::new();
+        let mut f = armed_request_filter();
         let o1 = f.feed(b"printf '\\033]9;11;not-hex");
         let o2 = f.feed(b";%s\\007' \"$?\"\r\n");
         let all = [o1, o2].concat();
         assert!(String::from_utf8_lossy(&all).contains("not-hex"));
+    }
+
+    #[test]
+    fn request_marker_filter_idle_passes_keystroke_echo_through() {
+        // 未武装（本会话尚无 9;11 注入）：行首 p 的逐字节回显原样直通，
+        // 不被 printf 前缀扣留——普通会话的 p 键入不再延迟/批量出现。
+        let mut f = RequestMarkerFilter::new();
+        assert_eq!(f.feed(b"p"), b"p");
+        assert!(!f.has_pending());
+        // 武装后同一场景回到扣留语义（跨块剥离所需，由中继超时冲刷兜底上屏）
+        f.arm();
+        assert!(f.feed(b"p").is_empty());
+        assert!(f.has_pending());
+    }
+
+    #[test]
+    fn flush_releases_held_single_p_echo() {
+        // 行首 p 键入的逐字节回显与 request marker 前缀（printf…）同形被
+        // 扣留；中继扣留超时冲刷按流内顺序取走扣留字节上屏，不丢显。
+        // 只有最下游扣留时，上游段全空，冲刷必须仍能取到 request 的 pending。
+        let mut hook = None;
+        let mut loose = None;
+        let mut marker = None;
+        let mut request = armed_request_filter();
+        let out = request.feed(b"p");
+        assert!(out.is_empty(), "行首 p 回显应被前缀扣留: {out:?}");
+        assert!(request.has_pending());
+        let (flushed, still_held) =
+            flush_echo_pending(&mut hook, &mut loose, &mut marker, &mut request);
+        assert_eq!(flushed, b"p", "扣留的 p 回显应被冲刷上屏");
+        assert!(!still_held);
+        assert!(!request.has_pending());
+    }
+
+    #[test]
+    fn flush_replays_marker_held_echo_through_request_and_converges() {
+        // marker_echo_strip（printf 前缀目标）同样会扣住 p 回显；冲刷把
+        // marker 段补过 request 时会被再次前缀扣留（真实的跨块 marker 回显
+        // 也走这条路径），返回 still_held 由中继重新武装定时器，下一轮
+        // request 段直出——两轮内必收敛，不丢显。
+        let mut hook = None;
+        let mut loose = None;
+        let mut marker = Some(CwdEchoStripper::unbounded(
+            "printf '\\033]9;11;aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa;%s\\007' \"$?\"",
+        ));
+        let mut request = armed_request_filter();
+        // 链路同 Data 分支：marker 在 request 之前，"p" 被先扣在 marker
+        assert!(marker.as_mut().unwrap().feed(b"p").is_empty());
+        let (flushed, still_held) =
+            flush_echo_pending(&mut hook, &mut loose, &mut marker, &mut request);
+        assert!(flushed.is_empty(), "p 被 request 再次扣留: {flushed:?}");
+        assert!(still_held, "冲出的 p 应被 request 重新扣住");
+        let (flushed, still_held) =
+            flush_echo_pending(&mut hook, &mut loose, &mut marker, &mut request);
+        assert_eq!(flushed, b"p", "第二轮冲刷应直出扣留的 p");
+        assert!(!still_held);
+    }
+
+    #[test]
+    fn flush_replays_loose_held_token_prefix() {
+        // 宽松过滤器扣住的 __arc 前缀冲出后补过 marker/request（无匹配）
+        // 原样上屏；真正的 token 到齐时仍会被吞（剥离语义不变）。
+        let mut hook = None;
+        let mut loose = Some(LooseEchoFilter::new("xx __arc(){ local s=$?; } yy", "t").unwrap());
+        let mut marker = None;
+        let mut request = armed_request_filter();
+        let out = loose.as_mut().unwrap().feed(b"echo __ar");
+        assert_eq!(out, b"echo ", "尾部 token 前缀应被扣留");
+        let (flushed, still_held) =
+            flush_echo_pending(&mut hook, &mut loose, &mut marker, &mut request);
+        assert_eq!(flushed, b"__ar", "扣留的 token 前缀应冲刷上屏");
+        assert!(!still_held);
     }
 
     #[test]
