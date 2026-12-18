@@ -1,12 +1,38 @@
-# AShell
+<h1 align="center"><img src="./public/icon.png" width="48" height="48" align="absmiddle" alt=""> AShell</h1>
 
-English | [简体中文](./README.md)
+<p align="center">
+  <strong>AShell is a modern, cross-platform terminal / SSH client — free and open source.</strong>
+</p>
 
-> A modern, cross-platform terminal / SSH client — bundling a local terminal, remote SSH, SFTP, host monitoring, port forwarding, and an AI assistant into a single desktop app.
+<p align="center">
+  Local terminal, remote SSH, SFTP, host monitoring, port forwarding and an AI assistant in one desktop app.<br>
+  SSH credentials are encrypted at rest locally, the AI sidecar runs on your own machine, and a Docker-deployed Web server mode is also available.
+</p>
 
-AShell focuses on performance, privacy, and customizability. All SSH credentials are encrypted at rest locally; the AI assistant runs on your own machine - your keys never leave your device.
+<p align="center">
+  <a href="https://github.com/vcqr/ashell/releases"><img src="https://img.shields.io/github/v/release/vcqr/ashell?style=flat-square&amp;label=release&amp;color=ea7233" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-68707a?style=flat-square" alt="Windows, macOS and Linux">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-2f7d6f?style=flat-square" alt="MIT license"></a>
+  <a href="#features"><img src="https://img.shields.io/badge/stack-Tauri%202%20%7C%20Vue%203-1685d1?style=flat-square" alt="Tauri 2 and Vue 3"></a>
+  <a href="https://github.com/vcqr/ashell/stargazers"><img src="https://img.shields.io/github/stars/vcqr/ashell?style=flat-square&amp;label=GitHub%20Stars&amp;color=ffb800" alt="GitHub Stars"></a>
+</p>
 
-![AShell](./ui.png)
+<p align="center">
+  <a href="https://vcqr.github.io/ashell/"><strong>Official Website</strong></a> ·
+  <a href="https://github.com/vcqr/ashell/releases">Download</a> ·
+  <a href="#web-server-mode-browser-access">Web Server Mode</a> ·
+  <a href="#agent-api-cli--mcp">Agent API</a> ·
+  <a href="./README.md">简体中文</a>
+</p>
+
+<p align="center">
+  <img src="./ui.png" width="900" alt="AShell terminal, SSH and AI assistant UI">
+</p>
+
+<p align="center">
+  <a href="#features">Features</a> ·
+  <a href="#build-from-source">Build from Source</a>
+</p>
 
 ---
 
@@ -14,35 +40,40 @@ AShell focuses on performance, privacy, and customizability. All SSH credentials
 
 ### 🖥 Terminal
 - **Cross-platform**: macOS / Windows / Linux, covering x86_64 and ARM64.
-- **Multi-tab, multi-window**: draggable tab reordering, rich right-click menu (reconnect / disconnect / clone connection / new window / copy SSH address / rename / export session), seamless cross-window operations.
-- **Local terminal**: Windows ConPTY / Unix forkpty, supports PowerShell, cmd, Git Bash, Bash, Zsh, Fish.
-- **Remote SSH**: PTY + binary-safe frame passthrough, full preservation of color control codes.
-- **Telnet / Serial**: besides SSH, supports Telnet and serial terminal connections.
-- **Hardware-accelerated rendering**: WebGL + ligatures + clickable web links + Unicode 11 + search + serialization.
+- **Multi-tab, multi-window & split panes**: draggable tab reordering, side-by-side / stacked / grid splits, rich right-click menu (reconnect / disconnect / clone connection / new window / copy SSH address / rename / export session), seamless cross-window operations.
+- **Local terminal**: Windows ConPTY (winpty fallback on legacy systems) / Unix forkpty, supports PowerShell, cmd, Git Bash, Bash, Zsh, Fish.
+- **Remote SSH**: PTY + binary-safe frame passthrough, full preservation of color control codes; jump hosts, plus Telnet and serial connections.
+- **Hardware-accelerated rendering**: WebGL + ligatures + clickable web links + Unicode 11 + search + serialization + optional timestamps.
 - **Progress bar detection**: automatically recognizes text-style progress from `cargo` / `brew` / `wget` / `curl` / `git` / `rsync` / `docker`, mirrored to the taskbar and terminal top bar.
 - **Command suggestions**: Trie prefix matching + history keyword search, with clearable history.
 - **sudo auto-fill**: recognizes sudo password prompts and auto-fills.
-- **Configurable actions**: Ctrl + scroll to resize font, right/middle mouse button behavior configurable, Ctrl + F search overlay.
-- **Reconnect**: offline recovery shows a "reconnect" floating button; local terminal auto-closes its tab on exit.
+- **ZMODEM transfer**: detects `rz` / `sz` sessions with a progress-tracked upload / download panel.
+- **tmux integration**: list / kill remote tmux sessions, auto-attach when connecting to a tmux host.
+- **Configurable actions**: Ctrl + scroll to resize font, left / middle / right mouse behavior (copy on select, smart paste, etc.), cursor style / blink / width, scrollback buffer, Ctrl + F search overlay, custom keybindings and global hotkeys.
+- **Disconnect & reconnect**: disconnect behavior configurable (keep tab / close tab / close window); with "keep tab", exponential-backoff auto-reconnect (1s start, 30s cap) plus a manual "reconnect" floating button; system notification when an SSH session drops while unfocused.
+- **Display enhancements**: OSC 9;4 taskbar progress (`winget` / `pip` etc.), per-line timestamps with custom format and color, clickable web links and Unicode 11 width fixes.
 
 ### 📁 Host Management
-- **Infinite-nested tree**: drag-to-move subtrees, cascading delete, cross-directory copy — organize your hosts by folder.
-- **Credential encryption**: password / private key encrypted at rest with AES-256-GCM, never exposed through any API.
-- **Host metadata**: name, address, port, username, icon, color, description — categorize freely.
+- **Three host views**: infinite-nested tree (drag-to-move subtrees, cascading delete, cross-directory copy, batch move / delete, 6-second undo after deletion), plus flat and card views; sort by name or address, pin hosts to top, and search-filter.
+- **Credential encryption**: password / private key encrypted at rest with AES-256-GCM, never exposed via Agent APIs; revealing plaintext requires the operation password.
+- **Host metadata & custom icons**: name, address, port, username, icon, color, description — categorize freely; drop svg / png / jpg files into `~/.ashell/icons/` to pick them in the host form.
+- **SSH Config import**: parses `~/.ssh/config` (skipping wildcard entries) to import hosts in bulk.
+- **Quick connect**: search all and recently used hosts by name or address.
 - **Resizable side panel**: edge-drag to resize, width persisted across sessions.
 - **Split-layout form**: basic info and connection config in separate panes for cleaner editing.
 
 ### 📂 SFTP File Management
-- **Full CRUD**: list (with owner / permissions / timestamps), mkdir/touch, delete, rename, attribute inspection.
-- **Streaming transfer**: upload with progress and cancellation, download via native "save as" dialog, folder upload supported.
-- **Breadcrumb path**: clickable + editable for quick navigation.
+- **Full CRUD**: list (with owner / permissions / timestamps), mkdir/touch, delete, rename, copy, move, attribute inspection.
+- **Streaming transfer**: upload with progress and cancellation, download via native "save as" dialog, folder upload and two-way drag & drop with the local file pane.
+- **More actions**: chmod, privilege elevation (sudo), directory usage (`du`), remote compress / extract.
+- **Path navigation**: clickable + editable breadcrumb, back / forward, bookmarks & recently visited directories, and current-directory filtering.
 - **Connection reuse**: shares the same SSH connection with the terminal - no re-auth needed.
-- **Inline editor**: built-in CodeMirror editor with find / replace, font-size adjustment, and a row/column status bar.
-- **Resizable columns**: table column widths are drag-adjustable.
+- **Inline preview & editor**: preview images and other browser-supported formats; built-in CodeMirror editor with find / replace, word wrap, font-size adjustment and a row/column status bar, auto-switching to read-only without write permission.
+- **Layout & resizable columns**: drawer docks right / left / bottom, local file pane can be pinned to the right; table column widths are drag-adjustable.
 - **Permission coloring**: permission column colored independently across owner / group / other.
 
 ### 📊 Host Monitoring
-- **Real-time resources**: CPU / memory / swap / disk / cumulative network bytes, 1.5s throttled polling.
+- **Real-time resources**: CPU / memory / swap / disk / cumulative network bytes, 1.5s throttled polling; layered collection including macOS model, CPU and GPU hardware details.
 - **Top 5 processes**: compatible with both procps and BusyBox.
 - **Network throughput**: pure SVG dual-line (rx/tx) ring-buffer chart, per-NIC selection.
 - **Disk folding**: root mount shown prominently, other mount points collapsed.
@@ -57,40 +88,69 @@ AShell focuses on performance, privacy, and customizability. All SSH credentials
 - **Cross-window support**: source tab selectable, auto-append newline, cross-window broadcast just works.
 
 ### 🤖 AI Assistant
-- **Multi-agent**: unified sidecar (sidecar-ai) embedding both the Claude Agent SDK and the Pi coding agent engines (factory-selected), one independent process per terminal session.
+- **Multi-engine sidecar**: unified sidecar (sidecar-ai) embedding both the Claude Agent SDK and the Pi coding agent engines (factory-selected via dynamic import); session credentials are injected through internal tools and never written into the conversation history.
+- **Providers & models**: multiple custom providers configured by API type with API key / base URL, model list fetching with per-model enable / disable toggles and search — compatible with proxies and self-hosted endpoints.
+- **Engine settings**: thinking level, context window, max output tokens, conversation retention rounds (pi sliding-window trimming / claude summarization), streaming toggle; detects a local Claude Code CLI path, and the entire AI UI can be disabled.
 - **Send to AI**: terminal selection and SFTP right-click menu support sending content to the AI assistant.
-- **Collapsible execution trace**: tool calls and returns aggregated into foldable blocks for a clean conversation.
-- **Destructive-operation confirmation**: y/n approval bar before execution; sensitive info (SSH session credentials) never revealed directly.
-- **Remote command execution**: AI reuses the current SSH session and runs remote commands after you authorize.
-- **Configurable model**: custom API key, base URL, and model name, displayed per sidecar type - compatible with proxies and self-hosted endpoints.
+- **Collapsible execution trace**: tool calls and returns aggregated into foldable blocks, with streaming output and segmented thinking display.
+- **Destructive-operation confirmation**: y/n approval bar before execution; sensitive info (SSH session credentials) never revealed directly; approval / question events can be pushed to Webhook or WeChat.
+- **Remote command execution**: AI reuses the current SSH session and runs remote commands after you authorize, including background tasks with polling.
+- **Session management**: quick phrases, MD / JSON export and paste import, automatic history archiving / replay, and imported history injected as context.
+
+### 💾 Backup & Restore
+- **Encrypted archives**: passwords derived with PBKDF2, backups encrypted with AES-256-GCM; host passwords and private keys are backed up in machine-local encrypted form and can only be restored on the same machine.
+- **Backup scope**: hosts & groups, AI providers & engine settings, app settings, quick phrases, command templates, command history, plus keybindings, terminal config, themes and panel layout preferences.
+- **Local & remote**: local encrypted file export / import, plus S3-compatible object storage, SFTP and WebDAV backends with connection testing, backup history management (restore / delete).
+
+### 🔔 Notifications & WeChat Remote
+- **Webhook notifications**: AI approval / question events pushed to Feishu (interactive cards), WeCom, DingTalk or custom Webhooks (configurable templates, DingTalk / Feishu signature support).
+- **WeChat remote**: scan-to-login personal WeChat bot with long-polling keepalive; AI approval / question events are pushed with `@<session-id>`, and replying `@<session-id> <option or answer>` in WeChat sends the answer back (bound account only; approval Q&A channel, no remote command execution).
+
+### 🔐 Security & Network
+- **Operation password**: required for revealing host credentials, clearing audit logs and other sensitive actions.
+- **Host keys**: TOFU trust management; SSH host fingerprints are confirmed and stored on first connect.
+- **System proxy**: follow system / direct / custom HTTP and SOCKS5 proxy (applies to model list fetching, S3 backups and the AI sidecar; raw SSH TCP is unaffected).
+- **Agent authorization**: scoped tokens plus operation audit, see [Agent API](#agent-api-cli--mcp).
+
+### ⌨️ Productivity & Accessibility
+- **Command templates**: categorize, search and insert frequently used command snippets.
+- **Custom shortcuts**: visual keybinding recorder with conflict detection and shortcut hints in menus; Windows Explorer "Open in AShell" context menu.
+- **System tray & global hotkey**: minimize to tray keeping SSH sessions alive, pre-quit confirmation when connections are active, launch at login, global hotkey to show / hide the main window (quake style), and active connection count in the tray.
+- **Accessibility**: terminal screen-reader mode (output mirrored to aria-live), accessible button names and keyboard reachability, focus rings and contrast tuning.
+- **Settings search & developer options**: section-scoped search with highlighted matches and jump-to-setting; toggle WebView DevTools (F12 / ⌘⌥I).
 
 ### 🎨 Window & Appearance
 - **Opacity slider**: real-time window opacity adjustment.
-- **Acrylic blur**: native blur on macOS / Windows 11.
+- **Acrylic blur**: native blur on macOS / Windows 11, with Rich / Light styles and tint density (Rich requires macOS 26+, falling back automatically on older systems).
 - **Background wallpaper**: independent opacity, wallpaper and window transparency decoupled.
-- **System font enumeration**: auto-lists installed fonts, deduplicated + sorted.
-- **Themes**: dark / light, colors derived uniformly from theme variables.
+- **Fonts & UI scaling**: system font enumeration (deduplicated + sorted), UI font size and overall zoom, monospace font (code / diff / previews), a dozen accent colors plus custom colors.
+- **Themes**: separate dark / light terminal palettes editable independently; popular presets from iterm2colorschemes.com, `.itermcolors` and Windows Terminal / xterm JSON import & export, custom theme management and one-click reset.
 
 ### 🌐 i18n & Startup
 - **Bilingual**: Simplified Chinese / English fully covered, UI language switches on demand.
 - **Session restore**: remembers your last tab list, skeleton-restored on startup.
 - **Auto-connect**: automatically reconnects remembered tabs on startup.
-- **Default shell**: Auto / PowerShell / cmd / Git Bash / Bash / Zsh / Fish selectable, auto-opens a local terminal on startup.
+- **Default shell & custom profiles**: Auto / PowerShell / cmd / Git Bash / Bash / Zsh / Fish selectable, custom startup command and custom profiles in the "+" menu (command line + working directory + icon), plus an optional init command for every new local terminal.
+- **Directory follow**: the local file pane follows the active local terminal cwd and the SFTP remote pane follows the cwd reported by the SSH terminal; both can be pinned.
+
+### 🔄 Auto-Update
+- **Startup check**: automatically checks GitHub Releases for new versions on launch and shows a notification.
+- **One-click update**: click "Download and Install" in the notification or *Settings → About*; the app restarts after installation.
+- **Release notes**: new versions display their Release Notes (rendered Markdown).
 
 ---
 
 ## Download
 
-Grab the installer for your platform from [Releases](https://github.com/vcqr/ashell/releases):
+Grab the installer for your platform from [Releases](https://github.com/vcqr/ashell/releases) or the [Official Website](https://vcqr.github.io/ashell/) (x86_64 and ARM64 builds available):
 
 | Platform | File |
 |---|---|
-| macOS (Apple Silicon) | `*.dmg` |
-| macOS (Intel) | `*.dmg` |
-| Windows x64 | `*.msi` / `*.exe` |
-| Windows ARM64 | `*.msi` / `*.exe` |
-| Linux x64 | `*.deb` / `*.rpm` / `*.AppImage` |
-| Linux ARM64 | `*.deb` / `*.rpm` / `*.AppImage` |
+| macOS (Apple Silicon / Intel) | `*.dmg` / `*.app` |
+| Windows x64 / ARM64 | `*.exe` (NSIS installer) · `*_portable.zip` (portable) |
+| Linux x64 / ARM64 | `*.deb` / `*.rpm` |
+
+The Agent CLI / MCP server is also shipped as a standalone archive `ashell-cli_<version>_<os>_<arch>.tar.gz` / `.zip`.
 
 ---
 
@@ -98,7 +158,7 @@ Grab the installer for your platform from [Releases](https://github.com/vcqr/ash
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) 18+
+- [Node.js](https://nodejs.org/) 20.19+ or 22.12+ (22 LTS recommended, required by Vite 8)
 - [Rust](https://www.rust-lang.org/) (stable)
 - [Bun](https://bun.sh/) (for compiling sidecar binaries)
 - Platform deps: Xcode CLT on macOS; MSVC on Windows; webkit2gtk etc. on Linux
@@ -132,7 +192,7 @@ Besides the desktop app, AShell can run as a web server, bringing SSH / SFTP / t
 
 ### Option 1: Docker (Recommended)
 
-CI builds and publishes a multi-arch (`linux/amd64` + `linux/arm64`) image to GHCR on every `v*` release tag (or manual workflow dispatch), tagged `{version}`, `{major}.{minor}` and `latest`:
+CI builds and publishes a multi-arch (`linux/amd64` + `linux/arm64`) image to GHCR on stable `v*` release tags (or manual workflow dispatch), tagged `{version}`, `{major}.{minor}` and `latest` (prerelease tags containing `-` are skipped):
 
 ```bash
 # Run (host ~/.ashell is mounted as the data directory; the login token is
@@ -146,12 +206,15 @@ docker run -d --name ashell-server \
 docker compose up -d
 ```
 
+> The repo's `docker-compose.yml` uses a separate named volume `ashell-data` and a local `./docker/dist` bind mount, so its data directory differs from `-v ~/.ashell:/data/.ashell` above. To share data with the desktop app, mount the host directory as noted in the compose comments (and don't run both at once).
+
 > The GHCR package is private by default: `docker login ghcr.io` before pulling, or flip the package visibility to Public on the repo's Packages page.
 
 Open `http://<host>:8090` in a browser and sign in with the access token. Token priority (highest first):
 
-1. `ASHELL_WEB_TOKEN` env var / `--token` argument
-2. `web-token` file in the data directory (auto-generated and printed in the log when neither is set; persists across restarts)
+1. `--token` argument
+2. `ASHELL_WEB_TOKEN` env var
+3. `web-token` file in the data directory (auto-generated and printed in the log when neither is set; persists across restarts)
 
 ```bash
 docker exec ashell-server cat /data/.ashell/web-token
@@ -190,7 +253,7 @@ docker compose up -d --build
 
 ### Notes
 
-- **Feature parity**: SSH / local terminals / Telnet / serial / SFTP / host management / port forwarding / AI assistant all work; desktop-only features (tray, global hotkeys, auto-update) are hidden automatically. The browser security model cannot intercept hard-reserved keys like Ctrl/Cmd+W/T/N — leaving the page shows a confirmation instead; use `chrome --app=http://<host>:8090` for a near-native experience.
+- **Feature parity**: SSH / local terminals / Telnet / serial / SFTP / host management / port forwarding / monitoring / tmux / ZMODEM / AI assistant / backup / notifications / Agent integration all run on the same core business layer; desktop-only features (tray, global hotkeys, auto-update, one-click CLI & SKILL install) are hidden automatically. The browser security model cannot intercept hard-reserved keys like Ctrl/Cmd+W/T/N — leaving the page shows a confirmation instead; use `chrome --app=http://<host>:8090` for a near-native experience.
 - **Data & keys**: everything (SQLite, encryption key `secret.key`, AI config) lives in the mounted data directory — backing it up backs up everything. Containers always use the file key (`ASHELL_FORCE_KEY_FILE=1`, baked into the image); running on a host can use the OS keychain, or add `--force-key-file` to force the file key.
 - **Security**: single-user model; put the server behind an HTTPS reverse proxy for external access.
 - **Caution**: don't run the server and the desktop app at the same time when they share a data directory (SQLite).
@@ -211,7 +274,7 @@ command is audited, and tokens can expire and be revoked.
 > inflating the package size). Get it through the channels below.
 
 - **One-click install from the desktop app**: *Settings → Agent Integration → Command-line tool* → installs to `~/.ashell/bin` (same version as the app)
-- **Standalone release archive**: `ashell-cli_<version>_<os>_<arch>.tar.gz` / `.zip` (binary + README + SKILL.md)
+- **Standalone release archive**: `ashell-cli_<version>_<os>_<arch>.tar.gz` / `.zip` (CLI binary only; `SKILL.md` lives in the repo at `skills/ashell-cli/SKILL.md`)
 - **Docker image**: already installed at `/usr/local/bin/ashell-cli`
 - **From source**:
 
@@ -228,8 +291,10 @@ export ASHELL_TOKEN=ash_xxx        # or write it to ~/.ashell/cli-token
 ashell-cli hosts                          # hosts in this token's scope
 ashell-cli exec 12 -- uptime              # run one command; exit code is the remote one
 ashell-cli exec prod-web -- 'cd /srv/app && git pull'
+ashell-cli --json exec 12 -- df -h        # machine-readable output (sid / reused / kept_alive)
 ashell-cli sessions                       # sessions owned by this token
 ashell-cli disconnect <sid>               # close a session explicitly
+ashell-cli --global-token <token> audit -f  # follow the audit log (global token only)
 ```
 
 Sessions are **reused by default**: when a live session for the same host exists, the connection is
@@ -259,9 +324,11 @@ ashell-cli completions powershell >> $PROFILE
 ### Skill doc for AI agents
 
 `skills/ashell-cli/SKILL.md` in the repo is an agent-facing usage guide (when to use the CLI,
-credential setup, `exec` vs `terminal-exec`, exit-code and error-handling conventions); the release
-archive ships the same file alongside `README.txt`. Copy it to `~/.zcode/skills/ashell-cli/`
-(ZCode) or `~/.claude/skills/ashell-cli/` (Claude Code) and the agent picks it up automatically.
+credential setup, `exec` vs `terminal-exec`, exit-code and error-handling conventions). In the
+desktop app, *Settings → Agent Integration* installs it with one click to the global skills
+directory `~/.agents/skills/ashell-cli/SKILL.md`, or to any chosen directory as
+`<dir>/ashell-cli/SKILL.md`. You can also copy it manually to `~/.zcode/skills/ashell-cli/`
+(ZCode) or `~/.claude/skills/ashell-cli/` (Claude Code).
 
 ### Using the global access token
 
@@ -370,10 +437,11 @@ Tools: `list_hosts` / `connect` / `exec` / `disconnect` / `list_sessions` / `lis
 - The target host's SSH host key must already be trusted in the AShell UI (agents have no confirmation step and never auto-trust).
 - `exec` uses an exec channel: no TTY, and the shell is not stateful (`cd` / `export` do not persist across calls).
 - Dangerous commands (`rm -rf`, shutdown/reboot, raw block-device writes, …) are blocked server-side by default; an agent token can opt out.
-- Every command — including blocked ones — is audited under *Agent Integration → Audit*; actions done with the global access token are recorded as “全局令牌”.
+- Every command — including blocked ones — is audited (retained for 90 days / up to 10,000 rows), mirrored to `agent-audit.jsonl` in the data directory for `tail -f` and log collectors, and filterable / CSV-exportable under *Agent Integration → Audit*; tokens can be set to expire in 7 / 30 / 90 days or never, and actions done with the global access token are recorded as “全局令牌”.
 - `ashell-cli mcp` is built on rust-mcp-sdk 2.x (MCP 2026-07-28, stateless, no `initialize` handshake); clients that only speak the older handshake get `-32601` and need rust-mcp-sdk 1.x.
 
 ---
+
 ## License
 
 MIT

@@ -1,14 +1,38 @@
-# AShell
+<h1 align="center"><img src="./public/icon.png" width="48" height="48" align="absmiddle" alt=""> AShell</h1>
 
-[English](./README.en.md) | 简体中文
+<p align="center">
+  <strong>AShell 是现代化、跨平台的终端 / SSH 客户端，免费、开源。</strong>
+</p>
 
-> 一个现代化、跨平台的终端 / SSH 客户端 —— 把本地终端、远程 SSH、SFTP、主机监控、端口转发与 AI 助手整合到一个桌面应用里。
+<p align="center">
+  把本地终端、远程 SSH、SFTP、主机监控、端口转发与 AI 助手整合到一个桌面应用里，<br>
+  SSH 凭证本地加密存储，AI sidecar 在本机运行；也提供 Docker 一键部署的 Web 服务器形态。
+</p>
 
-AShell 注重性能、隐私与可定制性。所有 SSH 凭证本地加密存储，AI 助手在你自己的机器上运行，密钥不离开你的设备。
+<p align="center">
+  <a href="https://github.com/vcqr/ashell/releases"><img src="https://img.shields.io/github/v/release/vcqr/ashell?style=flat-square&amp;label=release&amp;color=ea7233" alt="已发布版本"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-68707a?style=flat-square" alt="Windows、macOS 与 Linux">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-2f7d6f?style=flat-square" alt="MIT 许可证"></a>
+  <a href="#功能特性"><img src="https://img.shields.io/badge/stack-Tauri%202%20%7C%20Vue%203-1685d1?style=flat-square" alt="Tauri 2 与 Vue 3"></a>
+  <a href="https://github.com/vcqr/ashell/stargazers"><img src="https://img.shields.io/github/stars/vcqr/ashell?style=flat-square&amp;label=GitHub%20Stars&amp;color=ffb800" alt="GitHub Stars"></a>
+</p>
 
-> 💡 同一套核心也提供 **Web 服务器形态**：Docker 一键部署，浏览器远程使用 SSH / SFTP / 终端与 AI 助手，详见 [Web 服务器模式](#web-服务器模式浏览器访问)。
+<p align="center">
+  <a href="https://vcqr.github.io/ashell/"><strong>官方网站</strong></a> ·
+  <a href="https://github.com/vcqr/ashell/releases">下载 AShell</a> ·
+  <a href="#web-服务器模式浏览器访问">Web 版</a> ·
+  <a href="#agent-接口cli--mcp">Agent 接口</a> ·
+  <a href="./README.en.md">English</a>
+</p>
 
-![AShell](./ui.png)
+<p align="center">
+  <img src="./ui.png" width="900" alt="AShell 终端、SSH 与 AI 助手界面">
+</p>
+
+<p align="center">
+  <a href="#功能特性">功能特性</a> ·
+  <a href="#从源码构建">从源码构建</a>
+</p>
 
 ---
 
@@ -16,35 +40,40 @@ AShell 注重性能、隐私与可定制性。所有 SSH 凭证本地加密存�
 
 ### 🖥 终端
 - **跨平台**：macOS / Windows / Linux，覆盖 x86_64 与 ARM64。
-- **多 Tab 多窗口**：Tab 拖拽重排、右键菜单（重连 / 断开 / 复制连接 / 新窗口 / 复制 SSH 地址 / 重命名 / 导出会话），跨窗口无缝操作。
-- **本地终端**：Windows ConPTY / Unix forkpty，支持 PowerShell、cmd、Git Bash、Bash、Zsh、Fish。
-- **远程 SSH**：PTY + 二进制安全帧透传，颜色控制码完整保留。
-- **Telnet / 串口**：除 SSH 外，支持 Telnet 与串口终端连接。
-- **渲染加速**：WebGL 渲染 + 连字（ligatures）+ 网页链接可点 + Unicode 11 + 搜索 + 序列化。
+- **多 Tab 多窗口与分屏**：Tab 拖拽重排、左右 / 上下 / 网格分屏、右键菜单（重连 / 断开 / 复制连接 / 新窗口 / 复制 SSH 地址 / 重命名 / 导出会话），跨窗口无缝操作。
+- **本地终端**：Windows ConPTY（老系统 winpty 回退）/ Unix forkpty，支持 PowerShell、cmd、Git Bash、Bash、Zsh、Fish。
+- **远程 SSH**：PTY + 二进制安全帧透传，颜色控制码完整保留；支持跳板机，以及 Telnet / 串口连接。
+- **渲染加速**：WebGL 渲染 + 连字（ligatures）+ 网页链接可点 + Unicode 11 + 搜索 + 序列化 + 可选时间戳。
 - **进度条识别**：自动识别 `cargo` / `brew` / `wget` / `curl` / `git` / `rsync` / `docker` 等命令的文本进度，同步到任务栏与终端顶部。
 - **命令输入建议**：Trie 前缀匹配 + 历史关键字搜索，可清空历史。
 - **sudo 自动填充**：识别 sudo 密码提示并自动填充。
-- **可配置操作**：Ctrl + 滚轮调字号、鼠标右键 / 中键行为可配、Ctrl + F 搜索浮层。
-- **断连重连**：离线恢复显示"重新连接"浮层按钮，本地终端退出后自动关闭 Tab。
+- **ZMODEM 传输**：识别 `rz` / `sz` 会话，提供带进度的上传 / 下载面板。
+- **tmux 集成**：列出 / 终止远端 tmux 会话，连接 tmux 主机时自动 attach。
+- **可配置操作**：Ctrl + 滚轮调字号、左键 / 中键 / 右键行为可配（选中即复制、智能粘贴等）、光标样式 / 闪烁 / 粗细、滚动缓冲区、Ctrl + F 搜索浮层、自定义快捷键与全局热键。
+- **断连与重连**：断连行为可选保持标签页 / 自动关闭标签页 / 关闭窗口；保持标签页时支持指数退避自动重连（1s 起步、30s 封顶）与手动「重新连接」浮层按钮；失焦时 SSH 断连系统通知。
+- **终端显示增强**：OSC 9;4 任务栏进度条（`winget` / `pip` 等）、逐行时间戳（自定义格式与颜色）、网页链接识别与 Unicode 11 宽度修正。
 
 ### 📁 主机管理
-- **无限层级目录树**：拖拽移动子树、级联删除、跨目录复制，按目录组织你的主机。
-- **凭证加密**：密码 / 私钥用 AES-256-GCM 加密落盘，永不通过接口外泄。
-- **主机元信息**：名称、地址、端口、用户名、图标、颜色、描述，自由归类。
+- **三种主机视图**：无限层级目录树（拖拽移动子树、级联删除、跨目录复制、批量移动 / 删除、删除后 6 秒内撤销恢复），以及平铺 / 卡片视图；支持按名称或地址排序、主机置顶与搜索过滤。
+- **凭证加密**：密码 / 私钥用 AES-256-GCM 加密落盘，不经 Agent 接口外泄；查看明文需操作密码。
+- **主机元信息与自定义图标**：名称、地址、端口、用户名、图标、颜色、描述，自由归类；把 svg / png / jpg 放进 `~/.ashell/icons/` 即可在编辑表单中选用。
+- **SSH Config 导入**：解析 `~/.ssh/config`（跳过通配符条目）批量导入主机。
+- **快捷连接**：按名称 / 地址搜索全部与最近连接的主机，快速打开会话。
 - **可调宽侧面板**：边缘拖拽调宽，宽度持久化记忆。
 - **左右分栏表单**：基本信息与连接配置分栏，编辑更清晰。
 
 ### 📂 SFTP 文件管理
-- **完整 CRUD**：列出（含属主 / 权限 / 时间戳）、新建目录 / 文件、删除、重命名、属性查看。
-- **流式传输**：上传带进度与可取消、下载走原生"另存为"对话框、支持文件夹整传。
-- **路径面包屑**：可点击 + 可编辑，快速跳转。
+- **完整 CRUD**：列出（含属主 / 权限 / 时间戳）、新建目录 / 文件、删除、重命名、复制、移动、属性查看。
+- **流式传输**：上传带进度与可取消、下载走原生"另存为"对话框、支持文件夹整传与本地文件面板双向拖拽。
+- **更多操作**：chmod、权限提升（sudo）、目录大小统计（du）、远端压缩 / 解压。
+- **路径导航**：可点击 + 可编辑的面包屑、前进 / 后退、书签与最近访问、当前目录过滤。
 - **连接复用**：与终端共享同一 SSH 连接，无需重新认证。
-- **在线编辑**：内置 CodeMirror 编辑器，支持查找 / 替换、字号调节、行列状态栏。
-- **列宽可调**：表格列宽可拖动调整。
+- **在线预览与编辑**：图片等浏览器支持的格式可直接预览；内置 CodeMirror 编辑器，支持查找 / 替换、自动换行、字号调节、行列状态栏，无写权限时自动切只读。
+- **布局与列宽**：抽屉支持右 / 左 / 底三向停靠，本地文件面板可固定到右侧，表格列宽可拖动调整。
 - **权限着色**：权限列按属主 / 属组 / 其他三段独立着色。
 
 ### 📊 主机监控
-- **实时资源**：CPU / 内存 / 交换 / 磁盘 / 累计网络字节，1.5s 节流轮询。
+- **实时资源**：CPU / 内存 / 交换 / 磁盘 / 累计网络字节，1.5s 节流轮询；分层采集并补齐 macOS 机型、CPU 与显卡等硬件明细。
 - **Top 5 进程**：兼容 procps 与 BusyBox。
 - **网络流量**：纯 SVG 双线（rx/tx）环形缓冲图，网卡可切换。
 - **磁盘折叠**：根挂载主显示，其余挂载点折叠收起。
@@ -59,25 +88,50 @@ AShell 注重性能、隐私与可定制性。所有 SSH 凭证本地加密存�
 - **跨窗口支持**：源 Tab 可选、自动追加回车，跨窗口广播无障碍。
 
 ### 🤖 AI 助手
-- **多 Agent 驱动**：统一 sidecar（sidecar-ai）内嵌 Claude Agent SDK 与 Pi coding agent 双引擎（工厂模式按需选择），每个终端会话独立进程。
+- **多引擎 sidecar**：统一 sidecar（sidecar-ai）内嵌 Claude Agent SDK 与 Pi coding agent 双引擎（工厂模式按需动态加载）；会话凭证经内部工具注入，不写入对话历史。
+- **供应商与模型**：多供应商管理，按 API 类型配置 API Key / Base URL，支持拉取模型列表后勾选启用 / 禁用与搜索，兼容代理与自托管端点。
+- **引擎参数**：思考等级、上下文窗口、单次输出上限、上下文保留轮数（pi 滑窗裁剪 / claude 摘要压缩）、流式输出开关；可检测本机 Claude Code CLI 路径，也可整体关闭 AI 入口。
 - **发送给 AI**：终端选中文本与 SFTP 右键菜单支持发送给 AI 助手。
-- **执行过程可折叠**：工具调用与返回聚合成可折叠块，对话整洁可读。
-- **破坏性操作确认**：执行前弹 y/n 确认条，敏感信息（SSH 会话凭证）不直接透露。
-- **远程命令执行**：AI 自动复用当前 SSH 会话，在你授权后执行远程命令。
-- **模型可配**：支持自定义 API Key、Base URL、模型名，按 sidecar 类型区分显示，兼容代理与自托管端点。
+- **执行过程可折叠**：工具调用与返回聚合成可折叠块，支持流式输出与思考分段显示。
+- **破坏性操作确认**：执行前弹 y/n 确认条；敏感信息（SSH 会话凭证）不直接透露，审批 / 提问事件可推送到 Webhook 或微信。
+- **远程命令执行**：AI 自动复用当前 SSH 会话，在你授权后执行远程命令，支持后台任务执行与轮询。
+- **会话管理**：AI 常用语、会话历史 MD / JSON 导出与粘贴导入、历史自动归档回放，导入历史可作为上下文注入。
+
+### 💾 备份与恢复
+- **加密打包**：密码经 PBKDF2 派生密钥，用 AES-256-GCM 加密备份；主机密码与私钥以本机加密形式备份，仅限当前机器恢复。
+- **备份范围**：主机与分组、AI 供应商与引擎、应用设置、常用短语、命令模板、命令历史，以及键位、终端配置、主题、面板布局等界面偏好。
+- **本地与远端**：支持本地加密文件导出 / 导入，以及 S3 兼容对象存储、SFTP、WebDAV 三种远端备份与恢复、连接测试与备份历史管理（恢复 / 删除）。
+
+### 🔔 通知与微信远程
+- **Webhook 通知**：AI 审批 / 提问事件推送到飞书（interactive 卡片）、企业微信、钉钉或自定义 Webhook（模板可配，支持钉钉加签与飞书签名）。
+- **微信远程**：扫码登录微信机器人，长轮询保活；AI 审批 / 提问以 `@<会话ID>` 推送到微信，在微信回复 `@<会话ID> 序号或答案` 即可远程答复（仅绑定账号可操作；提供审批问答通道，不提供远程命令执行）。
+
+### 🔐 安全与网络
+- **操作密码**：查看主机明文凭证、清空审计等敏感操作需先验证操作密码。
+- **主机指纹**：TOFU 信任管理，首次连接需确认并保存 SSH 主机密钥。
+- **系统代理**：跟随系统 / 直连 / 自定义 HTTP 与 SOCKS5 代理（作用于模型列表拉取、S3 备份与 AI sidecar，SSH 原始 TCP 不受影响）。
+- **Agent 授权**：作用域令牌 + 操作审计，详见 [Agent 接口](#agent-接口cli--mcp)。
+
+### ⌨️ 效率与无障碍
+- **命令模板**：常用命令片段分类管理、搜索与一键插入。
+- **自定义快捷键**：键位绑定可视化录制与冲突提示，菜单显示对应快捷键；Windows 支持资源管理器右键「在 AShell 中打开」。
+- **系统托盘与全局唤起**：最小化到托盘保持 SSH 会话、退出前活动连接确认、开机自启、全局快捷键（quake 式显示 / 隐藏主窗口）、托盘展示活动连接数。
+- **无障碍**：终端读屏模式（输出同步到 aria-live）、按钮可访问名称与键盘可达、焦点环与对比度优化。
+- **设置搜索与开发者选项**：按分区搜索设置项并高亮命中片段、跳转定位；可开启 WebView 开发者工具（F12 / ⌘⌥I 切换）。
 
 ### 🎨 窗口与外观
 - **透明度滑块**：实时调整窗口不透明度。
-- **Acrylic 毛玻璃**：macOS / Windows 11 原生模糊效果。
+- **Acrylic 毛玻璃**：macOS / Windows 11 原生模糊效果，可选浓郁 / 轻盈风格与磨砂浓度（浓郁风格需 macOS 26+，旧系统自动降级）。
 - **背景壁纸**：独立透明度，壁纸与窗口透明分离。
-- **系统字体枚举**：自动列出已安装字体，去重 + 字典序。
-- **主题**：暗色 / 亮色，配色统一从主题变量派生。
+- **字体与界面缩放**：系统字体枚举（去重 + 字典序）、界面字号与整体缩放、等宽字体（代码 / diff / 预览）、十余种强调色与自定义颜色。
+- **主题**：暗色 / 亮色两套终端配色可分别编辑；内置 iterm2colorschemes.com 流行预设，支持 `.itermcolors` 与 Windows Terminal / xterm JSON 导入导出、自定义主题管理与一键恢复默认。
 
 ### 🌐 国际化与启动
 - **双语**：简体中文 / English 完整覆盖，UI 语言随选随切。
 - **会话恢复**：记住上次的 Tab 列表，启动时骨架恢复。
 - **自动连接**：启动时自动连接记住的 Tab。
-- **默认 Shell**：可选 Auto / PowerShell / cmd / Git Bash / Bash / Zsh / Fish，启动自动打开本地终端。
+- **默认 Shell 与自定义启动项**：可选 Auto / PowerShell / cmd / Git Bash / Bash / Zsh / Fish，支持自定义启动命令与「+」菜单中的自定义启动项（命令行 + 工作目录 + 图标）；新建本地终端可配置初始命令。
+- **目录跟随**：本地文件抽屉跟随本地终端 cwd，SFTP 远程栏跟随 SSH 终端上报的工作目录，并均可固定显示。
 
 ### 🔄 自动更新
 - **启动自动检查**：应用启动后自动检查 GitHub Releases 是否有新版本，发现时弹出通知。
@@ -88,16 +142,15 @@ AShell 注重性能、隐私与可定制性。所有 SSH 凭证本地加密存�
 
 ## 下载安装
 
-前往 [Releases](https://github.com/vcqr/ashell/releases) 下载对应平台的安装包：
+前往 [Releases](https://github.com/vcqr/ashell/releases) 或对[官方网站](https://vcqr.github.io/ashell/)下载对应平台的安装包（均提供 x86_64 与 ARM64）：
 
 | 平台 | 文件 |
 |---|---|
-| macOS (Apple Silicon) | `*.dmg` |
-| macOS (Intel) | `*.dmg` |
-| Windows x64 | `*.msi` / `*.exe` |
-| Windows ARM64 | `*.msi` / `*.exe` |
-| Linux x64 | `*.deb` / `*.rpm` / `*.AppImage` |
-| Linux ARM64 | `*.deb` / `*.rpm` / `*.AppImage` |
+| macOS (Apple Silicon / Intel) | `*.dmg` / `*.app` |
+| Windows x64 / ARM64 | `*.exe`（NSIS 安装包）· `*_portable.zip`（免安装便携版） |
+| Linux x64 / ARM64 | `*.deb` / `*.rpm` |
+
+Agent 命令行 / MCP 服务端另提供独立压缩包 `ashell-cli_<版本>_<os>_<arch>.tar.gz` / `.zip`。
 
 ---
 
@@ -105,7 +158,8 @@ AShell 注重性能、隐私与可定制性。所有 SSH 凭证本地加密存�
 
 ### 环境要求
 
-- [Node.js](https://nodejs.org/) 18+
+- [Node.js](https://nodejs.org/) 20.19+ 或 22.12+（推荐 22 LTS，Vite 8 要求）
+
 - [Rust](https://www.rust-lang.org/)（stable）
 - [Bun](https://bun.sh/)（编译 sidecar 二进制）
 - 平台依赖：macOS 需 Xcode CLT；Windows 需 MSVC；Linux 需 webkit2gtk 等
@@ -140,7 +194,7 @@ npm run tauri build
 
 ### 方式一：Docker 部署（推荐）
 
-CI 在推送 `v*` 版本标签（或手动触发 workflow）时自动构建 `linux/amd64` + `linux/arm64` 双架构镜像发布到 GHCR（标签：`{版本}`、`{主}.{次}`、`latest`）：
+CI 在推送稳定版 `v*` 标签（或手动触发 workflow）时自动构建 `linux/amd64` + `linux/arm64` 双架构镜像发布到 GHCR（标签：`{版本}`、`{主}.{次}`、`latest`；含 `-` 的预发布标签不发布镜像）：
 
 ```bash
 # 拉取并运行（数据目录 ~/.ashell 挂载进容器，首次启动自动生成登录令牌）
@@ -153,12 +207,15 @@ docker run -d --name ashell-server \
 docker compose up -d
 ```
 
+> 仓库内的 `docker-compose.yml` 默认使用独立命名卷 `ashell-data` 并挂载本地 `./docker/dist`，与上面 `-v ~/.ashell:/data/.ashell` 的数据目录不同；要与桌面版共用数据请按 compose 注释改挂宿主目录，且勿同时运行。
+
 > GHCR 包首次发布默认为私有：拉取需 `docker login ghcr.io`，或到仓库 Packages 页把包可见性改为 Public。
 
 浏览器打开 `http://<主机IP>:8090`，输入访问令牌登录。令牌获取（优先级从高到低）：
 
-1. `ASHELL_WEB_TOKEN` 环境变量 / `--token` 参数
-2. 数据目录下的 `web-token` 文件（无前两者时自动生成，启动日志会打印；重启不变）
+1. `--token` 参数
+2. `ASHELL_WEB_TOKEN` 环境变量
+3. 数据目录下的 `web-token` 文件（无前两者时自动生成，启动日志会打印；重启不变）
 
 ```bash
 docker exec ashell-server cat /data/.ashell/web-token
@@ -196,7 +253,7 @@ docker compose up -d --build
 
 ### 说明
 
-- **能力对齐**：SSH / 本地终端 / Telnet / 串口 / SFTP / 主机管理 / 端口转发 / AI 助手全部可用；托盘、全局热键、自动更新等桌面能力自动隐藏。浏览器安全模型无法拦截 Ctrl/Cmd+W/T/N 等硬保留键，离开页面有确认兜底，推荐 `chrome --app=http://<主机>:8090` 应用模式获得近原生体验。
+- **能力对齐**：SSH / 本地终端 / Telnet / 串口 / SFTP / 主机管理 / 端口转发 / 监控 / tmux / Zmodem / AI 助手 / 备份 / 通知 / Agent 集成等核心能力均由同一套业务层提供；托盘、全局热键、自动更新、CLI 与 SKILL 一键安装等桌面能力自动隐藏。浏览器安全模型无法拦截 Ctrl/Cmd+W/T/N 等硬保留键，离开页面有确认兜底，推荐 `chrome --app=http://<主机>:8090` 应用模式获得近原生体验。
 - **数据与密钥**：所有数据（SQLite、加密密钥 `secret.key`、AI 配置）都在挂载的数据目录里，备份该目录即备份一切；容器内强制文件密钥（`ASHELL_FORCE_KEY_FILE=1`，镜像内置），本机直接运行时可用钥匙串（macOS Keychain 等），加 `--force-key-file` 可强制文件密钥。
 - **安全提示**：单用户模型，对外暴露请置于 HTTPS 反代之后。
 - **注意**：与桌面版共用数据目录时（含 SQLite），请避免两者同时运行。
@@ -214,7 +271,7 @@ AShell 提供一组面向 AI Agent / 脚本的接口：列出授权范围内的�
 > 桌面安装包不随带 ashell-cli（避免重复打包同一套 server 栈导致体积膨胀），通过下面渠道获取。
 
 - **桌面端一键安装**：「设置 → Agent 集成 → 命令行工具」→ 安装到 `~/.ashell/bin`（与本应用同版本）
-- **Release 独立压缩包**：`ashell-cli_<版本>_<os>_<arch>.tar.gz` / `.zip`（二进制 + README + SKILL.md）
+- **Release 独立压缩包**：`ashell-cli_<版本>_<os>_<arch>.tar.gz` / `.zip`（仅 CLI 二进制；`SKILL.md` 见仓库 `skills/ashell-cli/SKILL.md`）
 - **Docker 镜像**：镜像内已内置 `/usr/local/bin/ashell-cli`
 - **源码安装**：
 
@@ -231,8 +288,10 @@ export ASHELL_TOKEN=ash_xxx        # 或写进 ~/.ashell/cli-token
 ashell-cli hosts                          # 授权范围内的主机
 ashell-cli exec 12 -- uptime              # 执行一条命令，退出码透传远端
 ashell-cli exec prod-web -- 'cd /srv/app && git pull'
+ashell-cli --json exec 12 -- df -h        # 机器可读输出（含 sid / reused / kept_alive）
 ashell-cli sessions                       # 本令牌名下的会话
 ashell-cli disconnect <sid>               # 主动断开会话
+ashell-cli --global-token <令牌> audit -f  # 跟随操作审计日志（仅全局令牌可用）
 ```
 
 会话**默认复用**：同一台主机已有会话时直接复用连接（复用前先探活，连接已断自动重建），
@@ -261,9 +320,10 @@ ashell-cli completions powershell >> $PROFILE
 ### 给 AI Agent 的技能文档
 
 仓库内 `skills/ashell-cli/SKILL.md` 是面向 AI Agent 的使用说明（何时用、凭据配置、
-`exec` 与 `terminal-exec` 的取舍、退出码与错误处理约定），Release 压缩包随包附带同路径的
-`SKILL.md`。把它复制到 `~/.zcode/skills/ashell-cli/`（ZCode）或 `~/.claude/skills/ashell-cli/`
-（Claude Code），Agent 即可自动学会使用 ashell-cli。
+`exec` 与 `terminal-exec` 的取舍、退出码与错误处理约定）。桌面端「设置 → Agent 集成」支持
+一键安装到全局技能目录 `~/.agents/skills/ashell-cli/SKILL.md`，或选择任意目录按
+`<目录>/ashell-cli/SKILL.md` 布局安装；也可手动复制到 `~/.zcode/skills/ashell-cli/`
+（ZCode）或 `~/.claude/skills/ashell-cli/`（Claude Code）。
 
 ### 使用全局访问令牌
 
@@ -363,38 +423,15 @@ ashell-cli terminal-exec <sid> -- 'git status'  # 命令会原样出现在用户
 - 目标主机的 SSH 主机密钥需先在 AShell 界面里信任（Agent 侧没有确认环节，不会自动信任）。
 - `exec` 走 exec 通道：无 TTY、shell 无状态（`cd` / `export` 不跨调用保留）。
 - `rm -rf`、关机重启、写块设备等高危命令默认被服务端拦截（Agent 令牌可单独放行）。
-- 每条命令（含被拦截的）都写审计，可在「Agent 集成 → 操作审计」查看；全局访问令牌的操作记为「全局令牌」。
+- 每条命令（含被拦截的）都写审计：保留 90 天 / 最多 1 万条，同步追加到数据目录的 `agent-audit.jsonl` 便于 `tail -f` 与日志采集，可在「Agent 集成 → 操作审计」筛选与导出 CSV；令牌支持 7 / 30 / 90 天或永不过期，全局访问令牌的操作记为「全局令牌」。
 - `ashell-cli mcp` 基于 rust-mcp-sdk 2.x（MCP 2026-07-28 无状态协议，无 `initialize` 握手）；
   只支持旧协议握手的客户端会收到 `-32601`，需要改用 rust-mcp-sdk 1.x。
 
 ---
 
-## 自动更新配置（开发者）
+## 自动更新签名（Fork 维护者）
 
-AShell 集成了 Tauri 2 Updater，通过 GitHub Releases 分发更新。首次启用需要完成以下一次性配置：
-
-### 1. 生成签名密钥
-
-```bash
-npx @tauri-apps/cli signer generate -w ~/.tauri/ashell.key
-```
-
-按提示设置密码，命令会输出 Public Key 并将私钥写入指定文件。
-
-### 2. 配置公钥
-
-将上一步输出的 Public Key 填入 `src-tauri/tauri.conf.json` 的 `plugins.updater.pubkey` 字段（替换占位符 `REPLACE_WITH_YOUR_PUBLIC_KEY`）。
-
-### 3. 添加 GitHub Secrets
-
-在仓库 **Settings → Secrets and variables → Actions** 中添加：
-
-| Secret 名 | 值 |
-|---|---|
-| `TAURI_SIGNING_PRIVATE_KEY` | 私钥文件完整内容 |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | 生成密钥时设置的密码 |
-
-配置完成后，每次推送 `v*` 标签触发 `tauri-action` 时会自动签名更新包并生成 `latest.json` 上传到 Release，应用内的检查更新即可正常工作。
+主仓库已在 `src-tauri/tauri.conf.json` 配好 `plugins.updater` 公钥与 GitHub Releases `latest.json` 端点，CI 通过 `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` Secrets 自动签名并上传更新包。自行 fork 分发时需执行 `npx @tauri-apps/cli signer generate -w ~/.tauri/ashell.key` 生成新密钥，替换配置中的 `pubkey` 并配置同名 Secrets。
 
 ---
 
