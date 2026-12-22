@@ -364,7 +364,8 @@ pub struct KnownHost {
 ///
 /// - `groups`：授权的目录 id，**含整棵子树**
 /// - `hosts`：单台主机白名单（`gid = 0` 的根目录主机只能走这里）
-/// - `caps`：能力位，第一版只有 `exec`
+/// - `caps`：能力位 —— `exec`（执行命令）、`host_write`（在授权目录内新增主机）、
+///   `host_delete`（删除 / 恢复授权目录内的主机）；后两者默认不给
 /// - `allow_dangerous`：是否放行危险命令检测命中的命令（默认 false = 拦截）
 /// - `allow_terminal`：是否允许复用已激活的终端会话（默认 false = 终端不可见，
 ///   无人值守场景只走 exec 通道；全局令牌不受此开关约束）
@@ -385,6 +386,16 @@ pub struct AgentScopes {
 impl AgentScopes {
     pub fn allows_exec(&self) -> bool {
         self.caps.iter().any(|c| c == "exec")
+    }
+
+    /// 是否允许新增主机（`host_write` 能力位）
+    pub fn allows_host_write(&self) -> bool {
+        self.caps.iter().any(|c| c == "host_write")
+    }
+
+    /// 是否允许删除 / 恢复主机（`host_delete` 能力位；恢复是删除的逆操作）
+    pub fn allows_host_delete(&self) -> bool {
+        self.caps.iter().any(|c| c == "host_delete")
     }
 }
 

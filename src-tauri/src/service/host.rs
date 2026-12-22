@@ -156,6 +156,18 @@ pub async fn get_by_id(pool: &DbPool, id: i64) -> AppResult<Host> {
     Ok(h)
 }
 
+/// 读取主机记录，**含软删态**（其余读函数一律过滤 `is_del = 0`）。
+/// 仅供恢复流程判范围 / 判状态用：需要先拿到被删主机的 `gid` 与 `is_del`。
+/// 凭证列原样返回，调用方不得透出。
+pub async fn get_including_deleted(pool: &DbPool, id: i64) -> AppResult<Host> {
+    let h = sqlx::query_as::<_, Host>("SELECT * FROM hosts WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("host {id}")))?;
+    Ok(h)
+}
+
 /// 获取并解密凭证（仅供 SSH/SFTP 内部使用，不要直接返回前端）
 pub async fn get_with_credentials(pool: &DbPool, key: &[u8; 32], id: i64) -> AppResult<Host> {
     let mut h = get_by_id(pool, id).await?;

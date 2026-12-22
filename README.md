@@ -264,7 +264,8 @@ docker compose up -d --build
 
 AShell 提供一组面向 AI Agent / 脚本的接口：列出授权范围内的主机 → 建立会话 → 执行命令 → 断连。
 权限由「设置 → 数据与安全 → Agent 集成」签发的令牌决定（授权目录含整棵子树 + 单台主机白名单）：
-令牌只能执行命令，拿不到主机凭证、文件、备份等能力；每条命令都记审计，令牌可过期、可撤销。
+令牌默认只能执行命令，拿不到主机凭证、文件、备份等能力；主机写操作（添加 / 删除 / 恢复）需创建令牌时
+单独开启对应能力位，且只能在授权目录内进行；每条命令都记审计，令牌可过期、可撤销。
 
 ### 获取 ashell-cli
 
@@ -292,11 +293,32 @@ ashell-cli --json exec 12 -- df -h        # 机器可读输出（含 sid / reuse
 ashell-cli sessions                       # 本令牌名下的会话
 ashell-cli disconnect <sid>               # 主动断开会话
 ashell-cli --global-token <令牌> audit -f  # 跟随操作审计日志（仅全局令牌可用）
+ashell-cli add-host --name web-1 --addr 10.0.0.5 --user root --gid 3   # 新增主机（需 host_write）
+ashell-cli delete-host 12 --yes           # 软删除主机（需 host_delete）
+ashell-cli restore-host 12                # 恢复被软删的主机（需 host_delete）
 ```
 
 会话**默认复用**：同一台主机已有会话时直接复用连接（复用前先探活，连接已断自动重建），
 多轮命令不必每次重新 SSH 握手；会话 30 分钟空闲自动回收，每个令牌最多同时 16 条。
 `--fresh` 强制新建会话，`--close` 执行完立即断开（即用即断）。
+
+### 主机写操作（添加 / 删除 / 恢复）
+
+主机库对 Agent 令牌默认只读，两个能力位需在「设置 → Agent 集成」创建令牌时显式开启
+（全局访问令牌不受限），所有写操作都记审计：
+
+- `add-host`（`host_write`）：只建 SSH 主机，`--name` / `--addr` / `--user` 必填，另有 `--port`
+  （默认 22）、`--password`、`--private-key-path`、`--gid`（默认 0 = 根目录）、`--desc`、
+  `--jump-host-id`。Agent 令牌**只能落在授权目录内**（根目录恒不可写）；跳板机也必须在范围内。
+  密码加密存储、接口不回显（`--password` 会进 shell 历史与进程列表，能用私钥路径就用私钥路径）；
+  新主机的 SSH 主机密钥不自动信任，首次 `exec` 返回 409，需在界面里信任。
+- `delete-host <host> --yes`（`host_delete`）：软删除，凭证保留；**不加 `--yes` 只回显目标并以
+  退出码 2 结束**。被其他主机当作跳板机引用时拒绝（400）。
+- `restore-host <id>`（`host_delete`）：恢复软删主机，只接受 id；所属目录已删或跳板机仍是
+  删除态时返回 409。
+- 对应接口：`POST /api/agent/hosts`、`DELETE /api/agent/hosts/{id}`、
+  `POST /api/agent/hosts/{id}/restore`；MCP 工具 `add_host` / `delete_host`（需 `confirm: true`）/
+  `restore_host`。
 
 ### Shell 补全
 

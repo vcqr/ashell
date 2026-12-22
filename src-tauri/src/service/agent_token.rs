@@ -21,8 +21,8 @@ use crate::models::{AgentScopes, AgentToken, AgentTokenCreate, AgentTokenUpdate,
 const TOKEN_PREFIX: &str = "ash_";
 /// 展示用前缀长度（`ash_` + 8 位 hex）
 const DISPLAY_PREFIX_LEN: usize = TOKEN_PREFIX.len() + 8;
-/// 第一版开放的能力位
-const ALLOWED_CAPS: [&str; 1] = ["exec"];
+/// 开放的能力位：`exec` 执行命令；`host_write` / `host_delete` 写主机库
+const ALLOWED_CAPS: [&str; 3] = ["exec", "host_write", "host_delete"];
 
 fn hash_token(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
@@ -297,6 +297,18 @@ pub async fn host_in_scope(
     Ok(allowed.contains(&gid))
 }
 
+/// 目录是否落在令牌授权范围内（新增主机用：主机还不存在，只能按目录判）。
+///
+/// 与 [`host_in_scope`] 的差异：不看单台主机白名单（那是对已存在主机的授权），
+/// 且 `gid = 0`（根目录）恒不在任何子树里 —— 写主机库必须落在授权目录内。
+pub async fn group_in_scope(pool: &DbPool, scopes: &AgentScopes, gid: i64) -> AppResult<bool> {
+    if gid == 0 || scopes.groups.is_empty() {
+        return Ok(false);
+    }
+    let allowed = expand_groups(pool, &scopes.groups).await?;
+    Ok(allowed.contains(&gid))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,11 +345,104 @@ mod tests {
         let s = parse_scopes("{}");
         assert!(s.groups.is_empty() && s.hosts.is_empty());
         assert!(!s.allows_exec());
+        // 写主机库的两个能力位默认都不给
+        assert!(!s.allows_host_write());
+        assert!(!s.allows_host_delete());
         assert!(!s.allow_dangerous);
         assert!(!s.allow_terminal);
 
         let s = parse_scopes("not json");
         assert!(s.groups.is_empty() && s.hosts.is_empty());
+    }
+
+    #[test]
+    fn scopes_parse_host_write_caps() {
+        let s = parse_scopes(r#"{"groups":[1],"caps":["exec","host_write","host_delete"]}"#);
+        assert!(s.allows_exec());
+        assert!(s.allows_host_write());
+        assert!(s.allows_host_delete());
+
+        // 只有 exec 的旧令牌不会因为新增能力位而被动获得写权限
+        let s = parse_scopes(r#"{"groups":[1],"caps":["exec"]}"#);
+        assert!(!s.allows_host_write());
+        assert!(!s.allows_host_delete());
+    }
+
+    /// 能力位白名单：三个开放能力位可签发，未知能力位一律 400
+    #[tokio::test]
+    async fn validate_scopes_accepts_host_caps_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::models::init_pool(&dir.path().join("tokens.db"))
+            .await
+            .unwrap();
+
+        let ok = AgentScopes {
+            caps: vec!["exec".into(), "host_write".into(), "host_delete".into()],
+            ..Default::default()
+        };
+        assert!(validate_scopes(&pool, &ok).await.is_ok());
+
+        let bad = AgentScopes {
+            caps: vec!["host_root".into()],
+            ..Default::default()
+        };
+        assert!(matches!(
+            validate_scopes(&pool, &bad).await.unwrap_err(),
+            AppError::BadRequest(_)
+        ));
+
+        pool.close().await;
+    }
+
+    /// 新增主机的目录范围：授权目录自身 + 子树命中；根目录、范围外目录、
+    /// 已删除目录都不命中；单台主机白名单不参与（主机还不存在）
+    #[tokio::test]
+    async fn group_in_scope_covers_subtree_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = crate::models::init_pool(&dir.path().join("tokens.db"))
+            .await
+            .unwrap();
+
+        // 目录路径约定：根目录 path = '/'，子目录 path = 父 path + 父 id + '/'
+        let prod = sqlx::query("INSERT INTO groups (name, path) VALUES ('prod', '/')")
+            .execute(&pool)
+            .await
+            .unwrap()
+            .last_insert_rowid();
+        let web = sqlx::query("INSERT INTO groups (parent_id, name, path) VALUES (?, 'web', ?)")
+            .bind(prod)
+            .bind(format!("/{prod}/"))
+            .execute(&pool)
+            .await
+            .unwrap()
+            .last_insert_rowid();
+        let dev = sqlx::query("INSERT INTO groups (name, path) VALUES ('dev', '/')")
+            .execute(&pool)
+            .await
+            .unwrap()
+            .last_insert_rowid();
+
+        let scopes = AgentScopes {
+            groups: vec![prod],
+            hosts: vec![dev],
+            caps: vec!["host_write".into()],
+            ..Default::default()
+        };
+        assert!(group_in_scope(&pool, &scopes, prod).await.unwrap());
+        assert!(group_in_scope(&pool, &scopes, web).await.unwrap());
+        assert!(!group_in_scope(&pool, &scopes, dev).await.unwrap());
+        assert!(!group_in_scope(&pool, &scopes, 0).await.unwrap());
+
+        // 授权目录被删后不再贡献授权
+        sqlx::query("UPDATE groups SET is_del = 1 WHERE id = ?")
+            .bind(prod)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(!group_in_scope(&pool, &scopes, prod).await.unwrap());
+        assert!(!group_in_scope(&pool, &scopes, web).await.unwrap());
+
+        pool.close().await;
     }
 
     #[test]

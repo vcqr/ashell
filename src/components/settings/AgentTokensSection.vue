@@ -511,6 +511,7 @@ function scopeText(tok: AgentToken): string {
     const s = JSON.parse(tok.scopes) as {
       groups?: number[]
       hosts?: number[]
+      caps?: string[]
       allow_dangerous?: boolean
       allow_terminal?: boolean
     }
@@ -522,6 +523,10 @@ function scopeText(tok: AgentToken): string {
     ]
     if (s.allow_dangerous) parts.push(t("settings.agentTokens.allowDangerousTag"))
     if (s.allow_terminal) parts.push(t("settings.agentTokens.allowTerminalTag"))
+    // 写主机库的两个能力位默认不给，列出来才能一眼看出令牌能不能改主机
+    const caps = s.caps ?? []
+    if (caps.includes("host_write")) parts.push(t("settings.agentTokens.allowHostWriteTag"))
+    if (caps.includes("host_delete")) parts.push(t("settings.agentTokens.allowHostDeleteTag"))
     return parts.join(" · ")
   } catch {
     return t("common.unknown")

@@ -7,7 +7,7 @@ export interface AgentScopes {
   groups: number[]
   /** 单台主机白名单（gid = 0 的根目录主机只能走这里） */
   hosts: number[]
-  /** 能力位，第一版只有 exec */
+  /** 能力位：exec（执行命令）/ host_write（新增主机）/ host_delete（删除与恢复主机） */
   caps: string[]
   /** 是否放行危险命令检测命中的命令（默认 false = 拦截） */
   allow_dangerous: boolean

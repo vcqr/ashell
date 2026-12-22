@@ -365,7 +365,18 @@ pub fn build_router(state: AppState) -> Router {
     // token 的 api Router 物理隔离——Agent 令牌拿不到 reveal / 备份 / 本地文件 /
     // 微信等能力。
     let agent = Router::new()
-        .route("/api/agent/hosts", get(handlers::agent::hosts))
+        .route(
+            "/api/agent/hosts",
+            get(handlers::agent::hosts).post(handlers::agent::create_host),
+        )
+        .route(
+            "/api/agent/hosts/{id}",
+            axum::routing::delete(handlers::agent::delete_host),
+        )
+        .route(
+            "/api/agent/hosts/{id}/restore",
+            post(handlers::agent::restore_host),
+        )
         .route(
             "/api/agent/sessions",
             get(handlers::agent::list_sessions).post(handlers::agent::create_session),

@@ -11,6 +11,9 @@
 //! ashell-cli disconnect <sid>
 //! ashell-cli terminal-sessions            # 用户在 UI 里打开的终端
 //! ashell-cli terminal-exec <sid> -- uptime
+//! ashell-cli add-host --name web-1 --addr 10.0.0.5 --user root --gid 3
+//! ashell-cli delete-host 12 --yes         # 软删除，可恢复
+//! ashell-cli restore-host 12
 //! ashell-cli mcp                         # stdio MCP 服务端，供 AI Agent 客户端拉起
 //! ```
 //!
@@ -69,6 +72,65 @@ struct Cli {
 enum Command {
     /// 列出令牌授权范围内的主机
     Hosts,
+
+    /// 新增主机（需 host_write 能力位或全局令牌；Agent 令牌只能落在授权目录内）
+    AddHost {
+        /// 主机名称
+        #[arg(long)]
+        name: String,
+
+        /// 地址（域名或 IP）
+        #[arg(long)]
+        addr: String,
+
+        /// 登录用户名
+        #[arg(long, visible_alias = "username")]
+        user: String,
+
+        /// 端口（默认 22）
+        #[arg(
+            long,
+            default_value_t = 22,
+            value_parser = clap::value_parser!(u16).range(1..=65535)
+        )]
+        port: u16,
+
+        /// 登录密码（明文入参，服务端加密存储；会进 shell 历史与进程列表，慎用）
+        #[arg(long)]
+        password: Option<String>,
+
+        /// 私钥文件路径（服务端建连时读取文件内容）
+        #[arg(long)]
+        private_key_path: Option<String>,
+
+        /// 目标目录 id（默认 0 = 根目录，仅全局令牌可写）
+        #[arg(long, default_value_t = 0)]
+        gid: i64,
+
+        /// 备注
+        #[arg(long)]
+        desc: Option<String>,
+
+        /// 跳板机主机 id（必须在令牌范围内）
+        #[arg(long)]
+        jump_host_id: Option<i64>,
+    },
+
+    /// 软删除主机（需 host_delete 能力位或全局令牌；必须加 --yes 才执行）
+    DeleteHost {
+        /// 主机 id 或名称
+        host: String,
+
+        /// 确认删除；不加时只回显目标并以退出码 2 结束
+        #[arg(long)]
+        yes: bool,
+    },
+
+    /// 恢复被软删除的主机（需 host_delete 能力位或全局令牌）
+    RestoreHost {
+        /// 主机 id（软删主机不在列表里，只能按 id 指定）
+        id: i64,
+    },
 
     /// 执行一条命令（默认复用该主机会话并保留，退出码透传远端）
     Exec {
@@ -367,6 +429,106 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             )
             .await?;
             print_hosts(&data, opts.json);
+            Ok(0)
+        }
+        Command::AddHost {
+            name,
+            addr,
+            user,
+            port,
+            password,
+            private_key_path,
+            gid,
+            desc,
+            jump_host_id,
+        } => {
+            let mut body = json!({
+                "name": name,
+                "addr": addr,
+                "username": user,
+                "port": port.to_string(),
+                "gid": gid,
+            });
+            if let Some(obj) = body.as_object_mut() {
+                if let Some(v) = password {
+                    obj.insert("password".into(), json!(v));
+                }
+                if let Some(v) = private_key_path {
+                    obj.insert("private_key_path".into(), json!(v));
+                }
+                if let Some(v) = desc {
+                    obj.insert("desc".into(), json!(v));
+                }
+                if let Some(v) = jump_host_id {
+                    obj.insert("jump_host_id".into(), json!(v));
+                }
+            }
+            let data = call(
+                &client,
+                opts,
+                reqwest::Method::POST,
+                "/api/agent/hosts",
+                Some(body),
+            )
+            .await
+            .context("add host")?;
+            print_host(&data, opts.json);
+            Ok(0)
+        }
+        Command::DeleteHost { host, yes } => {
+            // 先按 id / 名称解析出目标，确认环节要能回显「将要删的是哪一台」
+            let hosts = call(
+                &client,
+                opts,
+                reqwest::Method::GET,
+                "/api/agent/hosts",
+                None,
+            )
+            .await?;
+            let id = resolve_host(&hosts, &host)?;
+            let target = hosts
+                .as_array()
+                .and_then(|list| {
+                    list.iter()
+                        .find(|h| h.get("id").and_then(Value::as_i64) == Some(id))
+                })
+                .cloned()
+                .unwrap_or(Value::Null);
+
+            if !yes {
+                eprintln!("ashell-cli: refusing to delete without --yes; the target is:");
+                print_host(&target, opts.json);
+                return Ok(2);
+            }
+
+            let data = call(
+                &client,
+                opts,
+                reqwest::Method::DELETE,
+                &format!("/api/agent/hosts/{id}"),
+                None,
+            )
+            .await
+            .context("delete host")?;
+            if opts.json {
+                println!("{data}");
+            } else {
+                let name = data.get("name").and_then(Value::as_str).unwrap_or("-");
+                println!("deleted host {id} ({name}); restore with `ashell-cli restore-host {id}`");
+            }
+            Ok(0)
+        }
+        Command::RestoreHost { id } => {
+            let data = call(
+                &client,
+                opts,
+                reqwest::Method::POST,
+                &format!("/api/agent/hosts/{id}/restore"),
+                None,
+            )
+            .await
+            .context("restore host")?;
+            print_host(&data, opts.json);
             Ok(0)
         }
         Command::Sessions => {
@@ -816,15 +978,32 @@ fn print_hosts(data: &Value, as_json: bool) {
         return;
     }
     for h in list {
-        let id = h.get("id").and_then(Value::as_i64).unwrap_or(0);
-        let name = h.get("name").and_then(Value::as_str).unwrap_or("-");
-        let user = h.get("username").and_then(Value::as_str).unwrap_or("-");
-        let addr = h.get("addr").and_then(Value::as_str).unwrap_or("-");
-        let port = h.get("port").and_then(Value::as_str).unwrap_or("22");
-        let proto = h.get("protocol").and_then(Value::as_str).unwrap_or("ssh");
-        let group = h.get("group_name").and_then(Value::as_str).unwrap_or("-");
-        println!("{id:<6} {name:<24} {user}@{addr}:{port}  [{proto}]  {group}");
+        print_host_row(h);
     }
+}
+
+/// 打印单台主机（新增 / 恢复 / 删除确认回显用），列格式同 [`print_hosts`]
+fn print_host(data: &Value, as_json: bool) {
+    if as_json {
+        println!("{data}");
+        return;
+    }
+    if data.is_null() {
+        println!("(no data)");
+        return;
+    }
+    print_host_row(data);
+}
+
+fn print_host_row(h: &Value) {
+    let id = h.get("id").and_then(Value::as_i64).unwrap_or(0);
+    let name = h.get("name").and_then(Value::as_str).unwrap_or("-");
+    let user = h.get("username").and_then(Value::as_str).unwrap_or("-");
+    let addr = h.get("addr").and_then(Value::as_str).unwrap_or("-");
+    let port = h.get("port").and_then(Value::as_str).unwrap_or("22");
+    let proto = h.get("protocol").and_then(Value::as_str).unwrap_or("ssh");
+    let group = h.get("group_name").and_then(Value::as_str).unwrap_or("-");
+    println!("{id:<6} {name:<24} {user}@{addr}:{port}  [{proto}]  {group}");
 }
 
 fn print_terminal_sessions(data: &Value, as_json: bool) {

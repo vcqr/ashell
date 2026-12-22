@@ -265,8 +265,10 @@ docker compose up -d --build
 AShell exposes an interface for AI agents and scripts: list the hosts you are authorized for → open a
 session → run a command → disconnect. Access is governed by tokens issued under
 *Settings → Data & Security → Agent Integration* (authorized folders including their subtrees, plus a
-per-host allowlist). A token can only run commands — never host credentials, files or backups — every
-command is audited, and tokens can expire and be revoked.
+per-host allowlist). A token can only run commands by default — never host credentials, files or
+backups; host write operations (add / delete / restore) must be enabled separately when the token is
+created and are limited to the authorized folders — every command is audited, and tokens can expire
+and be revoked.
 
 ### Getting ashell-cli
 
@@ -295,12 +297,37 @@ ashell-cli --json exec 12 -- df -h        # machine-readable output (sid / reuse
 ashell-cli sessions                       # sessions owned by this token
 ashell-cli disconnect <sid>               # close a session explicitly
 ashell-cli --global-token <token> audit -f  # follow the audit log (global token only)
+ashell-cli add-host --name web-1 --addr 10.0.0.5 --user root --gid 3   # add a host (needs host_write)
+ashell-cli delete-host 12 --yes           # soft-delete a host (needs host_delete)
+ashell-cli restore-host 12                # restore a soft-deleted host (needs host_delete)
 ```
 
 Sessions are **reused by default**: when a live session for the same host exists, the connection is
 reused (probed first, rebuilt if dead), so multi-turn commands don't re-handshake SSH every time.
 Idle sessions are reaped after 30 minutes, and a token holds at most 16 at once.
 `--fresh` forces a new session, `--close` disconnects right after the command (one-shot).
+
+### Host write operations (add / delete / restore)
+
+The host list is read-only for agent tokens by default; both capabilities must be enabled when the
+token is created in "Settings → Agent integration" (the global access token is unrestricted), and
+every write is audited:
+
+- `add-host` (`host_write`): SSH hosts only. `--name` / `--addr` / `--user` are required, plus
+  `--port` (default 22), `--password`, `--private-key-path`, `--gid` (default 0 = root folder),
+  `--desc`, `--jump-host-id`. An agent token may only create hosts **inside its authorized folders**
+  (the root folder is never writable), and the jump host must be in scope too. Passwords are stored
+  encrypted and never returned (`--password` lands in shell history and the process list — prefer a
+  private key path). The new host's SSH key is not trusted automatically: the first `exec` returns
+  409 until the fingerprint is trusted in the UI.
+- `delete-host <host> --yes` (`host_delete`): soft delete, credentials are kept. **Without `--yes`
+  the target is only reported back and the CLI exits with 2.** Deletion is refused (400) while
+  another host uses this one as its jump host.
+- `restore-host <id>` (`host_delete`): restores a soft-deleted host, id only; returns 409 when the
+  host's folder was deleted or its jump host is still deleted.
+- Backing endpoints: `POST /api/agent/hosts`, `DELETE /api/agent/hosts/{id}`,
+  `POST /api/agent/hosts/{id}/restore`; MCP tools `add_host` / `delete_host` (requires
+  `confirm: true`) / `restore_host`.
 
 ### Shell completions
 

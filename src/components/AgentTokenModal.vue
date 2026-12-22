@@ -51,6 +51,8 @@ const form = reactive({
   hostIds: [] as number[],
   allowDangerous: false,
   allowTerminal: false,
+  allowHostWrite: false,
+  allowHostDelete: false,
   /** keep 仅用于编辑：保持原过期时间不变 */
   expiry: "never" as "keep" | "never" | "7" | "30" | "90",
   opPassword: "",
@@ -127,6 +129,8 @@ watch(
     form.hostIds = []
     form.allowDangerous = false
     form.allowTerminal = false
+    form.allowHostWrite = false
+    form.allowHostDelete = false
     form.expiry = props.mode === "edit" ? "keep" : "never"
     form.opPassword = ""
 
@@ -136,6 +140,7 @@ watch(
         const scopes = JSON.parse(props.token.scopes) as {
           groups?: number[]
           hosts?: number[]
+          caps?: string[]
           allow_dangerous?: boolean
           allow_terminal?: boolean
         }
@@ -143,6 +148,10 @@ watch(
         form.hostIds = scopes.hosts ?? []
         form.allowDangerous = scopes.allow_dangerous === true
         form.allowTerminal = scopes.allow_terminal === true
+        // caps 必须回填：保存时整份重写，不回填等于把已开启的能力位清掉
+        const caps = scopes.caps ?? []
+        form.allowHostWrite = caps.includes("host_write")
+        form.allowHostDelete = caps.includes("host_delete")
       } catch {
         // scopes 解析失败：保持空选择，由用户重新勾选
       }
@@ -183,7 +192,11 @@ async function submit() {
   const scopes = {
     groups: form.groupIds,
     hosts: form.hostIds,
-    caps: ["exec"],
+    caps: [
+      "exec",
+      ...(form.allowHostWrite ? ["host_write"] : []),
+      ...(form.allowHostDelete ? ["host_delete"] : []),
+    ],
     allow_dangerous: form.allowDangerous,
     allow_terminal: form.allowTerminal,
   }
@@ -293,6 +306,26 @@ async function submit() {
             style="margin-left: 10px; font-size: calc(12px * var(--ashell-ui-font-scale, 1))"
           >
             {{ t("settings.agentTokens.allowTerminalHint") }}
+          </NText>
+        </NFormItem>
+
+        <NFormItem :label="t('settings.agentTokens.allowHostWrite')">
+          <NSwitch v-model:value="form.allowHostWrite" />
+          <NText
+            depth="3"
+            style="margin-left: 10px; font-size: calc(12px * var(--ashell-ui-font-scale, 1))"
+          >
+            {{ t("settings.agentTokens.allowHostWriteHint") }}
+          </NText>
+        </NFormItem>
+
+        <NFormItem :label="t('settings.agentTokens.allowHostDelete')">
+          <NSwitch v-model:value="form.allowHostDelete" />
+          <NText
+            depth="3"
+            style="margin-left: 10px; font-size: calc(12px * var(--ashell-ui-font-scale, 1))"
+          >
+            {{ t("settings.agentTokens.allowHostDeleteHint") }}
           </NText>
         </NFormItem>
 

@@ -3,7 +3,7 @@ AShell CLI (ashell-cli) v{{VERSION}}
 Agent 授权接口的命令行客户端，同时可作为 MCP（stdio）服务端供 AI Agent 调用。
 权限由传给它的凭据决定：
   - Agent 令牌（「设置 → Agent 集成」签发）：只能访问被显式授权的目录（含子树）
-    与主机，且只能执行命令；
+    与主机，默认只能执行命令；主机写操作（添加 / 删除 / 恢复）需创建令牌时单独开启；
   - 全局访问令牌（「设置 → Agent 集成 → 全局令牌」查看）：不限主机范围，还能复用
     界面上已打开的终端（含本地终端）。
 所有命令都会记审计。
@@ -15,6 +15,10 @@ Agent 授权接口的命令行客户端，同时可作为 MCP（stdio）服务�
   ashell-cli disconnect <sid>               断开会话
   ashell-cli terminal-sessions              列出可复用的已激活终端会话
   ashell-cli terminal-exec <sid> -- <cmd>   往已激活的终端会话注入命令
+  ashell-cli add-host --name N --addr A --user U [--gid G]
+                                             新增 SSH 主机（需 host_write 能力位或全局令牌）
+  ashell-cli delete-host <host> --yes        软删除主机（需 host_delete；不加 --yes 只回显目标）
+  ashell-cli restore-host <id>               恢复被软删的主机（需 host_delete；只接受 id）
   ashell-cli mcp                            以 stdio 方式启动 MCP 服务端
   ashell-cli completions <shell>            输出 shell 补全脚本（bash/zsh/fish/powershell/elvish）
   ashell-cli serve [--host H] [--port P]    以 headless 方式启动本机服务（也可 --bind ADDR；无需桌面端，勿与桌面端同时运行）
@@ -43,6 +47,16 @@ Agent 授权接口的命令行客户端，同时可作为 MCP（stdio）服务�
     CLI 退出码为 0 并在 stderr 提示，请以输出内容判断结果。
   - Agent 令牌只看得到授权范围内主机的终端；本地终端与范围外终端不可见（404）。
 
+主机写操作
+  add-host / delete-host / restore-host 默认对 Agent 令牌关闭，需在「设置 → Agent 集成」
+  创建令牌时开启「允许添加主机」（host_write）/「允许删除主机」（host_delete）；
+  全局访问令牌不受限。Agent 令牌只能在授权目录内操作（根目录不可写，范围外返回 403）。
+  - add-host 只建 SSH 主机：--name / --addr / --user 必填，另有 --port（默认 22）、
+    --password、--private-key-path、--gid（默认 0）、--desc、--jump-host-id。
+    密码加密存储且接口不回显；--password 会进 shell 历史与进程列表。新主机密钥不自动信任。
+  - delete-host 是软删除（凭证保留），必须加 --yes；被其他主机当作跳板机引用时拒绝（400）。
+  - restore-host 只接受 id；所属目录已删或跳板机仍是删除态时返回 409。
+
 选项
   --server <URL>        服务地址（默认 ASHELL_SERVER，再默认 http://127.0.0.1:8090）
   --token <TOKEN>       Agent 令牌（环境变量 ASHELL_TOKEN）
@@ -69,8 +83,9 @@ MCP 客户端配置示例
   以全局访问令牌运行时把 ASHELL_TOKEN 换成 ASHELL_GLOBAL_TOKEN。
 
 工具：list_hosts / connect / exec / disconnect / list_sessions /
-      list_terminal_sessions / terminal_exec。
+      list_terminal_sessions / terminal_exec / add_host / delete_host / restore_host。
 connect 同样默认复用该主机已有会话（探活后复用），传 fresh=true 强制新建。
+delete_host 需 confirm=true 才会真正删除（语义同 CLI 的 --yes）。
 前提：目标主机的 SSH 主机密钥需已在 AShell 界面里信任（Agent 侧不会自动信任）。
 
 注意

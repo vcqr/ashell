@@ -105,6 +105,54 @@ pub struct TerminalExec {
     allow_dangerous: Option<bool>,
 }
 
+#[mcp_tool(
+    name = "add_host",
+    description = "Register a new SSH host in AShell. Requires the host_write capability (or the global access token); an agent token may only create hosts inside the folders it is authorized for (the root folder is never writable by an agent token). The password is stored encrypted by AShell and is never returned — never echo it back to the user. Only SSH hosts can be created. The new host's SSH host key is NOT trusted automatically: the user must trust the fingerprint in AShell before the first connect."
+)]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct AddHost {
+    /// Display name of the host.
+    name: String,
+    /// Hostname or IP address.
+    addr: String,
+    /// Login user name.
+    username: String,
+    /// SSH port. Default: 22.
+    port: Option<u32>,
+    /// Login password, stored encrypted by AShell. Omit for key-based or password-prompt logins.
+    password: Option<String>,
+    /// Path of a private key file on the machine running AShell (read at connect time).
+    private_key_path: Option<String>,
+    /// Target folder id. Default 0 (root) — only the global access token may write there.
+    gid: Option<i64>,
+    /// Free-form note.
+    desc: Option<String>,
+    /// Id of an existing SSH host to use as a jump host. It must be inside the token's scope.
+    jump_host_id: Option<i64>,
+}
+
+#[mcp_tool(
+    name = "delete_host",
+    description = "Soft-delete a host from AShell (credentials are kept, so the user can restore it). Requires the host_delete capability (or the global access token) and the host must be inside the token's scope. Deletion is refused while another host uses this one as its jump host. Pass confirm=true ONLY after the user has explicitly approved deleting this specific host in the conversation; with confirm=false nothing is deleted and the target is only reported back."
+)]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct DeleteHost {
+    /// Host id (number) or exact host name.
+    host: String,
+    /// Must be true to actually delete. Set it only after the user explicitly approves this deletion.
+    confirm: bool,
+}
+
+#[mcp_tool(
+    name = "restore_host",
+    description = "Restore a host that was soft-deleted (the inverse of delete_host). Requires the host_delete capability (or the global access token) and the host must be inside the token's scope. Takes the host id only: deleted hosts are not listed by list_hosts. Restoring fails when the host's folder was deleted or when its jump host is still deleted."
+)]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct RestoreHost {
+    /// Id of the soft-deleted host.
+    id: i64,
+}
+
 tool_box!(
     AgentTools,
     [
@@ -114,7 +162,10 @@ tool_box!(
         Disconnect,
         ListSessions,
         ListTerminalSessions,
-        TerminalExec
+        TerminalExec,
+        AddHost,
+        DeleteHost,
+        RestoreHost
     ]
 );
 
@@ -356,6 +407,111 @@ impl AgentHandler {
             Err(e) => err_text(format!("{e:#}")),
         }
     }
+
+    async fn add_host(&self, t: &AddHost) -> CallToolResult {
+        let mut body = json!({
+            "name": t.name,
+            "addr": t.addr,
+            "username": t.username,
+        });
+        if let Some(obj) = body.as_object_mut() {
+            if let Some(v) = t.port {
+                obj.insert("port".into(), json!(v.to_string()));
+            }
+            if let Some(v) = &t.password {
+                obj.insert("password".into(), json!(v));
+            }
+            if let Some(v) = &t.private_key_path {
+                obj.insert("private_key_path".into(), json!(v));
+            }
+            if let Some(v) = t.gid {
+                obj.insert("gid".into(), json!(v));
+            }
+            if let Some(v) = &t.desc {
+                obj.insert("desc".into(), json!(v));
+            }
+            if let Some(v) = t.jump_host_id {
+                obj.insert("jump_host_id".into(), json!(v));
+            }
+        }
+
+        match call(
+            &self.client,
+            &self.opts,
+            reqwest::Method::POST,
+            "/api/agent/hosts",
+            Some(body),
+        )
+        .await
+        {
+            // 只回主机脱敏信息：密码由服务端加密存储，不会出现在结果里
+            Ok(v) => ok_text(pretty(&v)),
+            Err(e) => err_text(format!("{e:#}")),
+        }
+    }
+
+    async fn delete_host(&self, host: &str, confirm: bool) -> CallToolResult {
+        let hosts = match call(
+            &self.client,
+            &self.opts,
+            reqwest::Method::GET,
+            "/api/agent/hosts",
+            None,
+        )
+        .await
+        {
+            Ok(v) => v,
+            Err(e) => return err_text(format!("{e:#}")),
+        };
+        let id = match resolve_host(&hosts, host) {
+            Ok(id) => id,
+            Err(e) => return err_text(format!("{e:#}")),
+        };
+        let target = hosts
+            .as_array()
+            .and_then(|list| {
+                list.iter()
+                    .find(|h| h.get("id").and_then(Value::as_i64) == Some(id))
+            })
+            .cloned()
+            .unwrap_or(Value::Null);
+
+        if !confirm {
+            return err_text(format!(
+                "not deleted: confirm=true is required. Ask the user to approve deleting this \
+                 host, then call delete_host again with confirm=true.\n{}",
+                pretty(&target)
+            ));
+        }
+
+        match call(
+            &self.client,
+            &self.opts,
+            reqwest::Method::DELETE,
+            &format!("/api/agent/hosts/{id}"),
+            None,
+        )
+        .await
+        {
+            Ok(v) => ok_text(pretty(&v)),
+            Err(e) => err_text(format!("{e:#}")),
+        }
+    }
+
+    async fn restore_host(&self, id: i64) -> CallToolResult {
+        match call(
+            &self.client,
+            &self.opts,
+            reqwest::Method::POST,
+            &format!("/api/agent/hosts/{id}/restore"),
+            None,
+        )
+        .await
+        {
+            Ok(v) => ok_text(pretty(&v)),
+            Err(e) => err_text(format!("{e:#}")),
+        }
+    }
 }
 
 #[async_trait]
@@ -398,6 +554,9 @@ impl ServerHandler for AgentHandler {
                 self.terminal_exec(&t.sid, &t.cmd, t.wait_ms, t.allow_dangerous)
                     .await
             }
+            AgentTools::AddHost(t) => self.add_host(&t).await,
+            AgentTools::DeleteHost(t) => self.delete_host(&t.host, t.confirm).await,
+            AgentTools::RestoreHost(t) => self.restore_host(t.id).await,
         };
 
         Ok(result.into())
@@ -446,7 +605,14 @@ pub async fn serve(opts: Opts) -> anyhow::Result<()> {
              the token explicitly allows them (with the global access token, per call via \
              allow_dangerous=true), and every command is audited. When a command is blocked, \
              explain the reason and the risk to the user and ask for approval; only pass \
-             allow_dangerous=true after the user explicitly agrees."
+             allow_dangerous=true after the user explicitly agrees. Host management is \
+             separate and opt-in: add_host needs the host_write capability, delete_host and \
+             restore_host need host_delete, and an agent token may only touch hosts inside the \
+             folders it is authorized for (the root folder is never writable by an agent \
+             token). Deletion is a soft delete — the host disappears from list_hosts but its \
+             credentials are kept and restore_host(id) brings it back — so call delete_host \
+             with confirm=true only after the user explicitly approves deleting that specific \
+             host, and never echo a password you passed to add_host back to the user."
                 .into(),
         ),
         meta: None,
@@ -468,4 +634,104 @@ pub async fn serve(opts: Opts) -> anyhow::Result<()> {
         .await
         .map_err(|e| anyhow::anyhow!("mcp server: {e}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 构造 tools/call 入参。2026-07-28 无状态协议要求每个请求在 `_meta` 里声明
+    /// 协议版本与客户端能力，缺了会被 SDK 当成自定义请求；这里按需补上，
+    /// 旧协议版本（不要求 `_meta`）保持原样
+    fn call_params(name: &str, arguments: Value) -> CallToolRequestParams {
+        let mut v = json!({ "name": name, "arguments": arguments });
+        if serde_json::from_value::<CallToolRequestParams>(v.clone()).is_err() {
+            v["_meta"] = json!({
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+            });
+        }
+        serde_json::from_value(v).expect("valid tools/call params")
+    }
+
+    fn tool_json(name: &str) -> Value {
+        let tool = AgentTools::tools()
+            .into_iter()
+            .find(|t| t.name == name)
+            .unwrap_or_else(|| panic!("tool {name} is not registered"));
+        serde_json::to_value(tool).expect("serializable tool")
+    }
+
+    fn required_fields(name: &str) -> Vec<String> {
+        tool_json(name)["inputSchema"]["required"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// 主机写操作的三个工具必须注册，且必填项与 CLI 子命令口径一致
+    #[test]
+    fn host_write_tools_are_registered() {
+        for name in ["add_host", "delete_host", "restore_host"] {
+            tool_json(name);
+        }
+
+        let add = required_fields("add_host");
+        for field in ["name", "addr", "username"] {
+            assert!(add.iter().any(|f| f == field), "add_host requires {field}");
+        }
+        // 密码等敏感项只能是可选参数
+        assert!(!add.iter().any(|f| f == "password"));
+
+        // 删除必须显式确认，避免模型误删
+        let del = required_fields("delete_host");
+        assert!(del.iter().any(|f| f == "host"));
+        assert!(del.iter().any(|f| f == "confirm"));
+
+        assert!(required_fields("restore_host").iter().any(|f| f == "id"));
+    }
+
+    /// tools/call 的参数能落到工具结构上（字段名与 JSON Schema 一致）
+    #[test]
+    fn host_write_tool_arguments_deserialize() {
+        match AgentTools::try_from(call_params(
+            "add_host",
+            json!({ "name": "web-1", "addr": "10.0.0.5", "username": "root", "port": 2222 }),
+        ))
+        .expect("add_host params")
+        {
+            AgentTools::AddHost(t) => {
+                assert_eq!(t.name, "web-1");
+                assert_eq!(t.addr, "10.0.0.5");
+                assert_eq!(t.username, "root");
+                assert_eq!(t.port, Some(2222));
+                assert!(t.password.is_none());
+            }
+            _ => panic!("expected add_host"),
+        }
+
+        match AgentTools::try_from(call_params(
+            "delete_host",
+            json!({ "host": "web-1", "confirm": false }),
+        ))
+        .expect("delete_host params")
+        {
+            AgentTools::DeleteHost(t) => {
+                assert_eq!(t.host, "web-1");
+                assert!(!t.confirm);
+            }
+            _ => panic!("expected delete_host"),
+        }
+
+        match AgentTools::try_from(call_params("restore_host", json!({ "id": 7 })))
+            .expect("restore_host params")
+        {
+            AgentTools::RestoreHost(t) => assert_eq!(t.id, 7),
+            _ => panic!("expected restore_host"),
+        }
+    }
 }

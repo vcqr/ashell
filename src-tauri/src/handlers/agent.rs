@@ -2,6 +2,7 @@
 //!
 //! 与管理员接口完全隔离：只认 Agent 令牌或全局访问令牌（见 `middleware::agent_auth`），
 //! 只暴露「列主机 / 建连 / 执行命令 / 断连 / 复用已激活的终端会话」，
+//! 以及需能力位的主机写操作（`host_write` 新增、`host_delete` 删除 / 恢复），
 //! 拿不到凭证、备份、本地文件等能力。
 //!
 //! 两条执行路径：
@@ -22,6 +23,7 @@ use crate::errors::{AppError, AppResult};
 use crate::handlers::terminal::{self, send_to_terminal};
 use crate::handlers::ApiResponse;
 use crate::middleware::agent_auth::AgentPrincipal;
+use crate::models::HostCreate;
 use crate::service::{self, agent as agent_svc, agent_token, ssh as ssh_svc, AppState};
 
 /// 默认执行超时（毫秒）
@@ -70,6 +72,361 @@ pub async fn hosts(
         });
     }
     Ok(ApiResponse::ok(out))
+}
+
+// ── 主机写操作（host_write / host_delete 能力位）──
+
+/// 新增主机入参：只开放 SSH 常用字段，协议固定 ssh。
+///
+/// 凭证只进不出：`password` 明文入参、服务端加密落库，**响应与审计都不回显**。
+#[derive(Debug, Deserialize)]
+pub struct CreateHostReq {
+    pub name: String,
+    pub addr: String,
+    pub username: String,
+    /// 缺省 22
+    pub port: Option<String>,
+    pub password: Option<String>,
+    /// 私钥文件路径（建连时由服务端读取文件内容）
+    pub private_key_path: Option<String>,
+    /// 目标目录 id；Agent 令牌必须落在授权目录子树内（缺省 / 0 = 根目录，仅全局令牌可写）
+    pub gid: Option<i64>,
+    pub desc: Option<String>,
+    pub jump_host_id: Option<i64>,
+}
+
+/// `POST /api/agent/hosts` — 新增主机
+///
+/// Agent 令牌需 `host_write` 能力位，且只能落在授权目录子树内（`gid = 0` 的根目录
+/// 不属于任何子树，恒不可写）；跳板机同样必须在范围内，否则会间接用到范围外的凭证。
+/// 全局访问令牌范围全开。主机密钥**不自动信任**：建连仍需先在 UI 里信任指纹。
+pub async fn create_host(
+    State(state): State<AppState>,
+    Extension(principal): Extension<AgentPrincipal>,
+    Json(req): Json<CreateHostReq>,
+) -> AppResult<Json<ApiResponse<AgentHost>>> {
+    if let Err(e) = require_host_write(&principal) {
+        audit(
+            &state,
+            &principal,
+            None,
+            None,
+            String::new(),
+            None,
+            "denied",
+            Some("host_write capability required"),
+        )
+        .await;
+        return Err(e);
+    }
+
+    let gid = req.gid.unwrap_or(0);
+    if !principal.is_global
+        && !agent_token::group_in_scope(&state.db, &principal.scopes, gid).await?
+    {
+        audit(
+            &state,
+            &principal,
+            None,
+            None,
+            String::new(),
+            None,
+            "denied",
+            Some(format!("folder {gid} out of scope")),
+        )
+        .await;
+        return Err(AppError::Forbidden(format!(
+            "folder {gid} is not in this token's scope; pass the id of a folder inside the \
+             token's authorized folders (the root folder 0 is never writable by an agent token)"
+        )));
+    }
+
+    if let Some(jump_id) = req.jump_host_id {
+        let jump = service::host::get_by_id(&state.db, jump_id).await?;
+        if !principal.is_global
+            && !agent_token::host_in_scope(&state.db, &principal.scopes, jump.id, jump.gid).await?
+        {
+            audit(
+                &state,
+                &principal,
+                None,
+                None,
+                String::new(),
+                None,
+                "denied",
+                Some(format!("jump host {jump_id} out of scope")),
+            )
+            .await;
+            return Err(AppError::Forbidden(format!(
+                "jump host {jump_id} is not in this token's scope"
+            )));
+        }
+    }
+
+    let port = normalize_port(req.port.as_deref())?;
+    let input = HostCreate {
+        gid,
+        name: req.name,
+        icon: None,
+        color: None,
+        addr: req.addr,
+        port,
+        username: req.username,
+        password: req.password,
+        desc: req.desc,
+        private_key: None,
+        private_key_path: req.private_key_path,
+        key_passphrase: None,
+        protocol: Some("ssh".to_string()),
+        baud_rate: None,
+        data_bits: None,
+        stop_bits: None,
+        parity: None,
+        flow_control: None,
+        keepalive_interval: None,
+        inactivity_timeout: None,
+        idle_send_interval: None,
+        jump_host_id: req.jump_host_id,
+        connect_command: None,
+        tmux_enabled: false,
+        tmux_session: None,
+        bastion: false,
+    };
+
+    let created = match service::host::create(&state.db, &state.config.crypto_key, input).await {
+        Ok(h) => h,
+        Err(e) => {
+            audit(
+                &state,
+                &principal,
+                None,
+                None,
+                String::new(),
+                None,
+                "error",
+                Some(e.to_string()),
+            )
+            .await;
+            return Err(e);
+        }
+    };
+
+    audit(
+        &state,
+        &principal,
+        Some(&created),
+        None,
+        String::new(),
+        None,
+        "ok",
+        Some("host created"),
+    )
+    .await;
+    Ok(ApiResponse::ok(to_agent_host(&state, created).await?))
+}
+
+/// `DELETE /api/agent/hosts/{id}` — 软删除主机（`is_del = 1`，凭证原样保留）
+///
+/// Agent 令牌需 `host_delete` 能力位，且主机必须在授权范围内。被其他主机当作跳板机
+/// 引用时拒绝（400）——先解除引用再删。删除后本令牌在该主机上的会话立即断开；
+/// 其他令牌的会话下次执行时因主机记录消失而 404。
+pub async fn delete_host(
+    State(state): State<AppState>,
+    Extension(principal): Extension<AgentPrincipal>,
+    Path(id): Path<i64>,
+) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
+    if let Err(e) = require_host_delete(&principal) {
+        audit(
+            &state,
+            &principal,
+            None,
+            None,
+            String::new(),
+            None,
+            "denied",
+            Some("host_delete capability required"),
+        )
+        .await;
+        return Err(e);
+    }
+
+    // 软删态主机对删除返回 404（幂等：删过的不再重复处理）
+    let host = service::host::get_by_id(&state.db, id).await?;
+    if !principal.is_global
+        && !agent_token::host_in_scope(&state.db, &principal.scopes, host.id, host.gid).await?
+    {
+        audit(
+            &state,
+            &principal,
+            Some(&host),
+            None,
+            String::new(),
+            None,
+            "denied",
+            Some("host out of scope"),
+        )
+        .await;
+        return Err(AppError::Forbidden(format!(
+            "host {id} is not in this token's scope"
+        )));
+    }
+
+    if let Err(e) = service::host::delete(&state.db, id).await {
+        audit(
+            &state,
+            &principal,
+            Some(&host),
+            None,
+            String::new(),
+            None,
+            "error",
+            Some(e.to_string()),
+        )
+        .await;
+        return Err(e);
+    }
+
+    // 主机已不可见：把本令牌在它上面开着的会话一并收掉，不留悬空连接
+    for (sid, _) in agent_svc::list_for_token(principal.token_id)
+        .await
+        .into_iter()
+        .filter(|(_, s)| s.host_id == id)
+    {
+        agent_svc::drop_session(&state.db, &sid, principal.token_id, "host deleted").await;
+    }
+
+    audit(
+        &state,
+        &principal,
+        Some(&host),
+        None,
+        String::new(),
+        None,
+        "ok",
+        Some("host deleted"),
+    )
+    .await;
+    Ok(ApiResponse::ok(serde_json::json!({
+        "id": host.id,
+        "name": host.name,
+        "deleted": true,
+    })))
+}
+
+/// `POST /api/agent/hosts/{id}/restore` — 恢复软删主机（删除的逆操作，同属 `host_delete`）
+///
+/// 范围判定按被删主机的 `gid` 走（软删只翻转 `is_del`，目录归属不变）。父目录已删
+/// （孤儿）或跳板机目标仍是删除态时无法恢复，返回 409 并带原因。
+pub async fn restore_host(
+    State(state): State<AppState>,
+    Extension(principal): Extension<AgentPrincipal>,
+    Path(id): Path<i64>,
+) -> AppResult<Json<ApiResponse<AgentHost>>> {
+    if let Err(e) = require_host_delete(&principal) {
+        audit(
+            &state,
+            &principal,
+            None,
+            None,
+            String::new(),
+            None,
+            "denied",
+            Some("host_delete capability required"),
+        )
+        .await;
+        return Err(e);
+    }
+
+    let host = service::host::get_including_deleted(&state.db, id).await?;
+    if host.is_del == 0 {
+        return Err(AppError::BadRequest(format!("host {id} is not deleted")));
+    }
+    if !principal.is_global
+        && !agent_token::host_in_scope(&state.db, &principal.scopes, host.id, host.gid).await?
+    {
+        audit(
+            &state,
+            &principal,
+            Some(&host),
+            None,
+            String::new(),
+            None,
+            "denied",
+            Some("host out of scope"),
+        )
+        .await;
+        return Err(AppError::Forbidden(format!(
+            "host {id} is not in this token's scope"
+        )));
+    }
+
+    let r = service::host::restore_many(&state.db, &[id]).await?;
+    if r.restored == 0 {
+        let reason = r
+            .skipped
+            .first()
+            .map(|s| s.reason.clone())
+            .unwrap_or_else(|| "not deleted".to_string());
+        audit(
+            &state,
+            &principal,
+            Some(&host),
+            None,
+            String::new(),
+            None,
+            "error",
+            Some(format!("restore skipped: {reason}")),
+        )
+        .await;
+        return Err(AppError::Conflict(format!(
+            "host {id} cannot be restored: {reason}"
+        )));
+    }
+
+    audit(
+        &state,
+        &principal,
+        Some(&host),
+        None,
+        String::new(),
+        None,
+        "ok",
+        Some("host restored"),
+    )
+    .await;
+    let restored = service::host::get_by_id(&state.db, id).await?;
+    Ok(ApiResponse::ok(to_agent_host(&state, restored).await?))
+}
+
+/// 端口归一化：缺省 22；必须是 1-65535 的整数（Agent 侧输入不可信，与前端表单同口径）
+fn normalize_port(port: Option<&str>) -> AppResult<String> {
+    let p = port
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("22");
+    match p.parse::<u16>() {
+        Ok(v) if v > 0 => Ok(v.to_string()),
+        _ => Err(AppError::BadRequest(format!("invalid port: {p}"))),
+    }
+}
+
+/// `Host` → 脱敏的 [`AgentHost`]（带目录名）；凭证字段一律不带
+async fn to_agent_host(state: &AppState, h: crate::models::Host) -> AppResult<AgentHost> {
+    let group_name = service::host::list_with_group(&state.db, Some(h.gid))
+        .await?
+        .into_iter()
+        .find(|x| x.id == h.id)
+        .and_then(|x| x.group_name);
+    Ok(AgentHost {
+        id: h.id,
+        name: h.name,
+        addr: h.addr,
+        port: h.port,
+        protocol: h.protocol,
+        username: h.username,
+        gid: h.gid,
+        group_name,
+    })
 }
 
 // ── 会话 ──
@@ -679,6 +1036,32 @@ fn require_exec(principal: &AgentPrincipal) -> AppResult<()> {
     } else {
         Err(AppError::Forbidden(
             "this token does not grant the exec capability".into(),
+        ))
+    }
+}
+
+/// 新增主机门禁：全局令牌范围全开；Agent 令牌看 `host_write` 能力位
+fn require_host_write(principal: &AgentPrincipal) -> AppResult<()> {
+    if principal.is_global || principal.scopes.allows_host_write() {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden(
+            "this token does not grant the host_write capability; the user needs to enable \
+             「允许添加主机」 on the token in AShell settings"
+                .into(),
+        ))
+    }
+}
+
+/// 删除 / 恢复主机门禁：全局令牌范围全开；Agent 令牌看 `host_delete` 能力位
+fn require_host_delete(principal: &AgentPrincipal) -> AppResult<()> {
+    if principal.is_global || principal.scopes.allows_host_delete() {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden(
+            "this token does not grant the host_delete capability; the user needs to enable \
+             「允许删除主机」 on the token in AShell settings"
+                .into(),
         ))
     }
 }
