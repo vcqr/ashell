@@ -23,7 +23,7 @@ use crate::errors::{AppError, AppResult};
 use crate::handlers::terminal::{self, send_to_terminal};
 use crate::handlers::ApiResponse;
 use crate::middleware::agent_auth::AgentPrincipal;
-use crate::models::HostCreate;
+use crate::models::{AgentScopes, Host, HostCreate, HostUpdate};
 use crate::service::{self, agent as agent_svc, agent_token, ssh as ssh_svc, AppState};
 
 /// 默认执行超时（毫秒）
@@ -72,6 +72,94 @@ pub async fn hosts(
         });
     }
     Ok(ApiResponse::ok(out))
+}
+
+// ── 目录列表 / 令牌自省（只读自身范围，不需要能力位）──
+
+/// 授权范围内的目录（不给 `path`：那是祖先链 id，会泄露范围外的目录结构）
+#[derive(Debug, Serialize)]
+pub struct AgentGroup {
+    pub id: i64,
+    pub parent_id: i64,
+    pub name: String,
+    pub level: i64,
+}
+
+/// `GET /api/agent/groups` — 列出令牌授权范围内的目录
+///
+/// `add-host --gid` / `update-host --gid` 需要目录 id，而主机列表里只有目录名、
+/// 空目录完全看不见——这里是 agent 拿 gid 的唯一途径。全局令牌返回全部目录。
+pub async fn groups(
+    State(state): State<AppState>,
+    Extension(principal): Extension<AgentPrincipal>,
+) -> AppResult<Json<ApiResponse<Vec<AgentGroup>>>> {
+    let all = service::group::list_all(&state.db).await?;
+    // Agent 令牌：授权目录自身 + 整棵子树（一次取全集，不逐个判范围）
+    let allowed = if principal.is_global {
+        None
+    } else {
+        Some(agent_token::authorized_group_ids(&state.db, &principal.scopes).await?)
+    };
+    let out = all
+        .into_iter()
+        .filter(|g| allowed.as_ref().is_none_or(|ids| ids.contains(&g.id)))
+        .map(|g| AgentGroup {
+            id: g.id,
+            parent_id: g.parent_id,
+            name: g.name,
+            level: g.level,
+        })
+        .collect();
+    Ok(ApiResponse::ok(out))
+}
+
+/// 令牌自省结果。**不含 `token_hash`，也不透原始 scopes 字符串**（解析成结构化范围）
+#[derive(Debug, Serialize)]
+pub struct WhoamiResp {
+    /// true = 全局访问令牌：范围全开，没有 `agent_tokens` 行
+    pub global: bool,
+    pub token_id: Option<i64>,
+    pub name: String,
+    /// 令牌前缀（`ash_` + 8 位 hex），仅 Agent 令牌有
+    pub prefix: Option<String>,
+    /// 结构化授权范围；全局令牌为 null（不合成一份假的 caps）
+    pub scopes: Option<AgentScopes>,
+    pub expires_at: Option<String>,
+    pub created_at: Option<String>,
+    pub last_used_at: Option<String>,
+}
+
+/// `GET /api/agent/whoami` — 当前凭据是谁、能做什么
+///
+/// 让 agent 在被 403 挡住时能自己看清范围与能力位，而不是靠错误文案反推。
+pub async fn whoami(
+    State(state): State<AppState>,
+    Extension(principal): Extension<AgentPrincipal>,
+) -> AppResult<Json<ApiResponse<WhoamiResp>>> {
+    if principal.is_global {
+        return Ok(ApiResponse::ok(WhoamiResp {
+            global: true,
+            token_id: None,
+            name: principal.token_name.clone(),
+            prefix: None,
+            scopes: None,
+            expires_at: None,
+            created_at: None,
+            last_used_at: None,
+        }));
+    }
+
+    let token = agent_token::get(&state.db, principal.token_id).await?;
+    Ok(ApiResponse::ok(WhoamiResp {
+        global: false,
+        token_id: Some(token.id),
+        name: token.name,
+        prefix: Some(token.prefix),
+        scopes: Some(agent_token::parse_scopes(&token.scopes)),
+        expires_at: token.expires_at,
+        created_at: token.created_at,
+        last_used_at: token.last_used_at,
+    }))
 }
 
 // ── 主机写操作（host_write / host_delete 能力位）──
@@ -396,6 +484,266 @@ pub async fn restore_host(
     .await;
     let restored = service::host::get_by_id(&state.db, id).await?;
     Ok(ApiResponse::ok(to_agent_host(&state, restored).await?))
+}
+
+/// 更新主机入参：**未传即不变**（与 UI 编辑表单「总是发送当前值」的口径相反）。
+///
+/// 凭证只进不出：`password` 明文入参、服务端加密落库，响应与审计都不回显。
+#[derive(Debug, Default, Deserialize)]
+pub struct UpdateHostReq {
+    pub name: Option<String>,
+    pub addr: Option<String>,
+    pub username: Option<String>,
+    pub port: Option<String>,
+    pub password: Option<String>,
+    /// 显式清除密码（与 `password` 互斥）
+    #[serde(default)]
+    pub clear_password: bool,
+    pub private_key_path: Option<String>,
+    pub gid: Option<i64>,
+    pub desc: Option<String>,
+    pub jump_host_id: Option<i64>,
+    /// 显式清除跳板机（与 `jump_host_id` 互斥）
+    #[serde(default)]
+    pub clear_jump_host: bool,
+}
+
+/// `PUT /api/agent/hosts/{id}` — 修改主机（需 `host_write` 能力位）
+///
+/// 范围纪律与新增一致：原主机必须在范围内；改目录时新目录必须 `group_in_scope`；
+/// 设跳板机时跳板机必须在范围内。**只允许 ssh 主机**——非 ssh 主机的串口 / Telnet
+/// 参数不在本接口暴露，强行更新容易误清。
+pub async fn update_host(
+    State(state): State<AppState>,
+    Extension(principal): Extension<AgentPrincipal>,
+    Path(id): Path<i64>,
+    Json(req): Json<UpdateHostReq>,
+) -> AppResult<Json<ApiResponse<AgentHost>>> {
+    if let Err(e) = require_host_write(&principal) {
+        audit(
+            &state,
+            &principal,
+            None,
+            None,
+            String::new(),
+            None,
+            "denied",
+            Some("host_write capability required"),
+        )
+        .await;
+        return Err(e);
+    }
+    if req.password.is_some() && req.clear_password {
+        return Err(AppError::BadRequest(
+            "password and clear_password are mutually exclusive".into(),
+        ));
+    }
+    if req.jump_host_id.is_some() && req.clear_jump_host {
+        return Err(AppError::BadRequest(
+            "jump_host_id and clear_jump_host are mutually exclusive".into(),
+        ));
+    }
+
+    let host = service::host::get_by_id(&state.db, id).await?;
+    if !principal.is_global
+        && !agent_token::host_in_scope(&state.db, &principal.scopes, host.id, host.gid).await?
+    {
+        audit(
+            &state,
+            &principal,
+            Some(&host),
+            None,
+            String::new(),
+            None,
+            "denied",
+            Some("host out of scope"),
+        )
+        .await;
+        return Err(AppError::Forbidden(format!(
+            "host {id} is not in this token's scope"
+        )));
+    }
+    if host.protocol != "ssh" {
+        return Err(AppError::BadRequest(format!(
+            "host {id} uses protocol {}; only ssh hosts can be updated through the agent API",
+            host.protocol
+        )));
+    }
+
+    // 换目录：新目录必须落在授权目录子树内（根目录对 Agent 令牌恒不可写）
+    if let Some(gid) = req.gid {
+        if gid != host.gid
+            && !principal.is_global
+            && !agent_token::group_in_scope(&state.db, &principal.scopes, gid).await?
+        {
+            audit(
+                &state,
+                &principal,
+                Some(&host),
+                None,
+                String::new(),
+                None,
+                "denied",
+                Some(format!("folder {gid} out of scope")),
+            )
+            .await;
+            return Err(AppError::Forbidden(format!(
+                "folder {gid} is not in this token's scope"
+            )));
+        }
+    }
+
+    if let Some(jump_id) = req.jump_host_id {
+        let jump = service::host::get_by_id(&state.db, jump_id).await?;
+        if !principal.is_global
+            && !agent_token::host_in_scope(&state.db, &principal.scopes, jump.id, jump.gid).await?
+        {
+            audit(
+                &state,
+                &principal,
+                Some(&host),
+                None,
+                String::new(),
+                None,
+                "denied",
+                Some(format!("jump host {jump_id} out of scope")),
+            )
+            .await;
+            return Err(AppError::Forbidden(format!(
+                "jump host {jump_id} is not in this token's scope"
+            )));
+        }
+    }
+
+    let changed = changed_field_names(&req);
+    let input = build_host_update(&host, req)?;
+    let updated = match service::host::update(&state.db, &state.config.crypto_key, id, input).await
+    {
+        Ok(h) => h,
+        Err(e) => {
+            audit(
+                &state,
+                &principal,
+                Some(&host),
+                None,
+                String::new(),
+                None,
+                "error",
+                Some(e.to_string()),
+            )
+            .await;
+            return Err(e);
+        }
+    };
+
+    audit(
+        &state,
+        &principal,
+        Some(&updated),
+        None,
+        String::new(),
+        None,
+        "ok",
+        Some(format!("host updated: {}", changed.join(","))),
+    )
+    .await;
+    Ok(ApiResponse::ok(to_agent_host(&state, updated).await?))
+}
+
+/// 请求里实际要改的字段名（审计只记字段名，**绝不记值**——密码不能进审计）
+fn changed_field_names(req: &UpdateHostReq) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if req.name.is_some() {
+        out.push("name");
+    }
+    if req.addr.is_some() {
+        out.push("addr");
+    }
+    if req.username.is_some() {
+        out.push("username");
+    }
+    if req.port.is_some() {
+        out.push("port");
+    }
+    if req.password.is_some() {
+        out.push("password");
+    }
+    if req.clear_password {
+        out.push("clear_password");
+    }
+    if req.private_key_path.is_some() {
+        out.push("private_key_path");
+    }
+    if req.gid.is_some() {
+        out.push("gid");
+    }
+    if req.desc.is_some() {
+        out.push("desc");
+    }
+    if req.jump_host_id.is_some() {
+        out.push("jump_host_id");
+    }
+    if req.clear_jump_host {
+        out.push("clear_jump_host");
+    }
+    out
+}
+
+/// [`UpdateHostReq`] → [`HostUpdate`]，把「未传即不变」翻译成 service 层的语义。
+///
+/// 关键点：`HostUpdate` 里 `icon` / `color` / `desc` / `private_key_path` /
+/// `keepalive_interval` / `inactivity_timeout` / `idle_send_interval` 是**缺省即清空**
+/// （UI 编辑表单总是发送当前值），本接口不暴露的字段必须用当前值回填，
+/// 暴露但未传的 `desc` / `private_key_path` 同样回填——否则 agent 改个端口就把备注清了。
+fn build_host_update(cur: &Host, req: UpdateHostReq) -> AppResult<HostUpdate> {
+    let port = req
+        .port
+        .as_deref()
+        .map(|p| normalize_port(Some(p)))
+        .transpose()?;
+    Ok(HostUpdate {
+        gid: req.gid,
+        name: req.name,
+        // 以下七个字段 service 层直接覆盖，缺省即清空 → 一律回填当前值
+        // （HostUpdate 的字段本身是 Option：回填 cur 的值即可，cur 为 None 时传 None）
+        icon: cur.icon.clone(),
+        color: cur.color.clone(),
+        desc: req.desc.or_else(|| cur.desc.clone()),
+        private_key_path: req
+            .private_key_path
+            .or_else(|| cur.private_key_path.clone()),
+        keepalive_interval: cur.keepalive_interval,
+        inactivity_timeout: cur.inactivity_timeout,
+        idle_send_interval: cur.idle_send_interval,
+        addr: req.addr,
+        port,
+        username: req.username,
+        // 凭证：None = 不修改；空串 = 清除
+        password: if req.clear_password {
+            Some(String::new())
+        } else {
+            req.password
+        },
+        // 私钥内容 / passphrase / 协议 / 串口参数 / tmux / bastion 不对外暴露，保持不变
+        private_key: None,
+        key_passphrase: None,
+        protocol: None,
+        baud_rate: None,
+        data_bits: None,
+        stop_bits: None,
+        parity: None,
+        flow_control: None,
+        // 双层 Option：None = 不修改；Some(None) = 清除
+        jump_host_id: if req.clear_jump_host {
+            Some(None)
+        } else {
+            req.jump_host_id.map(Some)
+        },
+        connect_command: None,
+        tmux_enabled: None,
+        tmux_session: None,
+        bastion: None,
+    })
 }
 
 /// 端口归一化：缺省 22；必须是 1-65535 的整数（Agent 侧输入不可信，与前端表单同口径）
@@ -1030,7 +1378,7 @@ pub async fn terminal_exec(
 
 // ── 辅助 ──
 
-fn require_exec(principal: &AgentPrincipal) -> AppResult<()> {
+pub(crate) fn require_exec(principal: &AgentPrincipal) -> AppResult<()> {
     if principal.scopes.allows_exec() {
         Ok(())
     } else {
@@ -1066,13 +1414,26 @@ fn require_host_delete(principal: &AgentPrincipal) -> AppResult<()> {
     }
 }
 
+/// 文件传输门禁：全局令牌范围全开；Agent 令牌看 `sftp` 能力位
+pub(crate) fn require_sftp(principal: &AgentPrincipal) -> AppResult<()> {
+    if principal.is_global || principal.scopes.allows_sftp() {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden(
+            "this token does not grant the sftp capability; the user needs to enable \
+             「允许文件传输」 on the token in AShell settings"
+                .into(),
+        ))
+    }
+}
+
 /// 护栏放行判定：Agent 令牌看令牌开关；全局令牌看本次请求是否显式放行
-fn danger_allowed(principal: &AgentPrincipal, requested: Option<bool>) -> bool {
+pub(crate) fn danger_allowed(principal: &AgentPrincipal, requested: Option<bool>) -> bool {
     principal.scopes.allow_dangerous || (principal.is_global && requested == Some(true))
 }
 
 /// 命中危险命令护栏时写审计并返回 403
-async fn guard_dangerous(
+pub(crate) async fn guard_dangerous(
     state: &AppState,
     principal: &AgentPrincipal,
     host: Option<&crate::models::Host>,
@@ -1112,7 +1473,7 @@ async fn guard_dangerous(
 
 /// 写审计；失败只记日志——命令已经执行，不能因为审计写不进去就让调用方重跑
 #[allow(clippy::too_many_arguments)]
-async fn audit(
+pub(crate) async fn audit(
     state: &AppState,
     principal: &AgentPrincipal,
     host: Option<&crate::models::Host>,
@@ -1137,5 +1498,185 @@ async fn audit(
     };
     if let Err(e) = agent_svc::write_audit(&state.db, entry).await {
         log::warn!("write agent audit failed: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::AgentToken;
+
+    fn host_fixture() -> Host {
+        Host {
+            id: 7,
+            gid: 3,
+            name: "web-1".into(),
+            icon: Some("server".into()),
+            color: None,
+            addr: "10.0.0.5".into(),
+            port: "22".into(),
+            username: "root".into(),
+            password: Some("ciphertext".into()),
+            desc: Some("生产 Web".into()),
+            is_del: 0,
+            private_key: Some("cipher-key".into()),
+            private_key_path: Some("/home/me/.ssh/id_ed25519".into()),
+            key_passphrase: Some("cipher-pass".into()),
+            protocol: "ssh".into(),
+            baud_rate: None,
+            data_bits: None,
+            stop_bits: None,
+            parity: None,
+            flow_control: None,
+            keepalive_interval: Some(30),
+            inactivity_timeout: Some(120),
+            idle_send_interval: Some(0),
+            jump_host_id: Some(9),
+            connect_command: Some("tmux attach".into()),
+            tmux_enabled: true,
+            tmux_session: Some("work".into()),
+            bastion: false,
+            created_at: None,
+            updated_at: None,
+        }
+    }
+
+    /// 只改端口：未暴露字段与未传字段必须原样回填，
+    /// 否则 service 层「缺省即清空」会把备注 / 图标 / 保活配置悄悄抹掉
+    #[test]
+    fn update_only_touches_provided_fields() {
+        let cur = host_fixture();
+        let input = build_host_update(
+            &cur,
+            UpdateHostReq {
+                port: Some("2222".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        assert_eq!(input.port.as_deref(), Some("2222"));
+        // 覆盖型字段回填当前值
+        assert_eq!(input.icon, cur.icon);
+        assert_eq!(input.color, cur.color);
+        assert_eq!(input.desc, cur.desc);
+        assert_eq!(input.private_key_path, cur.private_key_path);
+        assert_eq!(input.keepalive_interval, cur.keepalive_interval);
+        assert_eq!(input.inactivity_timeout, cur.inactivity_timeout);
+        assert_eq!(input.idle_send_interval, cur.idle_send_interval);
+        // 未暴露 / 未传 = 不修改
+        assert!(input.name.is_none() && input.addr.is_none() && input.username.is_none());
+        assert!(input.gid.is_none());
+        assert!(input.password.is_none());
+        assert!(input.private_key.is_none() && input.key_passphrase.is_none());
+        assert!(input.protocol.is_none());
+        assert!(input.tmux_enabled.is_none() && input.bastion.is_none());
+        // 双层 Option：外层 None = 不修改（内层 Some 才是设置 / 清除）
+        assert!(input.jump_host_id.is_none());
+        assert!(input.connect_command.is_none());
+        assert!(input.tmux_session.is_none());
+    }
+
+    /// 显式清除开关：密码传空串、跳板机传 Some(None)
+    #[test]
+    fn update_clear_switches_map_to_service_semantics() {
+        let cur = host_fixture();
+        let input = build_host_update(
+            &cur,
+            UpdateHostReq {
+                clear_password: true,
+                clear_jump_host: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(input.password.as_deref(), Some(""));
+        assert_eq!(input.jump_host_id, Some(None));
+
+        // 显式设置跳板机 / 密码
+        let input = build_host_update(
+            &cur,
+            UpdateHostReq {
+                password: Some("new-pass".into()),
+                jump_host_id: Some(5),
+                name: Some("web-2".into()),
+                addr: Some("10.0.0.6".into()),
+                username: Some("deploy".into()),
+                gid: Some(4),
+                desc: Some("新备注".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(input.password.as_deref(), Some("new-pass"));
+        assert_eq!(input.jump_host_id, Some(Some(5)));
+        assert_eq!(input.name.as_deref(), Some("web-2"));
+        assert_eq!(input.gid, Some(4));
+        assert_eq!(input.desc.as_deref(), Some("新备注"));
+    }
+
+    /// 端口走与新增同一套校验
+    #[test]
+    fn update_rejects_invalid_port() {
+        let cur = host_fixture();
+        for bad in ["0", "70000", "abc"] {
+            assert!(
+                build_host_update(
+                    &cur,
+                    UpdateHostReq {
+                        port: Some(bad.into()),
+                        ..Default::default()
+                    },
+                )
+                .is_err(),
+                "should reject port {bad}"
+            );
+        }
+    }
+
+    /// 审计只记字段名，不记值（密码不能进审计）
+    #[test]
+    fn changed_fields_list_names_only() {
+        let names = changed_field_names(&UpdateHostReq {
+            port: Some("2222".into()),
+            password: Some("secret".into()),
+            clear_jump_host: true,
+            ..Default::default()
+        });
+        assert_eq!(names, vec!["port", "password", "clear_jump_host"]);
+        assert!(changed_field_names(&UpdateHostReq::default()).is_empty());
+    }
+
+    /// whoami 的响应体里绝不能出现 token_hash 或原始 scopes 字符串
+    #[test]
+    fn whoami_response_never_leaks_token_hash() {
+        let token = AgentToken {
+            id: 1,
+            name: "CI".into(),
+            prefix: "ash_1234abcd".into(),
+            token_hash: "deadbeef".into(),
+            scopes: r#"{"groups":[3],"hosts":[],"caps":["exec","sftp"],"allow_dangerous":false,"allow_terminal":false}"#.into(),
+            expires_at: None,
+            last_used_at: None,
+            revoked_at: None,
+            created_at: None,
+            updated_at: None,
+        };
+        let resp = WhoamiResp {
+            global: false,
+            token_id: Some(token.id),
+            name: token.name.clone(),
+            prefix: Some(token.prefix.clone()),
+            scopes: Some(agent_token::parse_scopes(&token.scopes)),
+            expires_at: token.expires_at.clone(),
+            created_at: token.created_at.clone(),
+            last_used_at: token.last_used_at.clone(),
+        };
+        let json = serde_json::to_string(&resp).unwrap();
+        assert!(!json.contains("deadbeef"), "token_hash leaked: {json}");
+        assert!(!json.contains("token_hash"));
+        // scopes 是结构化的，不是原始字符串
+        assert!(json.contains("\"caps\":[\"exec\",\"sftp\"]"));
+        assert!(json.contains("\"groups\":[3]"));
     }
 }

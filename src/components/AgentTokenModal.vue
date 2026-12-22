@@ -53,6 +53,7 @@ const form = reactive({
   allowTerminal: false,
   allowHostWrite: false,
   allowHostDelete: false,
+  allowSftp: false,
   /** keep 仅用于编辑：保持原过期时间不变 */
   expiry: "never" as "keep" | "never" | "7" | "30" | "90",
   opPassword: "",
@@ -131,6 +132,7 @@ watch(
     form.allowTerminal = false
     form.allowHostWrite = false
     form.allowHostDelete = false
+    form.allowSftp = false
     form.expiry = props.mode === "edit" ? "keep" : "never"
     form.opPassword = ""
 
@@ -152,6 +154,7 @@ watch(
         const caps = scopes.caps ?? []
         form.allowHostWrite = caps.includes("host_write")
         form.allowHostDelete = caps.includes("host_delete")
+        form.allowSftp = caps.includes("sftp")
       } catch {
         // scopes 解析失败：保持空选择，由用户重新勾选
       }
@@ -196,6 +199,7 @@ async function submit() {
       "exec",
       ...(form.allowHostWrite ? ["host_write"] : []),
       ...(form.allowHostDelete ? ["host_delete"] : []),
+      ...(form.allowSftp ? ["sftp"] : []),
     ],
     allow_dangerous: form.allowDangerous,
     allow_terminal: form.allowTerminal,
@@ -326,6 +330,16 @@ async function submit() {
             style="margin-left: 10px; font-size: calc(12px * var(--ashell-ui-font-scale, 1))"
           >
             {{ t("settings.agentTokens.allowHostDeleteHint") }}
+          </NText>
+        </NFormItem>
+
+        <NFormItem :label="t('settings.agentTokens.allowSftp')">
+          <NSwitch v-model:value="form.allowSftp" />
+          <NText
+            depth="3"
+            style="margin-left: 10px; font-size: calc(12px * var(--ashell-ui-font-scale, 1))"
+          >
+            {{ t("settings.agentTokens.allowSftpHint") }}
           </NText>
         </NFormItem>
 

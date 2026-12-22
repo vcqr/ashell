@@ -1,4 +1,6 @@
 pub mod agent;
+pub mod agent_jobs;
+pub mod agent_sftp;
 pub mod agent_token;
 pub mod ai_provider;
 pub mod ai_sidecar;

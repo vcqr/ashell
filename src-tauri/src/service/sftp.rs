@@ -369,6 +369,16 @@ async fn duplicate_inner(sftp: &SftpSession, src: &str, dst: &str) -> AppResult<
     Ok(())
 }
 
+/// 远端路径是否已存在（Agent 侧「默认不覆盖」预检用）。
+///
+/// `metadata` 是 stat（跟随软链接）。任何错误都按「不存在」处理：真要是父目录不可遍历，
+/// 随后的 create 也会失败并给出原因；这里不区分错误类型是为了不把「无权 stat」误报成
+/// 「文件存在」而挡住正常写入。
+pub async fn exists(sid: &str, path: &str) -> AppResult<bool> {
+    let sftp = ssh_svc::get_sftp(sid).await?;
+    Ok(sftp.metadata(path).await.is_ok())
+}
+
 /// 打开远程文件用于流式下载
 pub async fn open_for_read(
     sid: &str,

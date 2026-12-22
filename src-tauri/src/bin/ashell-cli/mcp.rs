@@ -23,7 +23,11 @@ use rust_mcp_sdk::{
 };
 use serde_json::{json, Value};
 
-use super::{call, resolve_host, Opts};
+use super::{call, call_multipart, call_raw, encode_query, resolve_host, Opts};
+
+/// MCP 侧文件读写只走文本：二进制 / 大文件请用 CLI（sftp-get / sftp-put）
+const SFTP_TEXT_CAP: usize = 200_000;
+const SFTP_TEXT_CAP_MAX: usize = 1_000_000;
 
 const DEFAULT_EXEC_TIMEOUT_MS: u64 = 30_000;
 const MAX_EXEC_TIMEOUT_MS: u64 = 120_000;
@@ -153,6 +157,164 @@ pub struct RestoreHost {
     id: i64,
 }
 
+#[mcp_tool(
+    name = "list_groups",
+    description = "List the folders this token is authorized for (id, parent_id, name, level). Use a folder id as gid when calling add_host or update_host — hosts only carry the folder name, and empty folders are invisible in list_hosts. The root folder (gid 0) is never writable by an agent token."
+)]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct ListGroups {}
+
+#[mcp_tool(
+    name = "whoami",
+    description = "Describe the credential in use: token name and prefix, capabilities, authorized folders and hosts, the dangerous-command and terminal-reuse switches, and the expiry. Call it when something is refused with 403 to see what this token may actually do. The token itself is never returned."
+)]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct Whoami {}
+
+#[mcp_tool(
+    name = "update_host",
+    description = "Change an existing SSH host. Requires the host_write capability (or the global access token); the host must be inside the token's scope, and a new gid / jump host must be in scope too. Fields you do NOT pass are left unchanged. Pass clear_password=true to drop the stored password and clear_jump_host=true to drop the jump host — never pass both a new value and its clear flag. The password is stored encrypted by AShell and never returned: do not echo it back to the user. Only SSH hosts can be updated."
+)]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct UpdateHost {
+    /// Host id (number) or exact host name.
+    host: String,
+    /// New display name.
+    name: Option<String>,
+    /// New hostname or IP address.
+    addr: Option<String>,
+    /// New login user name.
+    username: Option<String>,
+    /// New SSH port.
+    port: Option<u32>,
+    /// New login password, stored encrypted by AShell.
+    password: Option<String>,
+    /// Remove the stored password. Mutually exclusive with password.
+    clear_password: Option<bool>,
+    /// New path of a private key file on the machine running AShell.
+    private_key_path: Option<String>,
+    /// Move the host to this folder id.
+    gid: Option<i64>,
+    /// New free-form note.
+    desc: Option<String>,
+    /// New jump host id. Mutually exclusive with clear_jump_host.
+    jump_host_id: Option<i64>,
+    /// Remove the jump host. Mutually exclusive with jump_host_id.
+    clear_jump_host: Option<bool>,
+}
+
+#[mcp_tool(
+    name = "sftp_list",
+    description = "List a remote directory (name, type, size, symlink target) over SFTP. Requires the sftp capability (or the global access token); the host must be inside the token's scope. path must be an absolute remote path."
+)]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct SftpList {
+    /// Host id (number) or exact host name.
+    host: String,
+    /// Absolute remote path. Defaults to the session's working directory.
+    path: Option<String>,
+}
+
+#[mcp_tool(
+    name = "sftp_download",
+    description = "Read a remote file over SFTP and return its content as text (UTF-8 lossy). Requires the sftp capability (or the global access token) and an absolute remote path. Output is capped at max_bytes (default 200000, max 1000000) — for large or binary files use the ashell-cli sftp-get command instead. Do not use this on files that are not text."
+)]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct SftpDownload {
+    /// Host id (number) or exact host name.
+    host: String,
+    /// Absolute remote path.
+    remote: String,
+    /// Cap in bytes for the returned content (default 200000, max 1000000); content beyond the cap is cut and reported as truncated.
+    max_bytes: Option<u32>,
+}
+
+#[mcp_tool(
+    name = "sftp_upload",
+    description = "Write text content to a remote file over SFTP. Requires the sftp capability (or the global access token) and an absolute remote path. The target is never overwritten unless force=true; ask the user before overwriting an existing file. For binary or large files use the ashell-cli sftp-put command instead."
+)]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct SftpUpload {
+    /// Host id (number) or exact host name.
+    host: String,
+    /// Absolute remote path.
+    remote: String,
+    /// File content written as UTF-8 text.
+    content: String,
+    /// Overwrite the target if it already exists. Default: false.
+    force: Option<bool>,
+}
+
+#[mcp_tool(
+    name = "job_start",
+    description = "Start a long-running background job on a remote host (>120s commands that would exceed the exec timeout). Requires the exec capability. The command runs detached from the session (setsid nohup): its stdout/stderr go to a log file and the exit code is written to a file in workdir (default ~/.ashell-jobs) on the REMOTE host. Returns job_id and paths; follow progress with job_logs, finish state with job_status, stop it with job_kill. The service keeps no state: always pass the same host and workdir you started with. The command goes through the same dangerous-command guard as exec, including inside nohup/sh -c wrappers — do not try to bypass it. Remember the returned job_id: nothing on the server tracks it for you."
+)]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct JobStart {
+    /// Host id (number) or exact host name.
+    host: String,
+    /// Command to run in the background.
+    cmd: String,
+    /// Remote directory for log/exit/pid files. Absolute path or ~/... Default: ~/.ashell-jobs. Must match across job_logs / job_status / job_kill calls.
+    workdir: Option<String>,
+}
+
+#[mcp_tool(
+    name = "list_jobs",
+    description = "List background jobs (job ids) found in a remote workdir. finished=true means the .exit file exists (the command ended; get its exit code with job_status). The service keeps no state — this just lists files, so jobs survive AShell restarts."
+)]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct ListJobs {
+    /// Host id (number) or exact host name.
+    host: String,
+    /// Remote directory. Default: ~/.ashell-jobs.
+    workdir: Option<String>,
+}
+
+#[mcp_tool(
+    name = "job_status",
+    description = "Check a background job: running / done (with exit code) / gone (pid dead, no exit code — the shell may have been killed or the host rebooted)."
+)]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct JobStatus {
+    /// Host id (number) or exact host name.
+    host: String,
+    /// Job id returned by job_start.
+    job: String,
+    /// Remote directory the job was started in. Default: ~/.ashell-jobs.
+    workdir: Option<String>,
+}
+
+#[mcp_tool(
+    name = "job_logs",
+    description = "Read the tail of a background job's log (last `bytes` bytes, default 200000, max 1000000). Returns output, total size and truncated flag. Poll it instead of re-running the job when you need more output."
+)]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct JobLogs {
+    /// Host id (number) or exact host name.
+    host: String,
+    /// Job id returned by job_start.
+    job: String,
+    /// Remote directory the job was started in. Default: ~/.ashell-jobs.
+    workdir: Option<String>,
+    /// Cap in bytes for this read (default 200000, max 1000000).
+    bytes: Option<u32>,
+}
+
+#[mcp_tool(
+    name = "job_kill",
+    description = "Stop a background job: sends SIGTERM to the shell pid recorded at start. Child processes the command spawned may survive. Only kill jobs you started or that the user explicitly asks you to stop."
+)]
+#[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
+pub struct JobKill {
+    /// Host id (number) or exact host name.
+    host: String,
+    /// Job id returned by job_start.
+    job: String,
+    /// Remote directory the job was started in. Default: ~/.ashell-jobs.
+    workdir: Option<String>,
+}
+
 tool_box!(
     AgentTools,
     [
@@ -165,7 +327,18 @@ tool_box!(
         TerminalExec,
         AddHost,
         DeleteHost,
-        RestoreHost
+        RestoreHost,
+        ListGroups,
+        Whoami,
+        UpdateHost,
+        SftpList,
+        SftpDownload,
+        SftpUpload,
+        JobStart,
+        ListJobs,
+        JobStatus,
+        JobLogs,
+        JobKill
     ]
 );
 
@@ -512,6 +685,334 @@ impl AgentHandler {
             Err(e) => err_text(format!("{e:#}")),
         }
     }
+
+    async fn list_groups(&self) -> CallToolResult {
+        match call(
+            &self.client,
+            &self.opts,
+            reqwest::Method::GET,
+            "/api/agent/groups",
+            None,
+        )
+        .await
+        {
+            Ok(v) => ok_text(pretty(&v)),
+            Err(e) => err_text(format!("{e:#}")),
+        }
+    }
+
+    async fn whoami(&self) -> CallToolResult {
+        match call(
+            &self.client,
+            &self.opts,
+            reqwest::Method::GET,
+            "/api/agent/whoami",
+            None,
+        )
+        .await
+        {
+            Ok(v) => ok_text(pretty(&v)),
+            Err(e) => err_text(format!("{e:#}")),
+        }
+    }
+
+    async fn update_host(&self, t: &UpdateHost) -> CallToolResult {
+        let hosts = match call(
+            &self.client,
+            &self.opts,
+            reqwest::Method::GET,
+            "/api/agent/hosts",
+            None,
+        )
+        .await
+        {
+            Ok(v) => v,
+            Err(e) => return err_text(format!("{e:#}")),
+        };
+        let id = match resolve_host(&hosts, &t.host) {
+            Ok(id) => id,
+            Err(e) => return err_text(format!("{e:#}")),
+        };
+
+        // 只发传了的字段：服务端对 desc / private_key_path 等是「缺省即清空」
+        let mut body = json!({});
+        if let Some(obj) = body.as_object_mut() {
+            if let Some(v) = &t.name {
+                obj.insert("name".into(), json!(v));
+            }
+            if let Some(v) = &t.addr {
+                obj.insert("addr".into(), json!(v));
+            }
+            if let Some(v) = &t.username {
+                obj.insert("username".into(), json!(v));
+            }
+            if let Some(v) = t.port {
+                obj.insert("port".into(), json!(v.to_string()));
+            }
+            if let Some(v) = &t.password {
+                obj.insert("password".into(), json!(v));
+            }
+            if t.clear_password == Some(true) {
+                obj.insert("clear_password".into(), json!(true));
+            }
+            if let Some(v) = &t.private_key_path {
+                obj.insert("private_key_path".into(), json!(v));
+            }
+            if let Some(v) = t.gid {
+                obj.insert("gid".into(), json!(v));
+            }
+            if let Some(v) = &t.desc {
+                obj.insert("desc".into(), json!(v));
+            }
+            if let Some(v) = t.jump_host_id {
+                obj.insert("jump_host_id".into(), json!(v));
+            }
+            if t.clear_jump_host == Some(true) {
+                obj.insert("clear_jump_host".into(), json!(true));
+            }
+        }
+        if body.as_object().is_some_and(|o| o.is_empty()) {
+            return err_text("nothing to change: pass at least one field");
+        }
+
+        match call(
+            &self.client,
+            &self.opts,
+            reqwest::Method::PUT,
+            &format!("/api/agent/hosts/{id}"),
+            Some(body),
+        )
+        .await
+        {
+            Ok(v) => ok_text(pretty(&v)),
+            Err(e) => err_text(format!("{e:#}")),
+        }
+    }
+
+    /// 解析主机并建立（或复用）会话，返回 sid（SFTP 复用 exec 的会话模型）
+    async fn open_session(&self, host: &str) -> std::result::Result<String, String> {
+        let hosts = call(
+            &self.client,
+            &self.opts,
+            reqwest::Method::GET,
+            "/api/agent/hosts",
+            None,
+        )
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+        let host_id = resolve_host(&hosts, host).map_err(|e| format!("{e:#}"))?;
+        let created = call(
+            &self.client,
+            &self.opts,
+            reqwest::Method::POST,
+            "/api/agent/sessions",
+            Some(json!({ "host_id": host_id, "reuse": true })),
+        )
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+        created
+            .get("sid")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| "connect response has no sid".to_string())
+    }
+
+    async fn sftp_list(&self, host: &str, path: Option<&str>) -> CallToolResult {
+        let sid = match self.open_session(host).await {
+            Ok(sid) => sid,
+            Err(e) => return err_text(e),
+        };
+        let mut query = format!("sid={}", encode_query(&sid));
+        if let Some(p) = path.filter(|p| !p.is_empty()) {
+            query.push_str(&format!("&path={}", encode_query(p)));
+        }
+        match call(
+            &self.client,
+            &self.opts,
+            reqwest::Method::GET,
+            &format!("/api/agent/sftp/list?{query}"),
+            None,
+        )
+        .await
+        {
+            Ok(v) => ok_text(pretty(&v)),
+            Err(e) => err_text(format!("{e:#}")),
+        }
+    }
+
+    async fn sftp_download(
+        &self,
+        host: &str,
+        remote: &str,
+        max_bytes: Option<u32>,
+    ) -> CallToolResult {
+        let sid = match self.open_session(host).await {
+            Ok(sid) => sid,
+            Err(e) => return err_text(e),
+        };
+        let cap = max_bytes
+            .unwrap_or(SFTP_TEXT_CAP as u32)
+            .clamp(1, SFTP_TEXT_CAP_MAX as u32) as usize;
+        let path = format!(
+            "/api/agent/sftp/download?sid={}&filename={}",
+            encode_query(&sid),
+            encode_query(remote)
+        );
+        let resp = match call_raw(&self.client, &self.opts, reqwest::Method::GET, &path).await {
+            Ok(v) => v,
+            Err(e) => return err_text(format!("{e:#}")),
+        };
+        let bytes = match resp.bytes().await {
+            Ok(v) => v,
+            Err(e) => return err_text(format!("read body: {e}")),
+        };
+        if bytes.len() > cap {
+            let cut = &bytes[..cap];
+            let mut end = cut.len();
+            while end > 0 && (cut[end - 1] & 0b1100_0000) == 0b1000_0000 {
+                end -= 1;
+            }
+            return ok_text(format!(
+                "truncated at {cap} bytes (file is {} bytes; use ashell-cli sftp-get for the full file)\n{}",
+                bytes.len(),
+                String::from_utf8_lossy(&cut[..end])
+            ));
+        }
+        ok_text(String::from_utf8_lossy(&bytes))
+    }
+
+    async fn sftp_upload(
+        &self,
+        host: &str,
+        remote: &str,
+        content: &str,
+        force: bool,
+    ) -> CallToolResult {
+        let sid = match self.open_session(host).await {
+            Ok(sid) => sid,
+            Err(e) => return err_text(e),
+        };
+        let part = match reqwest::multipart::Part::text(content.to_string())
+            .file_name(
+                remote
+                    .rsplit('/')
+                    .next()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("upload")
+                    .to_string(),
+            )
+            .mime_str("text/plain; charset=utf-8")
+        {
+            Ok(part) => part,
+            Err(e) => return err_text(format!("mime: {e}")),
+        };
+        let form = reqwest::multipart::Form::new().part("file", part);
+        let path = format!(
+            "/api/agent/sftp/upload?sid={}&filename={}&force={}",
+            encode_query(&sid),
+            encode_query(remote),
+            force
+        );
+        match call_multipart(&self.client, &self.opts, &path, form).await {
+            Ok(v) => ok_text(pretty(&v)),
+            Err(e) => err_text(format!("{e:#}")),
+        }
+    }
+    async fn job_start(&self, host: &str, cmd: &str, workdir: Option<&str>) -> CallToolResult {
+        let sid = match self.open_session(host).await {
+            Ok(sid) => sid,
+            Err(e) => return err_text(e),
+        };
+        match call(
+            &self.client,
+            &self.opts,
+            reqwest::Method::POST,
+            "/api/agent/jobs",
+            Some(json!({ "sid": sid, "cmd": cmd, "workdir": workdir })),
+        )
+        .await
+        {
+            Ok(v) => ok_text(pretty(&v)),
+            Err(e) => err_text(format!("{e:#}")),
+        }
+    }
+
+    /// job 状态 / 日志共用：GET + sid/workdir/job query
+    async fn job_get(
+        &self,
+        action: &str,
+        host: &str,
+        job: &str,
+        workdir: Option<&str>,
+        extra: Option<String>,
+    ) -> CallToolResult {
+        let sid = match self.open_session(host).await {
+            Ok(sid) => sid,
+            Err(e) => return err_text(e),
+        };
+        let mut query = format!("sid={}", encode_query(&sid));
+        if let Some(wd) = workdir.filter(|w| !w.is_empty()) {
+            query.push_str(&format!("&workdir={}", encode_query(wd)));
+        }
+        query.push_str(&format!("&job={}", encode_query(job)));
+        if let Some(extra) = extra {
+            query.push_str(&extra);
+        }
+        match call(
+            &self.client,
+            &self.opts,
+            reqwest::Method::GET,
+            &format!("/api/agent/jobs{action}?{query}"),
+            None,
+        )
+        .await
+        {
+            Ok(v) => ok_text(pretty(&v)),
+            Err(e) => err_text(format!("{e:#}")),
+        }
+    }
+
+    async fn list_jobs(&self, host: &str, workdir: Option<&str>) -> CallToolResult {
+        let sid = match self.open_session(host).await {
+            Ok(sid) => sid,
+            Err(e) => return err_text(e),
+        };
+        let mut query = format!("sid={}", encode_query(&sid));
+        if let Some(wd) = workdir.filter(|w| !w.is_empty()) {
+            query.push_str(&format!("&workdir={}", encode_query(wd)));
+        }
+        match call(
+            &self.client,
+            &self.opts,
+            reqwest::Method::GET,
+            &format!("/api/agent/jobs?{query}"),
+            None,
+        )
+        .await
+        {
+            Ok(v) => ok_text(pretty(&v)),
+            Err(e) => err_text(format!("{e:#}")),
+        }
+    }
+
+    async fn job_kill(&self, host: &str, job: &str, workdir: Option<&str>) -> CallToolResult {
+        let sid = match self.open_session(host).await {
+            Ok(sid) => sid,
+            Err(e) => return err_text(e),
+        };
+        match call(
+            &self.client,
+            &self.opts,
+            reqwest::Method::POST,
+            "/api/agent/jobs/kill",
+            Some(json!({ "sid": sid, "job": job, "workdir": workdir })),
+        )
+        .await
+        {
+            Ok(v) => ok_text(pretty(&v)),
+            Err(e) => err_text(format!("{e:#}")),
+        }
+    }
 }
 
 #[async_trait]
@@ -557,6 +1058,29 @@ impl ServerHandler for AgentHandler {
             AgentTools::AddHost(t) => self.add_host(&t).await,
             AgentTools::DeleteHost(t) => self.delete_host(&t.host, t.confirm).await,
             AgentTools::RestoreHost(t) => self.restore_host(t.id).await,
+            AgentTools::ListGroups(_) => self.list_groups().await,
+            AgentTools::Whoami(_) => self.whoami().await,
+            AgentTools::UpdateHost(t) => self.update_host(&t).await,
+            AgentTools::SftpList(t) => self.sftp_list(&t.host, t.path.as_deref()).await,
+            AgentTools::SftpDownload(t) => {
+                self.sftp_download(&t.host, &t.remote, t.max_bytes).await
+            }
+            AgentTools::SftpUpload(t) => {
+                self.sftp_upload(&t.host, &t.remote, &t.content, t.force.unwrap_or(false))
+                    .await
+            }
+            AgentTools::JobStart(t) => self.job_start(&t.host, &t.cmd, t.workdir.as_deref()).await,
+            AgentTools::ListJobs(t) => self.list_jobs(&t.host, t.workdir.as_deref()).await,
+            AgentTools::JobStatus(t) => {
+                self.job_get("/status", &t.host, &t.job, t.workdir.as_deref(), None)
+                    .await
+            }
+            AgentTools::JobLogs(t) => {
+                let extra = t.bytes.map(|b| format!("&bytes={b}"));
+                self.job_get("/logs", &t.host, &t.job, t.workdir.as_deref(), extra)
+                    .await
+            }
+            AgentTools::JobKill(t) => self.job_kill(&t.host, &t.job, t.workdir.as_deref()).await,
         };
 
         Ok(result.into())
@@ -612,7 +1136,12 @@ pub async fn serve(opts: Opts) -> anyhow::Result<()> {
              token). Deletion is a soft delete — the host disappears from list_hosts but its \
              credentials are kept and restore_host(id) brings it back — so call delete_host \
              with confirm=true only after the user explicitly approves deleting that specific \
-             host, and never echo a password you passed to add_host back to the user."
+             host, and never echo a password you passed to add_host back to the user. \
+             list_groups returns the folder ids to use as gid (hosts only carry the folder \
+             name, and empty folders are invisible in list_hosts); update_host changes an \
+             existing host and leaves every field you omit untouched (clear_password / \
+             clear_jump_host remove them explicitly); whoami tells you what this token may \
+             actually do — call it when a request is refused with 403. File transfer              (sftp capability): sftp_list / sftp_download / sftp_upload handle remote text files              (download is capped and returned as text; upload writes text content and never              overwrites unless force=true) — use the ashell-cli sftp-get / sftp-put commands for              binary or large files. Long-running commands (>120s): job_start runs them detached              on the remote host with a log file in workdir (default ~/.ashell-jobs); follow with              job_logs, check with job_status, stop with job_kill. The service keeps no job              state — remember the job_id and always pass the same host and workdir."
                 .into(),
         ),
         meta: None,
@@ -676,7 +1205,22 @@ mod tests {
     /// 主机写操作的三个工具必须注册，且必填项与 CLI 子命令口径一致
     #[test]
     fn host_write_tools_are_registered() {
-        for name in ["add_host", "delete_host", "restore_host"] {
+        for name in [
+            "add_host",
+            "delete_host",
+            "restore_host",
+            "list_groups",
+            "whoami",
+            "update_host",
+            "sftp_list",
+            "sftp_download",
+            "sftp_upload",
+            "job_start",
+            "list_jobs",
+            "job_status",
+            "job_logs",
+            "job_kill",
+        ] {
             tool_json(name);
         }
 
@@ -693,6 +1237,15 @@ mod tests {
         assert!(del.iter().any(|f| f == "confirm"));
 
         assert!(required_fields("restore_host").iter().any(|f| f == "id"));
+
+        // 更新只要求定位主机，其余字段全部可选（未传即不变）
+        let upd = required_fields("update_host");
+        assert_eq!(upd, vec!["host".to_string()]);
+        assert!(upd.iter().all(|f| f == "host"));
+
+        // 只读工具没有必填项
+        assert!(required_fields("list_groups").is_empty());
+        assert!(required_fields("whoami").is_empty());
     }
 
     /// tools/call 的参数能落到工具结构上（字段名与 JSON Schema 一致）
@@ -733,5 +1286,31 @@ mod tests {
             AgentTools::RestoreHost(t) => assert_eq!(t.id, 7),
             _ => panic!("expected restore_host"),
         }
+
+        // 更新：未传的字段保持 None（= 不修改），清除开关是独立布尔
+        match AgentTools::try_from(call_params(
+            "update_host",
+            json!({ "host": "web-1", "port": 2222, "clear_jump_host": true }),
+        ))
+        .expect("update_host params")
+        {
+            AgentTools::UpdateHost(t) => {
+                assert_eq!(t.host, "web-1");
+                assert_eq!(t.port, Some(2222));
+                assert_eq!(t.clear_jump_host, Some(true));
+                assert!(t.name.is_none() && t.addr.is_none() && t.password.is_none());
+                assert!(t.clear_password.is_none());
+            }
+            _ => panic!("expected update_host"),
+        }
+
+        assert!(matches!(
+            AgentTools::try_from(call_params("list_groups", json!({}))).expect("list_groups"),
+            AgentTools::ListGroups(_)
+        ));
+        assert!(matches!(
+            AgentTools::try_from(call_params("whoami", json!({}))).expect("whoami"),
+            AgentTools::Whoami(_)
+        ));
     }
 }

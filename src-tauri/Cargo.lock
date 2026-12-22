@@ -5296,6 +5296,7 @@ dependencies = [
  "hyper-util",
  "js-sys",
  "log 0.4.35",
+ "mime_guess",
  "native-tls",
  "percent-encoding",
  "pin-project-lite",

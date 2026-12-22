@@ -19,6 +19,18 @@ Agent 授权接口的命令行客户端，同时可作为 MCP（stdio）服务�
                                              新增 SSH 主机（需 host_write 能力位或全局令牌）
   ashell-cli delete-host <host> --yes        软删除主机（需 host_delete；不加 --yes 只回显目标）
   ashell-cli restore-host <id>               恢复被软删的主机（需 host_delete；只接受 id）
+  ashell-cli update-host <host> [--port ...] 修改主机（需 host_write；未传的字段保持不变）
+  ashell-cli groups                          列出授权目录（add-host / update-host 的 --gid 用）
+  ashell-cli whoami                          当前凭据是谁、能做什么
+  ashell-cli sftp-ls <host> [path]           列远端目录（需 sftp 能力位）
+  ashell-cli sftp-put <host> <local> <remote> [--force]
+                                             上传文件（--from-local 改读 AShell 所在机器的路径）
+  ashell-cli sftp-get <host> <remote> [--out F|--to-local DIR] [--force]
+                                             下载文件（默认落到 CLI 所在机器；--to-local 落到 AShell 机器）
+  ashell-cli job-start <host> [--workdir D] -- <cmd>
+                                             后台长任务（>120s 用这个；日志在远端 workdir）
+  ashell-cli jobs|job-status|job-logs|job-kill <host> <job>
+                                             管理后台任务（每次都要带主机与 workdir）
   ashell-cli mcp                            以 stdio 方式启动 MCP 服务端
   ashell-cli completions <shell>            输出 shell 补全脚本（bash/zsh/fish/powershell/elvish）
   ashell-cli serve [--host H] [--port P]    以 headless 方式启动本机服务（也可 --bind ADDR；无需桌面端，勿与桌面端同时运行）
@@ -57,6 +69,21 @@ Agent 授权接口的命令行客户端，同时可作为 MCP（stdio）服务�
   - delete-host 是软删除（凭证保留），必须加 --yes；被其他主机当作跳板机引用时拒绝（400）。
   - restore-host 只接受 id；所属目录已删或跳板机仍是删除态时返回 409。
 
+文件传输（sftp 能力位）
+  需在「设置 → Agent 集成」创建令牌时开启「允许文件传输」（全局令牌不受限）；
+  只能操作授权范围内的主机，远端路径必须是绝对路径。目标已存在默认拒绝（409），
+  加 --force 才覆盖。每次操作记审计。
+  - 默认流式：字节在调用方与远端之间流动，落盘位置是 CLI 所在机器；
+  - --from-local / --to-local 读写的是 **AShell 所在机器**的文件——授予 sftp 能力位
+    等于允许 agent 读写该机器上运行用户可访问的文件，只给可信 agent。
+
+后台长任务
+  exec / terminal-exec 有 120s 硬上限；更长的命令用 job-start：命令在远端
+  nohup 脱离会话，日志 / 退出码 / pid 落在远端 workdir（缺省 ~/.ashell-jobs）。
+  服务端不存状态：job 由「主机 + workdir + job id」定位，每次控制都要带同一台主机，
+  job id 只在启动时返回一次。AShell 重启不影响远端进程；远端文件不自动清理。
+  危险命令护栏对后台任务同样生效，nohup / setsid / sh -c 包装不会绕过检测。
+
 选项
   --server <URL>        服务地址（默认 ASHELL_SERVER，再默认 http://127.0.0.1:8090）
   --token <TOKEN>       Agent 令牌（环境变量 ASHELL_TOKEN）
@@ -83,9 +110,14 @@ MCP 客户端配置示例
   以全局访问令牌运行时把 ASHELL_TOKEN 换成 ASHELL_GLOBAL_TOKEN。
 
 工具：list_hosts / connect / exec / disconnect / list_sessions /
-      list_terminal_sessions / terminal_exec / add_host / delete_host / restore_host。
+      list_terminal_sessions / terminal_exec / add_host / delete_host / restore_host /
+      list_groups / whoami / update_host / sftp_list / sftp_download / sftp_upload /
+      job_start / list_jobs / job_status / job_logs / job_kill。
 connect 同样默认复用该主机已有会话（探活后复用），传 fresh=true 强制新建。
 delete_host 需 confirm=true 才会真正删除（语义同 CLI 的 --yes）。
+sftp_download / sftp_upload 只走文本（下载封顶截断、上传写文本内容、默认不覆盖）；
+二进制 / 大文件用 CLI 的 sftp-get / sftp-put。job_* 管理后台长任务，
+服务端不存状态——记住 job_start 返回的 job_id，控制时始终带同一 host 与 workdir。
 前提：目标主机的 SSH 主机密钥需已在 AShell 界面里信任（Agent 侧不会自动信任）。
 
 注意

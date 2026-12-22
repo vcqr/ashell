@@ -371,12 +371,23 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route(
             "/api/agent/hosts/{id}",
-            axum::routing::delete(handlers::agent::delete_host),
+            axum::routing::delete(handlers::agent::delete_host).put(handlers::agent::update_host),
         )
         .route(
             "/api/agent/hosts/{id}/restore",
             post(handlers::agent::restore_host),
         )
+        // 只读自身范围：目录 id（add-host / update-host --gid 要用）与令牌自省
+        .route("/api/agent/groups", get(handlers::agent::groups))
+        .route("/api/agent/whoami", get(handlers::agent::whoami))
+        // 后台长任务：远端脱离 + 薄封装，服务端不存状态（复用 exec 能力位）
+        .route(
+            "/api/agent/jobs",
+            get(handlers::agent_jobs::list).post(handlers::agent_jobs::start),
+        )
+        .route("/api/agent/jobs/status", get(handlers::agent_jobs::status))
+        .route("/api/agent/jobs/logs", get(handlers::agent_jobs::logs))
+        .route("/api/agent/jobs/kill", post(handlers::agent_jobs::kill))
         .route(
             "/api/agent/sessions",
             get(handlers::agent::list_sessions).post(handlers::agent::create_session),
@@ -404,10 +415,35 @@ pub fn build_router(state: AppState) -> Router {
             agent_auth_middleware,
         ));
 
+    // Agent 侧文件传输：同样的 Agent 鉴权，但 body 上限要放到上传量级（1MB 的
+    // AGENT_LIMIT 只够命令文本）。handler 侧每个操作都重新校验会话归属与主机范围。
+    let agent_sftp = Router::new()
+        .route("/api/agent/sftp/list", get(handlers::agent_sftp::list))
+        .route(
+            "/api/agent/sftp/download",
+            get(handlers::agent_sftp::download),
+        )
+        .route("/api/agent/sftp/upload", post(handlers::agent_sftp::upload))
+        .route(
+            "/api/agent/sftp/download-to-local",
+            post(handlers::agent_sftp::download_to_local),
+        )
+        .route(
+            "/api/agent/sftp/upload-from-local",
+            post(handlers::agent_sftp::upload_from_local),
+        )
+        .layer(DefaultBodyLimit::disable())
+        .layer(RequestBodyLimitLayer::new(UPLOAD_LIMIT))
+        .layer(axum_mw::from_fn_with_state(
+            state.clone(),
+            agent_auth_middleware,
+        ));
+
     Router::new()
         .merge(public)
         .merge(api)
         .merge(agent)
+        .merge(agent_sftp)
         .layer(cors::cors_layer())
         .layer(
             TraceLayer::new_for_http()

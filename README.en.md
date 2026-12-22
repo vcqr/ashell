@@ -297,9 +297,13 @@ ashell-cli --json exec 12 -- df -h        # machine-readable output (sid / reuse
 ashell-cli sessions                       # sessions owned by this token
 ashell-cli disconnect <sid>               # close a session explicitly
 ashell-cli --global-token <token> audit -f  # follow the audit log (global token only)
-ashell-cli add-host --name web-1 --addr 10.0.0.5 --user root --gid 3   # add a host (needs host_write)
+ashell-cli update-host 12 --port 2222     # change a host (needs host_write; omitted fields stay)
 ashell-cli delete-host 12 --yes           # soft-delete a host (needs host_delete)
 ashell-cli restore-host 12                # restore a soft-deleted host (needs host_delete)
+ashell-cli groups                         # authorized folders (for --gid)
+ashell-cli whoami                         # what this credential may do
+ashell-cli sftp-put 12 ./app.conf /etc/app.conf   # upload a file (needs sftp)
+ashell-cli job-start 12 -- ./deploy.sh    # long-running job (>120s)
 ```
 
 Sessions are **reused by default**: when a live session for the same host exists, the connection is
@@ -320,14 +324,53 @@ every write is audited:
   encrypted and never returned (`--password` lands in shell history and the process list — prefer a
   private key path). The new host's SSH key is not trusted automatically: the first `exec` returns
   409 until the fingerprint is trusted in the UI.
+- `update-host` (`host_write`): change an existing host; omitted fields stay untouched
+  (`--clear-password` / `--no-jump-host` remove them explicitly). SSH hosts only; moving to another
+  folder or jump host is scope-checked like adding.
+- `groups` / `whoami`: authorized folder ids and the current token's scopes and capabilities
+  (no capability needed — read-only over your own scope).
 - `delete-host <host> --yes` (`host_delete`): soft delete, credentials are kept. **Without `--yes`
   the target is only reported back and the CLI exits with 2.** Deletion is refused (400) while
   another host uses this one as its jump host.
 - `restore-host <id>` (`host_delete`): restores a soft-deleted host, id only; returns 409 when the
   host's folder was deleted or its jump host is still deleted.
-- Backing endpoints: `POST /api/agent/hosts`, `DELETE /api/agent/hosts/{id}`,
-  `POST /api/agent/hosts/{id}/restore`; MCP tools `add_host` / `delete_host` (requires
-  `confirm: true`) / `restore_host`.
+- Backing endpoints: `POST /api/agent/hosts`, `PUT /api/agent/hosts/{id}`,
+  `DELETE /api/agent/hosts/{id}`, `POST /api/agent/hosts/{id}/restore`, `GET /api/agent/groups`,
+  `GET /api/agent/whoami`; MCP tools `add_host` / `update_host` / `delete_host` (requires
+  `confirm: true`) / `restore_host` / `list_groups` / `whoami`.
+
+### File transfer (sftp capability)
+
+The `sftp` capability (off by default, enabled when the token is created) opens list / upload /
+download on hosts inside the token's scope:
+
+- `sftp-put` / `sftp-get` stream by default: bytes flow between the caller and the remote host and
+  land on the machine running the CLI; `--from-local` / `--to-local` switch to reading and writing
+  **absolute paths on the machine running AShell** — granting `sftp` means the agent can read and
+  write files that user can access there, so grant it only to trusted agents.
+- Remote paths must be absolute; an existing target is refused (409) unless `--force`. Every
+  operation is audited.
+- Endpoints: `GET /api/agent/sftp/list`, `GET /api/agent/sftp/download`,
+  `POST /api/agent/sftp/upload` (multipart streaming), `POST /api/agent/sftp/download-to-local`,
+  `POST /api/agent/sftp/upload-from-local`; MCP tools `sftp_list` / `sftp_download` / `sftp_upload`
+  are text-only.
+
+### Long-running jobs (beyond 120 seconds)
+
+`exec` / `terminal-exec` cap at 120s; `job-start` wraps the command in `nohup` on the remote
+host, with log / exit code / pid files in a remote workdir (default `~/.ashell-jobs`):
+
+- `job-start <host> -- <cmd>` returns the job id and log path; `job-logs` (remote `tail -c`,
+  200KB by default), `job-status` (running / done / gone), `job-kill` (SIGTERM to the job shell),
+  `jobs` to list.
+- **The server keeps no state**: a job is located by "host + workdir + job id", every control call
+  passes the same host; restarting AShell does not affect the remote process, and remote files are
+  not cleaned up automatically.
+- The dangerous-command guard applies to jobs too, and `nohup` / `setsid` / `sh -c '…'` wrappers do
+  not bypass it (both the raw command and the final wrapped command line are checked).
+- Endpoints: `POST /api/agent/jobs`, `GET /api/agent/jobs`, `GET /api/agent/jobs/status`,
+  `GET /api/agent/jobs/logs`, `POST /api/agent/jobs/kill`; MCP tools `job_start` / `list_jobs` /
+  `job_status` / `job_logs` / `job_kill`.
 
 ### Shell completions
 

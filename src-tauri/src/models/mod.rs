@@ -364,8 +364,9 @@ pub struct KnownHost {
 ///
 /// - `groups`：授权的目录 id，**含整棵子树**
 /// - `hosts`：单台主机白名单（`gid = 0` 的根目录主机只能走这里）
-/// - `caps`：能力位 —— `exec`（执行命令）、`host_write`（在授权目录内新增主机）、
-///   `host_delete`（删除 / 恢复授权目录内的主机）；后两者默认不给
+/// - `caps`：能力位 —— `exec`（执行命令）、`host_write`（在授权目录内新增 / 修改主机）、
+///   `host_delete`（删除 / 恢复授权目录内的主机）、`sftp`（在授权主机上传下载文件）；
+///   后三者默认不给
 /// - `allow_dangerous`：是否放行危险命令检测命中的命令（默认 false = 拦截）
 /// - `allow_terminal`：是否允许复用已激活的终端会话（默认 false = 终端不可见，
 ///   无人值守场景只走 exec 通道；全局令牌不受此开关约束）
@@ -396,6 +397,11 @@ impl AgentScopes {
     /// 是否允许删除 / 恢复主机（`host_delete` 能力位；恢复是删除的逆操作）
     pub fn allows_host_delete(&self) -> bool {
         self.caps.iter().any(|c| c == "host_delete")
+    }
+
+    /// 是否允许文件传输（`sftp` 能力位：列目录 / 上传 / 下载授权范围内的主机）
+    pub fn allows_sftp(&self) -> bool {
+        self.caps.iter().any(|c| c == "sftp")
     }
 }
 

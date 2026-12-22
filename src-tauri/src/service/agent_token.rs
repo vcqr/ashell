@@ -21,8 +21,8 @@ use crate::models::{AgentScopes, AgentToken, AgentTokenCreate, AgentTokenUpdate,
 const TOKEN_PREFIX: &str = "ash_";
 /// 展示用前缀长度（`ash_` + 8 位 hex）
 const DISPLAY_PREFIX_LEN: usize = TOKEN_PREFIX.len() + 8;
-/// 开放的能力位：`exec` 执行命令；`host_write` / `host_delete` 写主机库
-const ALLOWED_CAPS: [&str; 3] = ["exec", "host_write", "host_delete"];
+/// 开放的能力位：`exec` 执行命令；`host_write` / `host_delete` 写主机库；`sftp` 文件传输
+const ALLOWED_CAPS: [&str; 4] = ["exec", "host_write", "host_delete", "sftp"];
 
 fn hash_token(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
@@ -277,6 +277,16 @@ async fn expand_groups(pool: &DbPool, ids: &[i64]) -> AppResult<HashSet<i64>> {
     Ok(out)
 }
 
+/// 令牌授权的目录 id 集合（授权目录自身 + 整棵子树，已删除目录不贡献授权）。
+///
+/// 列目录时一次拿到全集，避免对每个目录各跑一遍 [`group_in_scope`]。
+pub async fn authorized_group_ids(pool: &DbPool, scopes: &AgentScopes) -> AppResult<HashSet<i64>> {
+    if scopes.groups.is_empty() {
+        return Ok(HashSet::new());
+    }
+    expand_groups(pool, &scopes.groups).await
+}
+
 /// 主机是否落在令牌授权范围内。
 ///
 /// 调用方必须对**跳板机**（`host.jump_host_id`）同样调用一次，否则可用范围外
@@ -345,9 +355,10 @@ mod tests {
         let s = parse_scopes("{}");
         assert!(s.groups.is_empty() && s.hosts.is_empty());
         assert!(!s.allows_exec());
-        // 写主机库的两个能力位默认都不给
+        // 写主机库与文件传输的能力位默认都不给
         assert!(!s.allows_host_write());
         assert!(!s.allows_host_delete());
+        assert!(!s.allows_sftp());
         assert!(!s.allow_dangerous);
         assert!(!s.allow_terminal);
 
@@ -357,18 +368,20 @@ mod tests {
 
     #[test]
     fn scopes_parse_host_write_caps() {
-        let s = parse_scopes(r#"{"groups":[1],"caps":["exec","host_write","host_delete"]}"#);
+        let s = parse_scopes(r#"{"groups":[1],"caps":["exec","host_write","host_delete","sftp"]}"#);
         assert!(s.allows_exec());
         assert!(s.allows_host_write());
         assert!(s.allows_host_delete());
+        assert!(s.allows_sftp());
 
         // 只有 exec 的旧令牌不会因为新增能力位而被动获得写权限
         let s = parse_scopes(r#"{"groups":[1],"caps":["exec"]}"#);
         assert!(!s.allows_host_write());
         assert!(!s.allows_host_delete());
+        assert!(!s.allows_sftp());
     }
 
-    /// 能力位白名单：三个开放能力位可签发，未知能力位一律 400
+    /// 能力位白名单：四个开放能力位可签发，未知能力位一律 400
     #[tokio::test]
     async fn validate_scopes_accepts_host_caps_only() {
         let dir = tempfile::tempdir().unwrap();
@@ -377,7 +390,12 @@ mod tests {
             .unwrap();
 
         let ok = AgentScopes {
-            caps: vec!["exec".into(), "host_write".into(), "host_delete".into()],
+            caps: vec![
+                "exec".into(),
+                "host_write".into(),
+                "host_delete".into(),
+                "sftp".into(),
+            ],
             ..Default::default()
         };
         assert!(validate_scopes(&pool, &ok).await.is_ok());
@@ -433,6 +451,11 @@ mod tests {
         assert!(!group_in_scope(&pool, &scopes, dev).await.unwrap());
         assert!(!group_in_scope(&pool, &scopes, 0).await.unwrap());
 
+        // 列目录用的一次性全集：授权目录自身 + 子树，不含范围外目录
+        let ids = authorized_group_ids(&pool, &scopes).await.unwrap();
+        assert!(ids.contains(&prod) && ids.contains(&web));
+        assert!(!ids.contains(&dev));
+
         // 授权目录被删后不再贡献授权
         sqlx::query("UPDATE groups SET is_del = 1 WHERE id = ?")
             .bind(prod)
@@ -441,6 +464,14 @@ mod tests {
             .unwrap();
         assert!(!group_in_scope(&pool, &scopes, prod).await.unwrap());
         assert!(!group_in_scope(&pool, &scopes, web).await.unwrap());
+        assert!(authorized_group_ids(&pool, &scopes)
+            .await
+            .unwrap()
+            .is_empty());
+
+        // 没授权任何目录时是空集（安全默认）
+        let none = AgentScopes::default();
+        assert!(authorized_group_ids(&pool, &none).await.unwrap().is_empty());
 
         pool.close().await;
     }

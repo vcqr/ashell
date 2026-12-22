@@ -12,8 +12,14 @@
 //! ashell-cli terminal-sessions            # 用户在 UI 里打开的终端
 //! ashell-cli terminal-exec <sid> -- uptime
 //! ashell-cli add-host --name web-1 --addr 10.0.0.5 --user root --gid 3
+//! ashell-cli sftp-put 12 ./app.tar.gz /srv/app.tar.gz   # 传文件（需 sftp 能力位）
+//! ashell-cli update-host 12 --port 2222      # 未传的字段保持不变
 //! ashell-cli delete-host 12 --yes         # 软删除，可恢复
 //! ashell-cli restore-host 12
+//! ashell-cli job-start 12 -- ./build.sh   # 后台长任务（>120s 用这个）
+//! ashell-cli job-logs 12 <job-id>         # 跟进度；job-kill 终止
+//! ashell-cli groups                       # 授权目录（拿 --gid）
+//! ashell-cli whoami                       # 当前凭据的范围与能力位
 //! ashell-cli mcp                         # stdio MCP 服务端，供 AI Agent 客户端拉起
 //! ```
 //!
@@ -33,7 +39,9 @@ use anyhow::{anyhow, bail, Context, Result};
 use ashell_lib::server::{self, ServerOptions};
 use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::{generate, Shell};
+use futures_util::StreamExt;
 use serde_json::{json, Value};
+use tokio::io::AsyncWriteExt;
 
 const DEFAULT_SERVER: &str = "http://127.0.0.1:8090";
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
@@ -72,6 +80,62 @@ struct Cli {
 enum Command {
     /// 列出令牌授权范围内的主机
     Hosts,
+
+    /// 列出令牌授权范围内的目录（add-host / update-host 的 --gid 要用）
+    Groups,
+
+    /// 当前凭据是谁、能做什么（名称 / 前缀 / 能力位 / 授权范围 / 过期时间）
+    Whoami,
+
+    /// 修改主机（需 host_write 能力位；未传的字段保持不变）
+    UpdateHost {
+        /// 主机 id 或名称
+        host: String,
+
+        /// 新名称
+        #[arg(long)]
+        name: Option<String>,
+
+        /// 新地址
+        #[arg(long)]
+        addr: Option<String>,
+
+        /// 新登录用户名
+        #[arg(long, visible_alias = "username")]
+        user: Option<String>,
+
+        /// 新端口（1-65535）
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..=65535))]
+        port: Option<u16>,
+
+        /// 新密码（明文入参，服务端加密存储；会进 shell 历史与进程列表，慎用）
+        #[arg(long, conflicts_with = "clear_password")]
+        password: Option<String>,
+
+        /// 清除已保存的密码
+        #[arg(long)]
+        clear_password: bool,
+
+        /// 新私钥文件路径
+        #[arg(long)]
+        private_key_path: Option<String>,
+
+        /// 移到目录 id（Agent 令牌只能移到授权目录内）
+        #[arg(long)]
+        gid: Option<i64>,
+
+        /// 新备注
+        #[arg(long)]
+        desc: Option<String>,
+
+        /// 新跳板机主机 id（必须在令牌范围内）
+        #[arg(long, conflicts_with = "no_jump_host")]
+        jump_host_id: Option<i64>,
+
+        /// 清除跳板机配置
+        #[arg(long)]
+        no_jump_host: bool,
+    },
 
     /// 新增主机（需 host_write 能力位或全局令牌；Agent 令牌只能落在授权目录内）
     AddHost {
@@ -130,6 +194,154 @@ enum Command {
     RestoreHost {
         /// 主机 id（软删主机不在列表里，只能按 id 指定）
         id: i64,
+    },
+
+    /// 列远端目录（需 sftp 能力位）
+    SftpLs {
+        /// 主机 id 或名称
+        host: String,
+
+        /// 远端绝对路径（缺省为会话当前目录）
+        path: Option<String>,
+
+        /// 用完即断开会话（默认保留，供后续命令复用）
+        #[arg(long)]
+        close: bool,
+    },
+
+    /// 下载远端文件（需 sftp 能力位）
+    SftpGet {
+        /// 主机 id 或名称
+        host: String,
+
+        /// 远端绝对路径
+        remote: String,
+
+        /// 写到 CLI 所在机器的路径（缺省取远端文件名写到当前目录）
+        #[arg(long, conflicts_with = "to_local")]
+        out: Option<PathBuf>,
+
+        /// 改为直接落到 AShell 所在机器的目录（绝对路径，文件名为远端 basename）
+        #[arg(long, conflicts_with = "out")]
+        to_local: Option<String>,
+
+        /// 目标已存在时覆盖（仅 --to-local 模式需要；流式模式由 --out 决定）
+        #[arg(long)]
+        force: bool,
+
+        /// 用完即断开会话
+        #[arg(long)]
+        close: bool,
+    },
+
+    /// 上传文件到远端（需 sftp 能力位）
+    SftpPut {
+        /// 主机 id 或名称
+        host: String,
+
+        /// 本地文件路径：默认是 CLI 所在机器的路径；加 --from-local 时是 AShell 所在机器的绝对路径
+        local: String,
+
+        /// 远端绝对路径
+        remote: String,
+
+        /// 改为读取 AShell 所在机器上的文件（此时 local 必须是绝对路径）
+        #[arg(long)]
+        from_local: bool,
+
+        /// 远端目标已存在时覆盖（默认拒绝）
+        #[arg(long)]
+        force: bool,
+
+        /// 用完即断开会话
+        #[arg(long)]
+        close: bool,
+    },
+
+    /// 在远端启动后台长任务（复用 exec 能力位；服务端不存状态，状态在远端文件里）
+    JobStart {
+        /// 主机 id 或名称
+        host: String,
+
+        /// 远端目录（绝对路径或 ~/...；缺省 ~/.ashell-jobs）
+        #[arg(long)]
+        workdir: Option<String>,
+
+        /// 要在远端后台执行的命令（写在 `--` 之后，原样传递）
+        #[arg(last = true, required = true, num_args = 1..)]
+        cmd: Vec<String>,
+    },
+
+    /// 列出远端目录下的后台任务
+    Jobs {
+        /// 主机 id 或名称
+        host: String,
+
+        /// 远端目录（与启动时一致）
+        #[arg(long)]
+        workdir: Option<String>,
+
+        /// 用完即断开会话
+        #[arg(long)]
+        close: bool,
+    },
+
+    /// 查后台任务状态（运行中 / 已结束含退出码）
+    JobStatus {
+        /// 主机 id 或名称
+        host: String,
+
+        /// 任务 id（job-start 输出）
+        job: String,
+
+        /// 远端目录（与启动时一致）
+        #[arg(long)]
+        workdir: Option<String>,
+
+        /// 用完即断开会话
+        #[arg(long)]
+        close: bool,
+    },
+
+    /// 读后台任务日志（远端 tail -c；默认 200KB，超出部分截断）
+    JobLogs {
+        /// 主机 id 或名称
+        host: String,
+
+        /// 任务 id
+        job: String,
+
+        /// 远端目录（与启动时一致）
+        #[arg(long)]
+        workdir: Option<String>,
+
+        /// 本次最多读取多少字节（默认 200000，上限 1000000）
+        #[arg(
+            long,
+            value_parser = clap::value_parser!(u32).range(1..=1000000)
+        )]
+        bytes: Option<u32>,
+
+        /// 用完即断开会话
+        #[arg(long)]
+        close: bool,
+    },
+
+    /// 终止后台任务（TERM 任务记录的 shell pid；命令派生的子进程可能存活）
+    JobKill {
+        /// 主机 id 或名称
+        host: String,
+
+        /// 任务 id
+        job: String,
+
+        /// 远端目录（与启动时一致）
+        #[arg(long)]
+        workdir: Option<String>,
+
+        /// 用完即断开会话
+        #[arg(long)]
+        close: bool,
     },
 
     /// 执行一条命令（默认复用该主机会话并保留，退出码透传远端）
@@ -431,6 +643,108 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             print_hosts(&data, opts.json);
             Ok(0)
         }
+        Command::Groups => {
+            let data = call(
+                &client,
+                opts,
+                reqwest::Method::GET,
+                "/api/agent/groups",
+                None,
+            )
+            .await?;
+            print_groups(&data, opts.json);
+            Ok(0)
+        }
+        Command::Whoami => {
+            let data = call(
+                &client,
+                opts,
+                reqwest::Method::GET,
+                "/api/agent/whoami",
+                None,
+            )
+            .await?;
+            print_whoami(&data, opts.json);
+            Ok(0)
+        }
+        Command::UpdateHost {
+            host,
+            name,
+            addr,
+            user,
+            port,
+            password,
+            clear_password,
+            private_key_path,
+            gid,
+            desc,
+            jump_host_id,
+            no_jump_host,
+        } => {
+            let hosts = call(
+                &client,
+                opts,
+                reqwest::Method::GET,
+                "/api/agent/hosts",
+                None,
+            )
+            .await?;
+            let id = resolve_host(&hosts, &host)?;
+
+            // 只发传了的字段：未传即不变（服务端对 desc / private_key_path 等是
+            // 「缺省即清空」，少发一个键就会把值抹掉）
+            let mut body = json!({});
+            if let Some(obj) = body.as_object_mut() {
+                if let Some(v) = name {
+                    obj.insert("name".into(), json!(v));
+                }
+                if let Some(v) = addr {
+                    obj.insert("addr".into(), json!(v));
+                }
+                if let Some(v) = user {
+                    obj.insert("username".into(), json!(v));
+                }
+                if let Some(v) = port {
+                    obj.insert("port".into(), json!(v.to_string()));
+                }
+                if let Some(v) = password {
+                    obj.insert("password".into(), json!(v));
+                }
+                if clear_password {
+                    obj.insert("clear_password".into(), json!(true));
+                }
+                if let Some(v) = private_key_path {
+                    obj.insert("private_key_path".into(), json!(v));
+                }
+                if let Some(v) = gid {
+                    obj.insert("gid".into(), json!(v));
+                }
+                if let Some(v) = desc {
+                    obj.insert("desc".into(), json!(v));
+                }
+                if let Some(v) = jump_host_id {
+                    obj.insert("jump_host_id".into(), json!(v));
+                }
+                if no_jump_host {
+                    obj.insert("clear_jump_host".into(), json!(true));
+                }
+            }
+            if body.as_object().is_some_and(|o| o.is_empty()) {
+                bail!("update-host needs at least one field to change");
+            }
+
+            let data = call(
+                &client,
+                opts,
+                reqwest::Method::PUT,
+                &format!("/api/agent/hosts/{id}"),
+                Some(body),
+            )
+            .await
+            .context("update host")?;
+            print_host(&data, opts.json);
+            Ok(0)
+        }
         Command::AddHost {
             name,
             addr,
@@ -529,6 +843,213 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             .await
             .context("restore host")?;
             print_host(&data, opts.json);
+            Ok(0)
+        }
+        Command::SftpLs { host, path, close } => {
+            let sid = open_host_session(&client, opts, &host).await?;
+            let mut query = format!("sid={}", encode_query(&sid));
+            if let Some(p) = &path {
+                query.push_str(&format!("&path={}", encode_query(p)));
+            }
+            let result = call(
+                &client,
+                opts,
+                reqwest::Method::GET,
+                &format!("/api/agent/sftp/list?{query}"),
+                None,
+            )
+            .await;
+            if close {
+                close_host_session(&client, opts, &sid).await;
+            }
+            print_sftp_list(&result.context("sftp ls")?, opts.json);
+            Ok(0)
+        }
+        Command::SftpGet {
+            host,
+            remote,
+            out,
+            to_local,
+            force,
+            close,
+        } => {
+            let sid = open_host_session(&client, opts, &host).await?;
+            let result = sftp_get(&client, opts, &sid, &remote, out, to_local, force).await;
+            if close {
+                close_host_session(&client, opts, &sid).await;
+            }
+            result.context("sftp get")?;
+            Ok(0)
+        }
+        Command::SftpPut {
+            host,
+            local,
+            remote,
+            from_local,
+            force,
+            close,
+        } => {
+            let sid = open_host_session(&client, opts, &host).await?;
+            let result = sftp_put(&client, opts, &sid, &local, &remote, from_local, force).await;
+            if close {
+                close_host_session(&client, opts, &sid).await;
+            }
+            let data = result.context("sftp put")?;
+            print_transfer(&data, "uploaded", opts.json);
+            Ok(0)
+        }
+        Command::JobStart { host, workdir, cmd } => {
+            let cmd = cmd.join(" ");
+            if cmd.trim().is_empty() {
+                bail!("job-start needs a command, e.g. `ashell-cli job-start 1 -- ./build.sh`");
+            }
+            let sid = open_host_session(&client, opts, &host).await?;
+            let data = call(
+                &client,
+                opts,
+                reqwest::Method::POST,
+                "/api/agent/jobs",
+                Some(json!({ "sid": sid, "cmd": cmd, "workdir": workdir })),
+            )
+            .await
+            .context("job start")?;
+            print_job_started(&data, opts.json);
+            Ok(0)
+        }
+        Command::Jobs {
+            host,
+            workdir,
+            close,
+        } => {
+            let sid = open_host_session(&client, opts, &host).await?;
+            let mut query = format!("sid={}", encode_query(&sid));
+            if let Some(wd) = &workdir {
+                query.push_str(&format!("&workdir={}", encode_query(wd)));
+            }
+            let result = call(
+                &client,
+                opts,
+                reqwest::Method::GET,
+                &format!("/api/agent/jobs?{query}"),
+                None,
+            )
+            .await;
+            if close {
+                close_host_session(&client, opts, &sid).await;
+            }
+            let data = result.context("job list")?;
+            if opts.json {
+                println!("{data}");
+            } else {
+                let Some(list) = data.as_array() else {
+                    println!("(no data)");
+                    return Ok(0);
+                };
+                if list.is_empty() {
+                    println!("(no jobs in this workdir)");
+                    return Ok(0);
+                }
+                for j in list {
+                    let id = j.get("job_id").and_then(Value::as_str).unwrap_or("-");
+                    let finished = j.get("finished").and_then(Value::as_bool).unwrap_or(false);
+                    println!(
+                        "{id:<36} {}",
+                        if finished { "finished" } else { "running?" }
+                    );
+                }
+            }
+            Ok(0)
+        }
+        Command::JobStatus {
+            host,
+            job,
+            workdir,
+            close,
+        } => {
+            let sid = open_host_session(&client, opts, &host).await?;
+            let result = job_ctrl_query(&client, opts, &sid, &workdir, &job, "/status", None).await;
+            if close {
+                close_host_session(&client, opts, &sid).await;
+            }
+            let data = result.context("job status")?;
+            if opts.json {
+                println!("{data}");
+            } else {
+                let state = data.get("state").and_then(Value::as_str).unwrap_or("-");
+                let exit = data.get("exit_code").and_then(Value::as_i64);
+                match exit {
+                    Some(code) => println!("{state} (exit {code})"),
+                    None => println!("{state}"),
+                }
+            }
+            Ok(0)
+        }
+        Command::JobLogs {
+            host,
+            job,
+            workdir,
+            bytes,
+            close,
+        } => {
+            let sid = open_host_session(&client, opts, &host).await?;
+            let mut query = String::new();
+            if let Some(b) = bytes {
+                query.push_str(&format!("&bytes={b}"));
+            }
+            let result =
+                job_ctrl_query(&client, opts, &sid, &workdir, &job, "/logs", Some(query)).await;
+            if close {
+                close_host_session(&client, opts, &sid).await;
+            }
+            let data = result.context("job logs")?;
+            if opts.json {
+                println!("{data}");
+                return Ok(0);
+            }
+            if let Some(out) = data.get("output").and_then(Value::as_str) {
+                print!("{out}");
+                if !out.is_empty() && !out.ends_with('\n') {
+                    println!();
+                }
+            }
+            if data
+                .get("truncated")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                eprintln!(
+                    "ashell-cli: log truncated at the requested cap ({} bytes shown)",
+                    bytes.unwrap_or(200_000)
+                );
+            }
+            Ok(0)
+        }
+        Command::JobKill {
+            host,
+            job,
+            workdir,
+            close,
+        } => {
+            let sid = open_host_session(&client, opts, &host).await?;
+            let body = json!({ "sid": sid, "job": job, "workdir": workdir });
+            let result = call(
+                &client,
+                opts,
+                reqwest::Method::POST,
+                "/api/agent/jobs/kill",
+                Some(body),
+            )
+            .await;
+            if close {
+                close_host_session(&client, opts, &sid).await;
+            }
+            let data = result.context("job kill")?;
+            if opts.json {
+                println!("{data}");
+            } else {
+                let id = data.get("job_id").and_then(Value::as_str).unwrap_or("-");
+                println!("terminated {id} (SIGTERM; child processes may survive)");
+            }
             Ok(0)
         }
         Command::Sessions => {
@@ -849,6 +1370,152 @@ async fn exec(
     })
 }
 
+/// 解析主机并建立（或复用）会话，返回 sid。SFTP / 后台任务复用 exec 的会话模型：
+/// 同一主机已有会话直接复用，多个文件操作不必重复握手。
+async fn open_host_session(client: &reqwest::Client, opts: &Opts, target: &str) -> Result<String> {
+    let hosts = call(client, opts, reqwest::Method::GET, "/api/agent/hosts", None).await?;
+    let host_id = resolve_host(&hosts, target)?;
+    let created = call(
+        client,
+        opts,
+        reqwest::Method::POST,
+        "/api/agent/sessions",
+        Some(json!({ "host_id": host_id, "reuse": true })),
+    )
+    .await
+    .context("connect")?;
+    created
+        .get("sid")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| anyhow!("connect response has no sid"))
+}
+
+/// `--close`：断开本次用的会话；失败只告警，不影响已经完成的传输
+async fn close_host_session(client: &reqwest::Client, opts: &Opts, sid: &str) {
+    if let Err(e) = call(
+        client,
+        opts,
+        reqwest::Method::DELETE,
+        &format!("/api/agent/sessions/{sid}"),
+        None,
+    )
+    .await
+    {
+        eprintln!("ashell-cli: warning: disconnect {sid} failed: {e:#}");
+    }
+}
+
+/// 下载：默认流式（字节经 CLI 落盘到调用方机器）；`to_local` 时由服务端直接写到
+/// AShell 所在机器的目录
+#[allow(clippy::too_many_arguments)]
+async fn sftp_get(
+    client: &reqwest::Client,
+    opts: &Opts,
+    sid: &str,
+    remote: &str,
+    out: Option<PathBuf>,
+    to_local: Option<String>,
+    force: bool,
+) -> Result<()> {
+    if let Some(dir) = to_local {
+        let data = call(
+            client,
+            opts,
+            reqwest::Method::POST,
+            "/api/agent/sftp/download-to-local",
+            Some(json!({
+                "sid": sid,
+                "remote_path": remote,
+                "local_dir": dir,
+                "force": force,
+            })),
+        )
+        .await?;
+        print_transfer(&data, "downloaded", opts.json);
+        return Ok(());
+    }
+
+    let path = format!(
+        "/api/agent/sftp/download?sid={}&filename={}",
+        encode_query(sid),
+        encode_query(remote)
+    );
+    let resp = call_raw(client, opts, reqwest::Method::GET, &path).await?;
+    let target = out.unwrap_or_else(|| {
+        PathBuf::from(
+            remote
+                .rsplit('/')
+                .next()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("download"),
+        )
+    });
+    let mut file = tokio::fs::File::create(&target)
+        .await
+        .with_context(|| format!("create {}", target.display()))?;
+    let mut written: u64 = 0;
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.context("read response body")?;
+        file.write_all(&chunk)
+            .await
+            .with_context(|| format!("write {}", target.display()))?;
+        written += chunk.len() as u64;
+    }
+    file.flush().await?;
+
+    if opts.json {
+        println!(
+            "{}",
+            json!({ "local_path": target.to_string_lossy(), "bytes": written })
+        );
+    } else {
+        println!("downloaded {written} bytes -> {}", target.display());
+    }
+    Ok(())
+}
+
+/// 上传：默认流式读取 CLI 所在机器的文件；`from_local` 时由服务端读取 AShell
+/// 所在机器的绝对路径文件
+async fn sftp_put(
+    client: &reqwest::Client,
+    opts: &Opts,
+    sid: &str,
+    local: &str,
+    remote: &str,
+    from_local: bool,
+    force: bool,
+) -> Result<Value> {
+    if from_local {
+        return call(
+            client,
+            opts,
+            reqwest::Method::POST,
+            "/api/agent/sftp/upload-from-local",
+            Some(json!({
+                "sid": sid,
+                "local_path": local,
+                "remote_path": remote,
+                "force": force,
+            })),
+        )
+        .await;
+    }
+
+    let part = reqwest::multipart::Part::file(local)
+        .await
+        .with_context(|| format!("open {local}"))?;
+    let form = reqwest::multipart::Form::new().part("file", part);
+    let path = format!(
+        "/api/agent/sftp/upload?sid={}&filename={}&force={}",
+        encode_query(sid),
+        encode_query(remote),
+        force
+    );
+    call_multipart(client, opts, &path, form).await
+}
+
 /// 主机可按 id 或名称指定；名称重复时报错而不是随便挑一台
 pub fn resolve_host(hosts: &Value, target: &str) -> Result<i64> {
     let list = hosts
@@ -917,6 +1584,82 @@ pub async fn call(
     }
 
     Ok(value.get("data").cloned().unwrap_or(Value::Null))
+}
+
+/// 取二进制响应（文件下载）：鉴权与错误口径同 [`call`]，但不解析 JSON
+pub async fn call_raw(
+    client: &reqwest::Client,
+    opts: &Opts,
+    method: reqwest::Method,
+    path: &str,
+) -> Result<reqwest::Response> {
+    let url = format!("{}{path}", opts.server);
+    let resp = client
+        .request(method.clone(), &url)
+        .header("Authorization", format!("Bearer {}", opts.token))
+        .send()
+        .await
+        .with_context(|| format!("{method} {url}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        let msg = value
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or(text.as_str());
+        if status == reqwest::StatusCode::UNAUTHORIZED {
+            bail!("{method} {path}: unauthorized — token invalid, expired or revoked");
+        }
+        bail!("{method} {path} failed ({}): {msg}", status.as_u16());
+    }
+    Ok(resp)
+}
+
+/// multipart 上传：鉴权与错误口径同 [`call`]。`Part::file` 是流式的，不把文件读进内存
+pub async fn call_multipart(
+    client: &reqwest::Client,
+    opts: &Opts,
+    path: &str,
+    form: reqwest::multipart::Form,
+) -> Result<Value> {
+    let url = format!("{}{path}", opts.server);
+    let resp = client
+        .post(&url)
+        .header("Authorization", format!("Bearer {}", opts.token))
+        .multipart(form)
+        .send()
+        .await
+        .with_context(|| format!("POST {url}"))?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    if !status.is_success() {
+        let msg = value
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or(text.as_str());
+        if status == reqwest::StatusCode::UNAUTHORIZED {
+            bail!("POST {path}: unauthorized — token invalid, expired or revoked");
+        }
+        bail!("POST {path} failed ({}): {msg}", status.as_u16());
+    }
+    Ok(value.get("data").cloned().unwrap_or(Value::Null))
+}
+
+/// 查询参数百分号编码（只保留 unreserved 字符）：远端路径里的 `?` `#` `&` 空格
+/// 不编码会破坏 query，sid 同理
+pub fn encode_query(v: &str) -> String {
+    let mut out = String::with_capacity(v.len());
+    for b in v.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
 
 /// 打印审计行（服务端按 id 降序返回）；`since` 给定时只打印 id 更大的新行。
@@ -993,6 +1736,172 @@ fn print_host(data: &Value, as_json: bool) {
         return;
     }
     print_host_row(data);
+}
+
+fn print_groups(data: &Value, as_json: bool) {
+    if as_json {
+        println!("{data}");
+        return;
+    }
+    let Some(list) = data.as_array() else {
+        println!("(no data)");
+        return;
+    };
+    if list.is_empty() {
+        println!("(no folders in this token's scope)");
+        return;
+    }
+    for g in list {
+        let id = g.get("id").and_then(Value::as_i64).unwrap_or(0);
+        let name = g.get("name").and_then(Value::as_str).unwrap_or("-");
+        let parent = g.get("parent_id").and_then(Value::as_i64).unwrap_or(0);
+        let level = g.get("level").and_then(Value::as_i64).unwrap_or(0);
+        println!("{id:<6} {name:<24} parent {parent:<6} level {level}");
+    }
+}
+
+/// job-status / job-logs 共用的 query 组装（workdir / job 都要编码）
+async fn job_ctrl_query(
+    client: &reqwest::Client,
+    opts: &Opts,
+    sid: &str,
+    workdir: &Option<String>,
+    job: &str,
+    action: &str,
+    extra: Option<String>,
+) -> Result<Value> {
+    let mut query = format!("sid={}", encode_query(sid));
+    if let Some(wd) = workdir {
+        query.push_str(&format!("&workdir={}", encode_query(wd)));
+    }
+    query.push_str(&format!("&job={}", encode_query(job)));
+    if let Some(extra) = extra {
+        query.push_str(&extra);
+    }
+    call(
+        client,
+        opts,
+        reqwest::Method::GET,
+        &format!("/api/agent/jobs{action}?{query}"),
+        None,
+    )
+    .await
+}
+
+fn print_job_started(data: &Value, as_json: bool) {
+    if as_json {
+        println!("{data}");
+        return;
+    }
+    let id = data.get("job_id").and_then(Value::as_str).unwrap_or("-");
+    let pid = data.get("pid").and_then(Value::as_u64);
+    let log = data.get("log_path").and_then(Value::as_str).unwrap_or("-");
+    match pid {
+        Some(p) => println!("job {id} started (pid {p})"),
+        None => println!("job {id} started (pid unknown)"),
+    }
+    println!("log:  {log}");
+    println!("follow with: ashell-cli job-logs <host> {id}");
+}
+
+fn print_sftp_list(data: &Value, as_json: bool) {
+    if as_json {
+        println!("{data}");
+        return;
+    }
+    let path = data.get("path").and_then(Value::as_str).unwrap_or(".");
+    println!("{path}");
+    let Some(files) = data.get("files").and_then(Value::as_array) else {
+        println!("(no data)");
+        return;
+    };
+    for f in files {
+        let name = f.get("file_name").and_then(Value::as_str).unwrap_or("-");
+        let kind = f.get("file_type").and_then(Value::as_str).unwrap_or("-");
+        let size = f.get("size").and_then(Value::as_str).unwrap_or("-");
+        let link = f
+            .get("link_path")
+            .and_then(Value::as_str)
+            .map(|l| format!(" -> {l}"))
+            .unwrap_or_default();
+        println!("{size:>10} {kind:<10} {name}{link}");
+    }
+}
+
+/// 传输结果（上传 / 本机路径下载）：服务端回 `{path|local_path, bytes}`
+fn print_transfer(data: &Value, verb: &str, as_json: bool) {
+    if as_json {
+        println!("{data}");
+        return;
+    }
+    let bytes = data.get("bytes").and_then(Value::as_u64).unwrap_or(0);
+    let path = data
+        .get("path")
+        .or_else(|| data.get("local_path"))
+        .and_then(Value::as_str)
+        .unwrap_or("-");
+    println!("{verb} {bytes} bytes -> {path}");
+}
+
+fn print_whoami(data: &Value, as_json: bool) {
+    if as_json {
+        println!("{data}");
+        return;
+    }
+    let name = data.get("name").and_then(Value::as_str).unwrap_or("-");
+    let global = data.get("global").and_then(Value::as_bool).unwrap_or(false);
+    if global {
+        println!("{name}  (global access token: every host, every capability)");
+        return;
+    }
+
+    let prefix = data.get("prefix").and_then(Value::as_str).unwrap_or("-");
+    println!("{name}  ({prefix})");
+    let scopes = data.get("scopes");
+    let list = |key: &str| -> String {
+        scopes
+            .and_then(|s| s.get(key))
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .map(|v| match v {
+                        Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default()
+    };
+    let flag = |key: &str| {
+        scopes
+            .and_then(|s| s.get(key))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    };
+
+    println!("capabilities:      {}", non_empty(&list("caps"), "(none)"));
+    println!(
+        "folders:           {}",
+        non_empty(&list("groups"), "(none)")
+    );
+    println!("hosts:             {}", non_empty(&list("hosts"), "(none)"));
+    println!("dangerous allowed: {}", flag("allow_dangerous"));
+    println!("terminal reuse:    {}", flag("allow_terminal"));
+    println!(
+        "expires:           {}",
+        data.get("expires_at")
+            .and_then(Value::as_str)
+            .unwrap_or("never")
+    );
+}
+
+fn non_empty(s: &str, fallback: &str) -> String {
+    if s.is_empty() {
+        fallback.to_string()
+    } else {
+        s.to_string()
+    }
 }
 
 fn print_host_row(h: &Value) {

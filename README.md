@@ -293,9 +293,13 @@ ashell-cli --json exec 12 -- df -h        # 机器可读输出（含 sid / reuse
 ashell-cli sessions                       # 本令牌名下的会话
 ashell-cli disconnect <sid>               # 主动断开会话
 ashell-cli --global-token <令牌> audit -f  # 跟随操作审计日志（仅全局令牌可用）
-ashell-cli add-host --name web-1 --addr 10.0.0.5 --user root --gid 3   # 新增主机（需 host_write）
+ashell-cli update-host 12 --port 2222     # 修改主机（需 host_write；未传的字段保持不变）
 ashell-cli delete-host 12 --yes           # 软删除主机（需 host_delete）
 ashell-cli restore-host 12                # 恢复被软删的主机（需 host_delete）
+ashell-cli groups                         # 授权目录（--gid 用）
+ashell-cli whoami                         # 当前凭据的范围与能力位
+ashell-cli sftp-put 12 ./app.conf /etc/app.conf   # 传文件（需 sftp 能力位）
+ashell-cli job-start 12 -- ./deploy.sh    # 后台长任务（>120s）
 ```
 
 会话**默认复用**：同一台主机已有会话时直接复用连接（复用前先探活，连接已断自动重建），
@@ -312,13 +316,44 @@ ashell-cli restore-host 12                # 恢复被软删的主机（需 host_
   `--jump-host-id`。Agent 令牌**只能落在授权目录内**（根目录恒不可写）；跳板机也必须在范围内。
   密码加密存储、接口不回显（`--password` 会进 shell 历史与进程列表，能用私钥路径就用私钥路径）；
   新主机的 SSH 主机密钥不自动信任，首次 `exec` 返回 409，需在界面里信任。
+- `update-host`（`host_write`）：修改已有主机，未传的字段保持不变（`--clear-password` /
+  `--no-jump-host` 显式清除）；只能改 SSH 主机，换目录 / 换跳板机同样受范围校验。
+- `groups` / `whoami`：授权目录 id 与当前令牌的范围、能力位（无需能力位，只读自身范围）。
 - `delete-host <host> --yes`（`host_delete`）：软删除，凭证保留；**不加 `--yes` 只回显目标并以
   退出码 2 结束**。被其他主机当作跳板机引用时拒绝（400）。
 - `restore-host <id>`（`host_delete`）：恢复软删主机，只接受 id；所属目录已删或跳板机仍是
   删除态时返回 409。
-- 对应接口：`POST /api/agent/hosts`、`DELETE /api/agent/hosts/{id}`、
-  `POST /api/agent/hosts/{id}/restore`；MCP 工具 `add_host` / `delete_host`（需 `confirm: true`）/
-  `restore_host`。
+- 对应接口：`POST /api/agent/hosts`、`PUT /api/agent/hosts/{id}`、`DELETE /api/agent/hosts/{id}`、
+  `POST /api/agent/hosts/{id}/restore`、`GET /api/agent/groups`、`GET /api/agent/whoami`；
+  MCP 工具 `add_host` / `update_host` / `delete_host`（需 `confirm: true`）/ `restore_host` /
+  `list_groups` / `whoami`。
+
+### 文件传输（sftp 能力位）
+
+`sftp` 能力位（默认关，创建令牌时开启）开放授权范围内主机的列目录 / 上传 / 下载：
+
+- `sftp-put` / `sftp-get` 默认流式：字节在调用方与远端之间流动，落盘位置是 CLI 所在机器；
+  `--from-local` / `--to-local` 改为读写 **AShell 所在机器**的绝对路径——授予 `sftp` 能力位
+  等于允许 agent 读写该机器上运行用户可访问的文件，只给可信 agent。
+- 远端路径必须绝对路径；目标已存在默认拒绝（409），加 `--force` 才覆盖。每次操作记审计。
+- 接口：`GET /api/agent/sftp/list`、`GET /api/agent/sftp/download`、`POST /api/agent/sftp/upload`
+  （multipart 流式）、`POST /api/agent/sftp/download-to-local`、`POST /api/agent/sftp/upload-from-local`；
+  MCP 工具 `sftp_list` / `sftp_download` / `sftp_upload` 只走文本。
+
+### 后台长任务（超过 120 秒）
+
+`exec` / `terminal-exec` 有 120s 硬上限；`job-start` 把命令包成 `nohup` 在远端脱离会话，
+日志 / 退出码 / pid 落在远端 workdir（缺省 `~/.ashell-jobs`）：
+
+- `job-start <host> -- <cmd>` 返回 job id 与日志路径；`job-logs`（远端 `tail -c`，默认 200KB）、
+  `job-status`（running / done / gone）、`job-kill`（SIGTERM 任务 shell）、`jobs` 列表。
+- **服务端不存状态**：job 由「主机 + workdir + job id」定位，每次控制都带同一台主机；
+  AShell 重启不影响远端进程，远端文件不自动清理。
+- 危险命令护栏同样生效，且 `nohup` / `setsid` / `sh -c '…'` 包装不会绕过检测（原始命令与
+  包装后的完整命令行各查一次）。
+- 接口：`POST /api/agent/jobs`、`GET /api/agent/jobs`、`GET /api/agent/jobs/status`、
+  `GET /api/agent/jobs/logs`、`POST /api/agent/jobs/kill`；MCP 工具 `job_start` / `list_jobs` /
+  `job_status` / `job_logs` / `job_kill`。
 
 ### Shell 补全
 

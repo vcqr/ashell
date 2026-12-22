@@ -530,17 +530,58 @@ static CHMOD_HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^chmod\b").un
 static CHMOD_R_FLAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s-[a-z]*r").unwrap());
 static FDISK_HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^fdisk\b").unwrap());
 static FDISK_LIST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s-l\b").unwrap());
-static PREFIX_STRIP: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(?:env\s+|[A-Za-z0-9_]+=\S*\s+|sudo\s+)+").unwrap());
+static PREFIX_STRIP: LazyLock<Regex> = LazyLock::new(|| {
+    // env / VAR=value / sudo 之外再剥「只负责启动、不改变语义」的包装器：
+    // nohup / setsid / time / nice —— 后台任务与长任务包装全靠它们，
+    // 不剥的话段首锚定的内容规则会被包装词挡住（`nohup rm -rf /` 直接放行）
+    Regex::new(
+        r"^(?:env\s+|[A-Za-z0-9_]+=\S*\s+|sudo\s+|nohup\s+|setsid\s+|time\s+|nice(?:\s+-n\s+\S+)?\s+)+",
+    )
+    .unwrap()
+});
+/// 递归检测的最大层数：防止 `sh -c "sh -c \"sh -c ...\""` 之类的嵌套把栈打深
+const MAX_NESTED_DEPTH: usize = 4;
 static ECHO_HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:echo|printf)\b").unwrap());
+
+/// `sh -c '<inner>'` / `bash -lc "<inner>"` 的内层命令。
+///
+/// 段内引号已在归一化时去掉，所以内层直接是 `-c` 之后的全部内容。选项 token 宽松匹配
+/// （含 `c` 即可，覆盖 `-c` / `-lc` / `-ec`），中途出现的非选项 token 继续往后找——
+/// 宁可多查一次内层，也不要因为 `sh -o pipefail -c ...` 这类写法漏检。
+fn shell_dash_c_inner(bare: &str) -> Option<&str> {
+    let rest = bare.trim_start();
+    let name_end = rest.find(char::is_whitespace)?;
+    if !matches!(
+        &rest[..name_end],
+        "sh" | "bash" | "zsh" | "dash" | "ksh" | "ash"
+    ) {
+        return None;
+    }
+    let mut rest = rest[name_end..].trim_start();
+    loop {
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let token = &rest[..end];
+        let after = rest[end..].trim_start();
+        if token.starts_with('-') && token.contains('c') {
+            return (!after.is_empty()).then_some(after);
+        }
+        if after.is_empty() {
+            return None;
+        }
+        rest = after;
+    }
+}
 static SEGMENT_SPLIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[;|&\r\n]|\$\(|`").unwrap());
 
-/// 单段归一化：去引号、小写、压缩空白
+/// 单段归一化：去引号与转义反斜杠、小写、压缩空白。
+///
+/// 反斜杠也要去掉：`sh -c "sh -c \"rm -rf /\""` 这类多层转义残留的 `\` 会挡在段首动词
+/// 前面，让锚定段首的内容规则漏检。
 fn normalize_segment(seg: &str) -> String {
     let mut out = String::with_capacity(seg.len());
     let mut prev_space = false;
     for c in seg.chars() {
-        if c == '\'' || c == '"' {
+        if c == '\'' || c == '"' || c == '\\' {
             continue;
         }
         let c = c.to_ascii_lowercase();
@@ -575,6 +616,10 @@ fn composite_rule_hit(bare: &str) -> Option<&'static str> {
 /// 定位与原版一致：防模型犯错/幻觉/被注入的护栏，不是对抗攻击者的安全边界。
 /// 变量间接引用（`CMD="rm -rf /"; $CMD`）静态检测覆盖不到，属已知残余风险。
 pub fn detect_danger(cmd: &str) -> DangerVerdict {
+    detect_danger_depth(cmd, 0)
+}
+
+fn detect_danger_depth(cmd: &str, depth: usize) -> DangerVerdict {
     // 续行符先拼回一行
     let joined = cmd.replace("\\\r\n", " ").replace("\\\n", " ");
 
@@ -600,10 +645,21 @@ pub fn detect_danger(cmd: &str) -> DangerVerdict {
             }
         }
 
-        // 剥离 env / VAR=value / sudo 前缀，让规则锚定的段首动词暴露出来
+        // 剥离 env / VAR=value / sudo / nohup / setsid / time / nice 前缀，
+        // 让规则锚定的段首动词暴露出来
         let bare = PREFIX_STRIP.replace(&seg, "").into_owned();
         if bare.is_empty() {
             continue;
+        }
+
+        // `sh -c '<inner>'`：内层才是真正执行的命令，递归再查一遍
+        if depth < MAX_NESTED_DEPTH {
+            if let Some(inner) = shell_dash_c_inner(&bare) {
+                let verdict = detect_danger_depth(inner, depth + 1);
+                if verdict.dangerous {
+                    return verdict;
+                }
+            }
         }
 
         // echo/printf 的参数是数据不是命令，跳过内容规则（敏感目标已在上面查过）
@@ -715,6 +771,41 @@ mod tests {
         assert!(dangerous("sudo rm -rf /"));
         assert!(dangerous("FOO=1 sudo reboot"));
         assert!(dangerous("env FOO=1 shutdown now"));
+    }
+
+    /// 后台任务 / 长任务包装不得绕过段首锚定的内容规则
+    #[test]
+    fn wrapper_prefixes_do_not_hide_danger() {
+        for cmd in [
+            "nohup rm -rf / &",
+            "setsid nohup rm -rf /var/data",
+            "setsid nohup sh -c 'rm -rf /' > /tmp/x.log 2>&1 &",
+            "time rm -f /etc/hosts",
+            "nice -n 10 rm -rf /",
+            "nohup shutdown -h now &",
+            "nohup sh -c 'cd /srv && rm -rf /var/data' &",
+        ] {
+            assert!(dangerous(cmd), "should be dangerous: {cmd}");
+        }
+    }
+
+    /// `sh -c` 的内层命令递归检测；内层无害时不误伤
+    #[test]
+    fn shell_dash_c_inner_command_is_inspected() {
+        assert!(dangerous("sh -c 'rm -rf /'"));
+        assert!(dangerous("bash -lc 'reboot'"));
+        assert!(dangerous("zsh -c \"cd /srv && rm -rf /var/data\""));
+        // 嵌套到上限仍能命中
+        assert!(dangerous("sh -c \"sh -c 'sh -c \\\"rm -rf /\\\"'\""));
+
+        for cmd in [
+            "sh -c 'cd /srv/app && git pull'",
+            "sh -c 'echo done'",
+            "bash -lc 'systemctl status nginx'",
+            "sh -c 'grep \"rm -rf\" notes.txt'",
+        ] {
+            assert!(!dangerous(cmd), "should pass: {cmd}");
+        }
     }
 
     #[test]

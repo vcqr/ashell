@@ -527,6 +527,7 @@ function scopeText(tok: AgentToken): string {
     const caps = s.caps ?? []
     if (caps.includes("host_write")) parts.push(t("settings.agentTokens.allowHostWriteTag"))
     if (caps.includes("host_delete")) parts.push(t("settings.agentTokens.allowHostDeleteTag"))
+    if (caps.includes("sftp")) parts.push(t("settings.agentTokens.allowSftpTag"))
     return parts.join(" · ")
   } catch {
     return t("common.unknown")
