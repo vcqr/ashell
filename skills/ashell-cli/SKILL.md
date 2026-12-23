@@ -119,7 +119,7 @@ ashell-cli sftp-get 12 /etc/app.conf --to-local /tmp/    # 改为落到 AShell �
 ashell-cli job-start 12 -- ./deploy.sh     # 返回 job id 与日志路径
 ashell-cli job-logs 12 <job-id>            # 看进度（tail，默认 200KB）
 ashell-cli job-status 12 <job-id>          # running / done (exit N) / gone
-ashell-cli job-kill 12 <job-id>            # SIGTERM 任务 shell（子进程可能存活）
+ashell-cli job-kill 12 <job-id>            # KILL 任务 shell（子进程可能存活）
 ashell-cli jobs 12                          # 列 workdir 下的任务（AShell 重启后仍在）
 ```
 

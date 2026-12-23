@@ -11,7 +11,7 @@
 //!   **原始命令与最终下发的完整命令行各过一次** [`guard_dangerous`]，且
 //!   `detect_danger` 已剥 `nohup` / `setsid` / `sh -c` 包装（见 `service::agent`）。
 //! - job 的远端文件不会自动清理：`--workdir` 交给调用方，删不删自己决定。
-//! - `job-kill` 只 TERM 掉记录的 shell pid，命令派生的子进程可能存活。
+//! - `job-kill` 只 KILL 掉记录的 shell pid，命令派生的子进程可能存活。
 
 use std::time::Duration;
 
@@ -199,11 +199,20 @@ fn build_start_command(wd: &str, job_id: &str, cmd: &str) -> String {
     let log = format!("{wd}/{job_id}.log");
     let pid = format!("{wd}/{job_id}.pid");
     let exit = format!("{wd}/{job_id}.exit");
-    let inner = format!("echo $$ > {pid}; {{ {cmd} ; }}; echo $? > {exit}");
+    // 退出码用 EXIT trap 落盘而不是 `; echo $?`：`exit 3` 这类命令会直接结束包装 shell，
+    // 顺序 echo 永远执行不到（e2e 实测 status 误报 gone）；trap 在 shell 退出时兜住。
+    // `{cmd}` 不加花括号组：组会多一层子 shell，job-kill 时 TERM 打不到真正在跑的命令。
+    let inner = format!("echo $$ > {pid}; trap 'echo $? > {exit}' EXIT; {cmd}");
     // inner 经 sh_quote 单引号转义后交给 `sh -c`，用户命令里的引号 / $() 原样保留语义
     let quoted = sftp_svc::sh_quote(&inner);
+    // 注意必须用换行分隔语句，不能写 `mkdir && cd && nohup ... &`：shell 里 `&` 作用于
+    // 整条 && 列表，会后台拉起一个继承通道 stdout/stderr 的子 shell，OpenSSH 等子进程
+    // 管道关闭才发 EOF/Close，外层 job-start 就被迫等到超时（Linux ash 沙箱实测 15s 超时）。
+    // 拆开后 `&` 只作用于单条已重定向的 nohup，子进程不持有任何通道管道。
     format!(
-        "mkdir -p {wd} && cd {wd} && nohup sh -c {quoted} > {log} 2>&1 < /dev/null &\n\
+        "mkdir -p {wd} || exit 1\n\
+         cd {wd} || exit 1\n\
+         nohup sh -c {quoted} > {log} 2>&1 < /dev/null &\n\
          for i in 1 2 3 4 5 6 7 8 9 10; do [ -f {pid} ] && break; sleep 0.1; done\n\
          cat {pid} 2>/dev/null || echo none"
     )
@@ -457,7 +466,7 @@ pub async fn logs(
     }))
 }
 
-/// `POST /api/agent/jobs/kill` — TERM 掉任务记录的 shell pid（子进程可能存活）
+/// `POST /api/agent/jobs/kill` — KILL 掉任务记录的 shell pid（子进程可能存活）
 pub async fn kill(
     State(state): State<AppState>,
     Extension(principal): Extension<AgentPrincipal>,
@@ -468,7 +477,10 @@ pub async fn kill(
     validate_job_id(&req.job)?;
 
     let pid = format!("{wd}/{}.pid", req.job);
-    let command = format!("kill \"$(cat {pid} 2>/dev/null)\" 2>/dev/null; echo ok");
+    // SIGKILL 而非 SIGTERM：内层 shell 挂了 EXIT trap（负责落退出码），TERM 触发的
+    // 退出也会写 exit 文件（实测把被杀任务误报成 done (exit 0)）；KILL 不触发 trap，
+    // 被杀即 gone，与「自然结束 = done」语义清晰区分
+    let command = format!("kill -9 \"$(cat {pid} 2>/dev/null)\" 2>/dev/null; echo ok");
     run_ctrl(&state, &principal, &host, &req.sid, &command).await?;
 
     audit(
@@ -479,7 +491,7 @@ pub async fn kill(
         format!("job-kill {}", req.job),
         None,
         "ok",
-        Some(format!("job {} terminated (SIGTERM)", req.job)),
+        Some(format!("job {} terminated (SIGKILL)", req.job)),
     )
     .await;
 

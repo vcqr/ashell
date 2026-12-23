@@ -346,7 +346,7 @@ ashell-cli job-start 12 -- ./deploy.sh    # 后台长任务（>120s）
 日志 / 退出码 / pid 落在远端 workdir（缺省 `~/.ashell-jobs`）：
 
 - `job-start <host> -- <cmd>` 返回 job id 与日志路径；`job-logs`（远端 `tail -c`，默认 200KB）、
-  `job-status`（running / done / gone）、`job-kill`（SIGTERM 任务 shell）、`jobs` 列表。
+  `job-status`（running / done / gone）、`job-kill`（SIGKILL 任务 shell，被杀即 gone）、`jobs` 列表。
 - **服务端不存状态**：job 由「主机 + workdir + job id」定位，每次控制都带同一台主机；
   AShell 重启不影响远端进程，远端文件不自动清理。
 - 危险命令护栏同样生效，且 `nohup` / `setsid` / `sh -c '…'` 包装不会绕过检测（原始命令与

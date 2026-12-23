@@ -327,7 +327,7 @@ enum Command {
         close: bool,
     },
 
-    /// 终止后台任务（TERM 任务记录的 shell pid；命令派生的子进程可能存活）
+    /// 终止后台任务（KILL 任务记录的 shell pid；命令派生的子进程可能存活）
     JobKill {
         /// 主机 id 或名称
         host: String,
@@ -628,6 +628,9 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
         .timeout(Duration::from_secs(
             DEFAULT_TIMEOUT_SECS + MAX_TIMEOUT_SECS + 30,
         ))
+        // 禁用 keep-alive 复用：服务端回收空闲连接时复用方会偶发
+        // "connection closed before message completed"（与 mcp.rs 同源问题）
+        .pool_max_idle_per_host(0)
         .build()?;
 
     match command {
@@ -1048,7 +1051,7 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
                 println!("{data}");
             } else {
                 let id = data.get("job_id").and_then(Value::as_str).unwrap_or("-");
-                println!("terminated {id} (SIGTERM; child processes may survive)");
+                println!("terminated {id} (SIGKILL; child processes may survive)");
             }
             Ok(0)
         }
@@ -1549,6 +1552,25 @@ pub fn resolve_host(hosts: &Value, target: &str) -> Result<i64> {
 }
 
 /// 调用 Agent 接口并解包 `ApiResponse.data`；非 2xx 一律转成带后端文案的错误
+/// 401 统一口径：令牌失效（服务端文案就是裸的 "unauthorized"）提示检查凭据；
+/// 其余 401（SSH 认证失败、keyboard-interactive 等）原样透出服务端原因——
+/// 误报「令牌失效」会把排查方向引到凭据上（e2e 实测误导）
+fn unauthorized_or_bail(
+    method: reqwest::Method,
+    path: &str,
+    status: reqwest::StatusCode,
+    msg: &str,
+) -> anyhow::Error {
+    if status != reqwest::StatusCode::UNAUTHORIZED {
+        return anyhow::anyhow!("{method} {path} failed ({}): {msg}", status.as_u16());
+    }
+    if msg.is_empty() || msg.eq_ignore_ascii_case("unauthorized") {
+        anyhow::anyhow!("{method} {path}: unauthorized — token invalid, expired or revoked")
+    } else {
+        anyhow::anyhow!("{method} {path}: {msg}")
+    }
+}
+
 pub async fn call(
     client: &reqwest::Client,
     opts: &Opts,
@@ -1577,10 +1599,7 @@ pub async fn call(
             .get("message")
             .and_then(Value::as_str)
             .unwrap_or(text.as_str());
-        if status == reqwest::StatusCode::UNAUTHORIZED {
-            bail!("{method} {path}: unauthorized — token invalid, expired or revoked");
-        }
-        bail!("{method} {path} failed ({}): {msg}", status.as_u16());
+        return Err(unauthorized_or_bail(method, path, status, msg));
     }
 
     Ok(value.get("data").cloned().unwrap_or(Value::Null))
@@ -1608,10 +1627,7 @@ pub async fn call_raw(
             .get("message")
             .and_then(Value::as_str)
             .unwrap_or(text.as_str());
-        if status == reqwest::StatusCode::UNAUTHORIZED {
-            bail!("{method} {path}: unauthorized — token invalid, expired or revoked");
-        }
-        bail!("{method} {path} failed ({}): {msg}", status.as_u16());
+        return Err(unauthorized_or_bail(method, path, status, msg));
     }
     Ok(resp)
 }

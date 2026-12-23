@@ -23,6 +23,8 @@ use rust_mcp_sdk::{
 };
 use serde_json::{json, Value};
 
+use rust_mcp_sdk::schema::{schema_utils::CustomRequest, GenericResult};
+
 use super::{call, call_multipart, call_raw, encode_query, resolve_host, Opts};
 
 /// MCP 侧文件读写只走文本：二进制 / 大文件请用 CLI（sftp-get / sftp-put）
@@ -303,7 +305,7 @@ pub struct JobLogs {
 
 #[mcp_tool(
     name = "job_kill",
-    description = "Stop a background job: sends SIGTERM to the shell pid recorded at start. Child processes the command spawned may survive. Only kill jobs you started or that the user explicitly asks you to stop."
+    description = "Stop a background job: sends SIGKILL to the shell pid recorded at start, so the job reports gone afterwards (no exit code). Child processes the command spawned may survive. Only kill jobs you started or that the user explicitly asks you to stop."
 )]
 #[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
 pub struct JobKill {
@@ -1031,6 +1033,28 @@ impl ServerHandler for AgentHandler {
             meta: None,
             next_cursor: None,
         })
+    }
+
+    /// 2026-07-28 之外的请求（含旧协议的 initialize / ping、缺 `_meta` 的标准请求）
+    /// 会落进 SDK 的 custom 分支：默认返回通用 -32601 文案，裸探测时误导排查。
+    /// 这里换成可行动的提示——方法名 + 缺什么 + 可直接复制的正确请求样例。
+    async fn handle_custom_request(
+        &self,
+        request: CustomRequest,
+        _context: &RequestContext,
+        _runtime: Arc<dyn McpServer>,
+    ) -> std::result::Result<GenericResult, RpcError> {
+        Err(RpcError::method_not_found().with_message(format!(
+            "method '{}' is not recognized. This server speaks the MCP 2026-07-28 stateless \
+             protocol: every standard request must include params._meta with \
+             io.modelcontextprotocol/protocolVersion (= \"2026-07-28\") and \
+             io.modelcontextprotocol/clientCapabilities; initialize and ping were removed in \
+             2026-07-28 (use server/discover instead). Working sample: \
+             {{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{{\"_meta\":\
+             {{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\
+             \"io.modelcontextprotocol/clientCapabilities\":{{}}}}}}}}",
+            request.method
+        )))
     }
 
     async fn handle_call_tool_request(

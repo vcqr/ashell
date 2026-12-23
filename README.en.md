@@ -361,7 +361,7 @@ download on hosts inside the token's scope:
 host, with log / exit code / pid files in a remote workdir (default `~/.ashell-jobs`):
 
 - `job-start <host> -- <cmd>` returns the job id and log path; `job-logs` (remote `tail -c`,
-  200KB by default), `job-status` (running / done / gone), `job-kill` (SIGTERM to the job shell),
+  200KB by default), `job-status` (running / done / gone), `job-kill` (SIGKILL to the job shell),
   `jobs` to list.
 - **The server keeps no state**: a job is located by "host + workdir + job id", every control call
   passes the same host; restarting AShell does not affect the remote process, and remote files are
