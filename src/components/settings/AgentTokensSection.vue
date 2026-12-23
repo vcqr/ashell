@@ -36,7 +36,7 @@ import {
   type AgentToken,
 } from "@/api/agentTokens"
 import { copyText } from "@/utils/clipboard"
-import AgentTokenModal from "@/components/AgentTokenModal.vue"
+import AgentTokenForm from "./AgentTokenForm.vue"
 import OpPasswordModal from "@/components/OpPasswordModal.vue"
 
 const { t } = useI18n()
@@ -47,8 +47,9 @@ const hostStore = useHostStore()
 const tokens = ref<AgentToken[]>([])
 const loading = ref(false)
 
-const modalShow = ref(false)
-const modalMode = ref<"create" | "edit">("create")
+// 令牌表单改为内联面板：true 时隐藏整个分区内容，提交 / 返回后切回列表
+const showForm = ref(false)
+const formMode = ref<"create" | "edit">("create")
 const editing = ref<AgentToken | null>(null)
 
 // 创建成功后的一次性明文
@@ -194,7 +195,7 @@ const tokenOptions = computed(() => [
   ...tokens.value.map((tk) => ({ label: tk.name, value: tk.id })),
 ])
 
-// 与 AgentTokenModal 的范围选择器一致：label 带地址，按名称或 IP 都能搜到
+// 与 AgentTokenForm 的范围选择器一致：label 带地址，按名称或 IP 都能搜到
 const hostOptions = computed(() => [
   { label: t("settings.agentTokens.auditAllHosts"), value: 0 },
   ...hostStore.hosts.map((h) => ({
@@ -353,15 +354,29 @@ onMounted(() => {
 })
 
 function onCreate() {
-  modalMode.value = "create"
+  formMode.value = "create"
   editing.value = null
-  modalShow.value = true
+  showForm.value = true
 }
 
 function onEdit(tok: AgentToken) {
-  modalMode.value = "edit"
+  formMode.value = "edit"
   editing.value = tok
-  modalShow.value = true
+  showForm.value = true
+}
+
+function onFormCreated(plain: string) {
+  showForm.value = false
+  onCreated(plain)
+}
+
+function onFormDone() {
+  showForm.value = false
+  void refresh()
+}
+
+function onFormCancel() {
+  showForm.value = false
 }
 
 function onCreated(plain: string) {
@@ -560,7 +575,17 @@ function kindLabel(row: AgentAuditLog): string {
 </script>
 
 <template>
-  <section class="settings-section">
+  <!-- 字段太多，弹窗里滚动拥挤：令牌表单改为「列表 ↔ 表单」的内联面板切换 -->
+  <AgentTokenForm
+    v-if="showForm"
+    :mode="formMode"
+    :token="editing"
+    @created="onFormCreated"
+    @done="onFormDone"
+    @cancel="onFormCancel"
+  />
+
+  <section v-else class="settings-section">
     <div class="settings-section-title">{{ t("settings.agentTokens.title") }}</div>
 
     <div v-if="isDesktop" class="settings-subgroup">{{ t("settings.agentTokens.cli") }}</div>
@@ -802,14 +827,6 @@ function kindLabel(row: AgentAuditLog): string {
       </div>
     </div>
     <p class="settings-hint">{{ t("settings.agentTokens.auditHint") }}</p>
-
-    <AgentTokenModal
-      v-model:show="modalShow"
-      :mode="modalMode"
-      :token="editing"
-      @created="onCreated"
-      @done="refresh"
-    />
 
     <OpPasswordModal
       v-model:show="verifyShow"
