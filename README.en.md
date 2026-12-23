@@ -262,13 +262,13 @@ docker compose up -d --build
 
 ## Agent API (CLI / MCP)
 
-AShell exposes an interface for AI agents and scripts: list the hosts you are authorized for → open a
-session → run a command → disconnect. Access is governed by tokens issued under
-*Settings → Data & Security → Agent Integration* (authorized folders including their subtrees, plus a
-per-host allowlist). A token can only run commands by default — never host credentials, files or
-backups; host write operations (add / delete / restore) must be enabled separately when the token is
-created and are limited to the authorized folders — every command is audited, and tokens can expire
-and be revoked.
+AShell exposes an interface for AI agents and scripts: list the hosts you are authorized for → run
+commands / transfer files / manage background jobs (or reuse open terminals). Access is governed by
+tokens issued under *Settings → Data & Security → Agent Integration* (authorized folders including
+their subtrees, plus a per-host allowlist). An agent token can only run commands by default — never
+host credentials, files or backups; SFTP, terminal reuse and host write operations (add / update /
+delete / restore) must be enabled separately on the token and are limited to the authorized folders —
+every command is audited, and tokens can expire and be revoked.
 
 ### Getting ashell-cli
 
@@ -276,7 +276,7 @@ and be revoked.
 > inflating the package size). Get it through the channels below.
 
 - **One-click install from the desktop app**: *Settings → Agent Integration → Command-line tool* → installs to `~/.ashell/bin` (same version as the app)
-- **Standalone release archive**: `ashell-cli_<version>_<os>_<arch>.tar.gz` / `.zip` (CLI binary only; `SKILL.md` lives in the repo at `skills/ashell-cli/SKILL.md`)
+- **Standalone release archive**: `ashell-cli_<version>_<os>_<arch>.tar.gz` / `.zip` (extracts to an `ashell-cli/` directory containing the binary, `README.txt` and `SKILL.md`)
 - **Docker image**: already installed at `/usr/local/bin/ashell-cli`
 - **From source**:
 
@@ -303,7 +303,7 @@ ashell-cli restore-host 12                # restore a soft-deleted host (needs h
 ashell-cli groups                         # authorized folders (for --gid)
 ashell-cli whoami                         # what this credential may do
 ashell-cli sftp-put 12 ./app.conf /etc/app.conf   # upload a file (needs sftp)
-ashell-cli job-start 12 -- ./deploy.sh    # long-running job (>120s)
+ashell-cli job-start 12 -- './deploy.sh'  # long-running job (>120s)
 ```
 
 Sessions are **reused by default**: when a live session for the same host exists, the connection is
@@ -311,22 +311,31 @@ reused (probed first, rebuilt if dead), so multi-turn commands don't re-handshak
 Idle sessions are reaped after 30 minutes, and a token holds at most 16 at once.
 `--fresh` forces a new session, `--close` disconnects right after the command (one-shot).
 
-### Host write operations (add / delete / restore)
+Multiple arguments after `--` are joined with spaces: wrap commands containing quotes, pipes or
+`$()` in a single quoted string (e.g. `ashell-cli exec 12 -- 'python3 -c "print(1+2)"'`). Only
+`--server` / `--token` / `--global-token` / `--json` are global flags; `--timeout` / `--close` /
+`--allow-dangerous` belong to individual subcommands and must follow the subcommand name.
 
-The host list is read-only for agent tokens by default; both capabilities must be enabled when the
-token is created in "Settings → Agent integration" (the global access token is unrestricted), and
-every write is audited:
+### Host write operations (add / update / delete / restore)
+
+The host list is read-only for agent tokens by default; `host_write` (add / update) and `host_delete`
+(delete / restore) must be enabled when the token is created in "Settings → Agent integration" (the
+global access token is unrestricted), and every write is audited:
 
 - `add-host` (`host_write`): SSH hosts only. `--name` / `--addr` / `--user` are required, plus
-  `--port` (default 22), `--password`, `--private-key-path`, `--gid` (default 0 = root folder),
-  `--desc`, `--jump-host-id`. An agent token may only create hosts **inside its authorized folders**
-  (the root folder is never writable), and the jump host must be in scope too. Passwords are stored
-  encrypted and never returned (`--password` lands in shell history and the process list — prefer a
-  private key path). The new host's SSH key is not trusted automatically: the first `exec` returns
-  409 until the fingerprint is trusted in the UI.
-- `update-host` (`host_write`): change an existing host; omitted fields stay untouched
-  (`--clear-password` / `--no-jump-host` remove them explicitly). SSH hosts only; moving to another
-  folder or jump host is scope-checked like adding.
+  `--port` (default 22), `--password`, `--password-stdin`, `--private-key-path`, `--gid` (default 0 =
+  root folder), `--desc`, `--jump-host-id`. An agent token may only create hosts **inside its
+  authorized folders** (the root folder is never writable), and the jump host must be in scope too.
+  Passwords are stored encrypted and never returned (`--password` lands in shell history and the
+  process list — prefer `--password-stdin` reading one line from stdin, or a private key path). The
+  new host's SSH key is not trusted automatically: the first `exec` returns 409 until the fingerprint
+  is trusted in the UI.
+- `update-host` (`host_write`): change an existing host; omitted fields stay untouched (also supports
+  `--password-stdin`; `--clear-password` / `--no-jump-host` remove them explicitly). SSH hosts only;
+  moving to another folder or jump host is scope-checked like adding.
+- Host objects returned by `hosts` and write endpoints carry `id / name / addr / port / protocol /
+  username / gid / group_name / desc / jump_host_id`, so `desc` and `jump_host_id` can be verified
+  after a write (never credentials).
 - `groups` / `whoami`: authorized folder ids and the current token's scopes and capabilities
   (no capability needed — read-only over your own scope).
 - `delete-host <host> --yes` (`host_delete`): soft delete, credentials are kept. **Without `--yes`
@@ -348,26 +357,34 @@ download on hosts inside the token's scope:
   land on the machine running the CLI; `--from-local` / `--to-local` switch to reading and writing
   **absolute paths on the machine running AShell** — granting `sftp` means the agent can read and
   write files that user can access there, so grant it only to trusted agents.
-- Remote paths must be absolute; an existing target is refused (409) unless `--force`. Every
-  operation is audited.
+- Remote paths must be absolute (`sftp-ls` without path lists the home directory); an existing target
+  is refused by default (409 on remote, non-zero exit for an existing local `sftp-get` target) unless
+  `--force` (applies to both streaming and `--to-local` modes). Every operation is audited.
+- Streaming downloads write to a sibling `.part-<pid>` file and rename on completion (no half-written
+  target on failure) and use a dedicated HTTP client with connect timeout only (no 180s total transfer
+  cap). Download audit rows are written when the stream finishes, with the actual bytes written.
 - Endpoints: `GET /api/agent/sftp/list`, `GET /api/agent/sftp/download`,
   `POST /api/agent/sftp/upload` (multipart streaming), `POST /api/agent/sftp/download-to-local`,
   `POST /api/agent/sftp/upload-from-local`; MCP tools `sftp_list` / `sftp_download` / `sftp_upload`
-  are text-only.
+  are text-only (`sftp_download` streams up to `max_bytes` instead of buffering the whole file).
 
 ### Long-running jobs (beyond 120 seconds)
 
 `exec` / `terminal-exec` cap at 120s; `job-start` wraps the command in `nohup` on the remote
 host, with log / exit code / pid files in a remote workdir (default `~/.ashell-jobs`):
 
-- `job-start <host> -- <cmd>` returns the job id and log path; `job-logs` (remote `tail -c`,
+- `job-start <host> -- '<cmd>'` returns the job id and log path; `job-logs` (remote `tail -c`,
   200KB by default), `job-status` (running / done / gone), `job-kill` (SIGKILL to the job shell),
-  `jobs` to list.
+  `jobs` to list (`jobs <host>` takes no `<job>` argument).
 - **The server keeps no state**: a job is located by "host + workdir + job id", every control call
-  passes the same host; restarting AShell does not affect the remote process, and remote files are
-  not cleaned up automatically.
+  passes the same host and workdir; restarting AShell does not affect the remote process, and remote
+  files are not cleaned up automatically. `job-status`'s own process exit code is 0 when the query
+  succeeds — read the job's exit code from `done (exit N)` or `--json`'s `exit_code`.
 - The dangerous-command guard applies to jobs too, and `nohup` / `setsid` / `sh -c '…'` wrappers do
-  not bypass it (both the raw command and the final wrapped command line are checked).
+  not bypass it (both the raw command and the final wrapped command line are checked). Lifting follows
+  `exec`: agent tokens use their own `allow_dangerous` switch; with the global token, pass
+  `--allow-dangerous` on `job-start` (or `allow_dangerous: true` on MCP `job_start`) per command after
+  user approval.
 - Endpoints: `POST /api/agent/jobs`, `GET /api/agent/jobs`, `GET /api/agent/jobs/status`,
   `GET /api/agent/jobs/logs`, `POST /api/agent/jobs/kill`; MCP tools `job_start` / `list_jobs` /
   `job_status` / `job_logs` / `job_kill`.
@@ -418,8 +435,9 @@ start, while the server form keeps both fixed.
   `ASHELL_TOKEN` > `~/.ashell/cli-token` (agent tokens only). The two command-line flags are mutually
   exclusive. The global token is accepted from arguments only — the CLI never reads it from a file on disk.
 - The dangerous-command guard applies to the global token as well and must be lifted per call: pass
-  `--allow-dangerous` to the CLI, or `allow_dangerous: true` over MCP. The lift covers that one command only;
-  an agent token is governed by its own allow switch and cannot be lifted per request.
+  `--allow-dangerous` on `exec` / `terminal-exec` / `job-start`, or `allow_dangerous: true` over MCP. The
+  lift covers that one command only; an agent token is governed by its own allow switch and cannot be
+  lifted per request.
 - **Positioning**: the global token is for temporary collaboration with an agent — in the desktop app
   it is regenerated on every start, so handing it out temporarily is safe by design. The
   `~/.ashell/web-token` of the server / serve form is a persisted long-lived credential; never hand it
@@ -444,6 +462,11 @@ ashell-cli hosts                             # every subcommand now hits this fi
 - The data directory is shared with the desktop app (`~/.ashell/`): **do not run both at once**
   (SQLite contention); give serve a separate `HOME` if you need them in parallel.
 - Headless environments (CI / containers): add `--force-key-file` to skip the OS keychain.
+- `ashell-server` and `ashell-cli serve` share one argument definition and startup entry
+  (`--host` / `--port` / `--bind` / `--web-token` / `--force-key-file` / `--dist`); standalone
+  `ashell-server` additionally accepts `--token` as an alias for `--web-token`. With `ashell-cli serve`,
+  write `--web-token` after `serve` (a `--token` placed before `serve` is the client Agent token flag
+  and is ignored with a warning).
 - Agent tokens created in the desktop app work as-is (same database), or issue one via
   `POST /api/agent-tokens` with the global token.
 
@@ -470,37 +493,59 @@ ashell-cli terminal-exec <sid> -- 'git status'  # the command is typed into the 
 
 ### As an MCP server
 
-```json
-{
-  "mcpServers": {
-    "ashell": {
-      "command": "ashell-cli",
-      "args": ["mcp"],
-      "env": {
-        "ASHELL_SERVER": "http://127.0.0.1:8090",
-        "ASHELL_TOKEN": "ash_xxx"
+`ashell-cli mcp` (stdio) speaks **both** the **legacy handshake protocol** (`initialize` / `ping` /
+`notifications/initialized`, 2024-11-05 ~ 2025-11-25) and the **2026-07-28 stateless protocol**:
+
+- Clients that default to `initialize` (Claude Code, Cursor, …) work out of the box with the plain
+  config below — no extra fields needed:
+
+  ```json
+  {
+    "mcpServers": {
+      "ashell": {
+        "command": "ashell-cli",
+        "args": ["mcp"],
+        "env": {
+          "ASHELL_SERVER": "http://127.0.0.1:8090",
+          "ASHELL_TOKEN": "ash_xxx"
+        }
       }
     }
   }
-}
-```
+  ```
+
+- **ZCode user-level config** (`~/.zcode/cli/config.json`): the default works through the handshake
+  compatibility layer; to pin the 2026-07-28 stateless protocol explicitly, set
+  `"protocolVersion": "2026-07-28"` (`legacy` / `auto` / `2026-07-28` are supported):
+
+  ```json
+  "ashell": {
+    "command": "ashell-cli",
+    "args": ["mcp"],
+    "protocolVersion": "2026-07-28",
+    "env": { "ASHELL_SERVER": "…", "ASHELL_GLOBAL_TOKEN": "…" }
+  }
+  ```
 
 Replace `ASHELL_TOKEN` with `ASHELL_GLOBAL_TOKEN` to run with the global access token.
 
-**ZCode user-level config** (`~/.zcode/cli/config.json`) must set the protocol version explicitly for
-this server — it implements the stateless MCP 2026-07-28 protocol (no `initialize` handshake). ZCode's
-`protocolVersion` option accepts `legacy` / `auto` / `2026-07-28`:
+Tools (21 total; `tools/list` is filtered by this token's capabilities so only permitted tools are listed):
+`list_hosts` / `connect` / `exec` / `disconnect` / `list_sessions` / `list_terminal_sessions` /
+`terminal_exec` / `add_host` / `update_host` / `delete_host` / `restore_host` / `list_groups` /
+`whoami` / `sftp_list` / `sftp_download` / `sftp_upload` / `job_start` / `list_jobs` / `job_status` /
+`job_logs` / `job_kill`.
 
-```json
-"ashell": {
-  "command": "ashell-cli",
-  "args": ["mcp"],
-  "protocolVersion": "2026-07-28",
-  "env": { "ASHELL_SERVER": "…", "ASHELL_GLOBAL_TOKEN": "…" }
-}
-```
+MCP conventions:
 
-Tools: `list_hosts` / `connect` / `exec` / `disconnect` / `list_sessions` / `list_terminal_sessions` / `terminal_exec`.
+- Pass `host` (id or name) directly to `exec` — `connect` beforehand is not required; you may pass
+  `sid` instead (`host` wins if both are given). Sessions are reused by default; no need to
+  `disconnect` after every call. `connect` is only for pre-warming or when you explicitly want a sid.
+- Timeout parameter is `timeout_ms` on both `exec` and `terminal_exec` (milliseconds, 1..120000;
+  `wait_ms` accepted as alias). `username` accepts `user`, `remote` and `path` are aliases of each
+  other. Misspelled unknown parameters fail with a clear error instead of being silently ignored.
+- `delete_host` needs `confirm: true`; `job_start` / `exec` / `terminal_exec` accept `allow_dangerous`
+  (same rules as CLI); `sftp_download` / `sftp_upload` are text-only (`sftp_download` truncates via
+  streaming) — use CLI `sftp-get` / `sftp-put` for binary or large files.
 
 ### Notes
 
@@ -508,7 +553,9 @@ Tools: `list_hosts` / `connect` / `exec` / `disconnect` / `list_sessions` / `lis
 - `exec` uses an exec channel: no TTY, and the shell is not stateful (`cd` / `export` do not persist across calls).
 - Dangerous commands (`rm -rf`, shutdown/reboot, raw block-device writes, …) are blocked server-side by default; an agent token can opt out.
 - Every command — including blocked ones — is audited (retained for 90 days / up to 10,000 rows), mirrored to `agent-audit.jsonl` in the data directory for `tail -f` and log collectors, and filterable / CSV-exportable under *Agent Integration → Audit*; tokens can be set to expire in 7 / 30 / 90 days or never, and actions done with the global access token are recorded as “全局令牌”.
-- `ashell-cli mcp` is built on rust-mcp-sdk 2.x (MCP 2026-07-28, stateless, no `initialize` handshake); clients that only speak the older handshake get `-32601` and need rust-mcp-sdk 1.x.
+- `ashell-cli mcp` is built on rust-mcp-sdk 2.x: natively stateless 2026-07-28, with a built-in
+  compatibility layer in the server handler for legacy `initialize` handshakes and requests without
+  `_meta`, so both legacy and stateless MCP clients connect out of the box.
 
 ---
 

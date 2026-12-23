@@ -36,7 +36,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
-use ashell_lib::server::{self, ServerOptions};
+use ashell_lib::server::{run_serve_blocking, ServeArgs};
 use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::{generate, Shell};
 use futures_util::StreamExt;
@@ -112,6 +112,10 @@ enum Command {
         #[arg(long, conflicts_with = "clear_password")]
         password: Option<String>,
 
+        /// 从标准输入读取一行作为新密码（不进 shell 历史与进程列表；与 --password / --clear-password 互斥）
+        #[arg(long, conflicts_with_all = ["password", "clear_password"])]
+        password_stdin: bool,
+
         /// 清除已保存的密码
         #[arg(long)]
         clear_password: bool,
@@ -163,6 +167,10 @@ enum Command {
         #[arg(long)]
         password: Option<String>,
 
+        /// 从标准输入读取一行作为登录密码（不进 shell 历史与进程列表；与 --password 互斥）
+        #[arg(long, conflicts_with = "password")]
+        password_stdin: bool,
+
         /// 私钥文件路径（服务端建连时读取文件内容）
         #[arg(long)]
         private_key_path: Option<String>,
@@ -201,7 +209,7 @@ enum Command {
         /// 主机 id 或名称
         host: String,
 
-        /// 远端绝对路径（缺省为会话当前目录）
+        /// 远端绝对路径（缺省为家目录）
         path: Option<String>,
 
         /// 用完即断开会话（默认保留，供后续命令复用）
@@ -225,7 +233,7 @@ enum Command {
         #[arg(long, conflicts_with = "out")]
         to_local: Option<String>,
 
-        /// 目标已存在时覆盖（仅 --to-local 模式需要；流式模式由 --out 决定）
+        /// 目标已存在时覆盖（流式下载与 --to-local 模式均生效；默认拒绝覆盖）
         #[arg(long)]
         force: bool,
 
@@ -267,7 +275,11 @@ enum Command {
         #[arg(long)]
         workdir: Option<String>,
 
-        /// 要在远端后台执行的命令（写在 `--` 之后，原样传递）
+        /// 放行危险命令护栏（仅全局访问令牌生效；Agent 令牌以令牌自身的开关为准）
+        #[arg(long)]
+        allow_dangerous: bool,
+
+        /// 要在远端后台执行的命令（写在 `--` 之后；多个参数以空格拼接，含引号/管道的命令请整体用一个引号包住）
         #[arg(last = true, required = true, num_args = 1..)]
         cmd: Vec<String>,
     },
@@ -369,7 +381,7 @@ enum Command {
         #[arg(long)]
         allow_dangerous: bool,
 
-        /// 要在远端执行的命令（写在 `--` 之后，原样传递）
+        /// 要在远端执行的命令（写在 `--` 之后；多个参数以空格拼接，含引号/管道的命令请整体用一个引号包住）
         #[arg(last = true, required = true, num_args = 1..)]
         cmd: Vec<String>,
     },
@@ -403,7 +415,7 @@ enum Command {
         #[arg(long)]
         allow_dangerous: bool,
 
-        /// 要注入的命令（写在 `--` 之后，原样传递）
+        /// 要注入的命令（写在 `--` 之后；多个参数以空格拼接，含引号/管道的命令请整体用一个引号包住）
         #[arg(last = true, required = true, num_args = 1..)]
         cmd: Vec<String>,
     },
@@ -437,31 +449,8 @@ enum Command {
     /// 以 headless 方式启动本机 AShell 服务（等价 ashell-server：固定端口 + 持久化令牌，
     /// 无需桌面端）。数据目录与桌面版相同（~/.ashell），勿与桌面端同时运行
     Serve {
-        /// 监听主机 / IP（默认 127.0.0.1；IPv6 字面量自动加方括号）。
-        /// 与 --bind 同时给出时以 --bind 为准
-        #[arg(long)]
-        host: Option<String>,
-
-        /// 监听端口（默认 8090）
-        #[arg(long, value_parser = clap::value_parser!(u16).range(1..=65535))]
-        port: Option<u16>,
-
-        /// 完整监听地址 host:port 或 [IPv6]:port（环境变量 ASHELL_BIND；优先于 --host/--port）
-        #[arg(long, env = "ASHELL_BIND")]
-        bind: Option<String>,
-
-        /// 服务端访问令牌（即 ashell-server 的 --token；环境变量 ASHELL_WEB_TOKEN；
-        /// 缺省读 ~/.ashell/web-token，无则生成并打印）。区别于客户端的 --token（Agent 令牌）
-        #[arg(long, env = "ASHELL_WEB_TOKEN")]
-        web_token: Option<String>,
-
-        /// 跳过 OS 钥匙串，强制使用 ~/.ashell/secret.key 文件密钥（无头环境推荐）
-        #[arg(long)]
-        force_key_file: bool,
-
-        /// 前端 dist 目录（可选；托管后浏览器可直接打开 Web 版）
-        #[arg(long)]
-        dist: Option<PathBuf>,
+        #[command(flatten)]
+        args: ServeArgs,
     },
 
     /// 输出 shell 补全脚本（重定向到对应补全目录，安装方法见 README）
@@ -496,31 +485,15 @@ fn main() {
         return;
     }
 
-    // serve：headless 拉起本机服务，不走客户端令牌解析，直接进 server 入口
-    if let Command::Serve {
-        bind,
-        host,
-        port,
-        web_token,
-        force_key_file,
-        dist,
-    } = &cli.command
-    {
-        init_serve_logging();
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .expect("failed to build tokio runtime");
-        let mut opts = ServerOptions::default();
-        if let Some(b) = bind {
-            opts.bind = b.clone();
-        } else {
-            opts.bind = server::compose_bind(host.as_deref(), *port);
+    // serve：headless 拉起本机服务，不走客户端令牌解析，直接进共用的 server 入口
+    if let Command::Serve { args } = &cli.command {
+        if cli.token.is_some() || cli.global_token.is_some() {
+            eprintln!(
+                "ashell-cli: warning: --token / --global-token on `serve` is ignored \
+                 (it is the client Agent token); pass --web-token or set ASHELL_WEB_TOKEN for the server"
+            );
         }
-        opts.token = web_token.clone();
-        opts.dist = dist.clone();
-        opts.force_key_file = *force_key_file;
-        if let Err(e) = rt.block_on(server::run(opts)) {
+        if let Err(e) = run_serve_blocking(args.clone().into_options()) {
             eprintln!("ashell-cli: serve: fatal: {e:#}");
             std::process::exit(1);
         }
@@ -555,20 +528,6 @@ fn main() {
         }
     };
     std::process::exit(code);
-}
-
-/// serve 的日志初始化：与 ashell-server 相同（tracing 事件 + log 宏，均读 RUST_LOG）
-fn init_serve_logging() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .with_ansi(false)
-        .init();
-    env_logger::Builder::from_env(env_logger::Env::default().filter_or("RUST_LOG", "info"))
-        .write_style(env_logger::WriteStyle::Never)
-        .init();
 }
 
 fn build_opts(cli: &Cli) -> Result<Opts> {
@@ -632,6 +591,12 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
         // "connection closed before message completed"（与 mcp.rs 同源问题）
         .pool_max_idle_per_host(0)
         .build()?;
+    // 文件传输专用 client：reqwest 的 timeout 包含响应体/请求体传输全程，不能套用
+    // exec 的 180s 总超时（慢链路 / 大文件会被误掐断）。这里只设连接超时，传输不限总时长。
+    let transfer_client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(30))
+        .pool_max_idle_per_host(0)
+        .build()?;
 
     match command {
         Command::Hosts => {
@@ -677,6 +642,7 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             user,
             port,
             password,
+            password_stdin,
             clear_password,
             private_key_path,
             gid,
@@ -684,6 +650,11 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             jump_host_id,
             no_jump_host,
         } => {
+            let password = if password_stdin {
+                Some(read_password_stdin()?)
+            } else {
+                password
+            };
             let hosts = call(
                 &client,
                 opts,
@@ -754,11 +725,17 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             user,
             port,
             password,
+            password_stdin,
             private_key_path,
             gid,
             desc,
             jump_host_id,
         } => {
+            let password = if password_stdin {
+                Some(read_password_stdin()?)
+            } else {
+                password
+            };
             let mut body = json!({
                 "name": name,
                 "addr": addr,
@@ -877,7 +854,16 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             close,
         } => {
             let sid = open_host_session(&client, opts, &host).await?;
-            let result = sftp_get(&client, opts, &sid, &remote, out, to_local, force).await;
+            let result = sftp_get(
+                &transfer_client,
+                opts,
+                &sid,
+                &remote,
+                out,
+                to_local,
+                force,
+            )
+            .await;
             if close {
                 close_host_session(&client, opts, &sid).await;
             }
@@ -893,7 +879,8 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             close,
         } => {
             let sid = open_host_session(&client, opts, &host).await?;
-            let result = sftp_put(&client, opts, &sid, &local, &remote, from_local, force).await;
+            let result =
+                sftp_put(&transfer_client, opts, &sid, &local, &remote, from_local, force).await;
             if close {
                 close_host_session(&client, opts, &sid).await;
             }
@@ -901,7 +888,12 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             print_transfer(&data, "uploaded", opts.json);
             Ok(0)
         }
-        Command::JobStart { host, workdir, cmd } => {
+        Command::JobStart {
+            host,
+            workdir,
+            allow_dangerous,
+            cmd,
+        } => {
             let cmd = cmd.join(" ");
             if cmd.trim().is_empty() {
                 bail!("job-start needs a command, e.g. `ashell-cli job-start 1 -- ./build.sh`");
@@ -912,11 +904,16 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
                 opts,
                 reqwest::Method::POST,
                 "/api/agent/jobs",
-                Some(json!({ "sid": sid, "cmd": cmd, "workdir": workdir })),
+                Some(json!({
+                    "sid": sid,
+                    "cmd": cmd,
+                    "workdir": workdir,
+                    "allow_dangerous": allow_dangerous,
+                })),
             )
             .await
             .context("job start")?;
-            print_job_started(&data, opts.json);
+            print_job_started(&data, opts.json, &host, workdir.as_deref());
             Ok(0)
         }
         Command::Jobs {
@@ -1454,19 +1451,49 @@ async fn sftp_get(
                 .unwrap_or("download"),
         )
     });
-    let mut file = tokio::fs::File::create(&target)
-        .await
-        .with_context(|| format!("create {}", target.display()))?;
-    let mut written: u64 = 0;
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.context("read response body")?;
-        file.write_all(&chunk)
-            .await
-            .with_context(|| format!("write {}", target.display()))?;
-        written += chunk.len() as u64;
+    // 与 sftp-put / --to-local 同一纪律：目标已存在默认拒绝覆盖，--force 才覆盖
+    if !force && tokio::fs::try_exists(&target).await? {
+        bail!(
+            "local file {} already exists; pass --force to overwrite or --out to choose another path",
+            target.display()
+        );
     }
-    file.flush().await?;
+
+    // 先写同目录临时文件、成功后再 rename：中途失败/断流不会留下半个「完整文件」，
+    // 覆盖已有文件时原文件也保持完整直到新文件写完
+    let mut tmp_os = target.as_os_str().to_owned();
+    tmp_os.push(format!(".part-{}", std::process::id()));
+    let tmp = PathBuf::from(tmp_os);
+
+    let download_result: Result<u64> = async {
+        let mut file = tokio::fs::File::create(&tmp)
+            .await
+            .with_context(|| format!("create {}", target.display()))?;
+        let mut written: u64 = 0;
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.context("read response body")?;
+            file.write_all(&chunk)
+                .await
+                .with_context(|| format!("write {}", target.display()))?;
+            written += chunk.len() as u64;
+        }
+        file.flush().await?;
+        drop(file);
+        tokio::fs::rename(&tmp, &target)
+            .await
+            .with_context(|| format!("rename to {}", target.display()))?;
+        Ok(written)
+    }
+    .await;
+
+    let written = match download_result {
+        Ok(w) => w,
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(e);
+        }
+    };
 
     if opts.json {
         println!(
@@ -1655,10 +1682,12 @@ pub async fn call_multipart(
             .get("message")
             .and_then(Value::as_str)
             .unwrap_or(text.as_str());
-        if status == reqwest::StatusCode::UNAUTHORIZED {
-            bail!("POST {path}: unauthorized — token invalid, expired or revoked");
-        }
-        bail!("POST {path} failed ({}): {msg}", status.as_u16());
+        return Err(unauthorized_or_bail(
+            reqwest::Method::POST,
+            path,
+            status,
+            msg,
+        ));
     }
     Ok(value.get("data").cloned().unwrap_or(Value::Null))
 }
@@ -1804,7 +1833,7 @@ async fn job_ctrl_query(
     .await
 }
 
-fn print_job_started(data: &Value, as_json: bool) {
+fn print_job_started(data: &Value, as_json: bool, host: &str, workdir: Option<&str>) {
     if as_json {
         println!("{data}");
         return;
@@ -1817,7 +1846,11 @@ fn print_job_started(data: &Value, as_json: bool) {
         None => println!("job {id} started (pid unknown)"),
     }
     println!("log:  {log}");
-    println!("follow with: ashell-cli job-logs <host> {id}");
+    let wd_arg = workdir
+        .filter(|w| !w.trim().is_empty())
+        .map(|w| format!(" --workdir {w}"))
+        .unwrap_or_default();
+    println!("follow with: ashell-cli job-logs {host}{wd_arg} {id}");
 }
 
 fn print_sftp_list(data: &Value, as_json: bool) {
@@ -1974,5 +2007,138 @@ fn print_sessions(data: &Value, as_json: bool) {
         let host = s.get("host_name").and_then(Value::as_str).unwrap_or("-");
         let idle = s.get("idle_secs").and_then(Value::as_u64).unwrap_or(0);
         println!("{sid}  {host:<24} idle {idle}s");
+    }
+}
+
+/// 从标准输入读一行密码（只剥末尾换行符，保留密码首尾空格；空输入报错）
+fn read_password_stdin() -> Result<String> {
+    use std::io::BufRead;
+    let mut line = String::new();
+    let n = std::io::stdin()
+        .lock()
+        .read_line(&mut line)
+        .context("read password from stdin")?;
+    let pass = line.trim_end_matches(['\r', '\n']).to_string();
+    if n == 0 || pass.is_empty() {
+        bail!("--password-stdin received empty input");
+    }
+    Ok(pass)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn password_stdin_conflicts_with_plain_password_and_clear() {
+        assert!(Cli::try_parse_from([
+            "ashell-cli",
+            "add-host",
+            "--name",
+            "h",
+            "--addr",
+            "127.0.0.1",
+            "--user",
+            "root",
+            "--password",
+            "x",
+            "--password-stdin",
+        ])
+        .is_err());
+        assert!(Cli::try_parse_from([
+            "ashell-cli",
+            "update-host",
+            "12",
+            "--password",
+            "x",
+            "--password-stdin",
+        ])
+        .is_err());
+        assert!(Cli::try_parse_from([
+            "ashell-cli",
+            "update-host",
+            "12",
+            "--clear-password",
+            "--password-stdin",
+        ])
+        .is_err());
+
+        let ok = Cli::try_parse_from([
+            "ashell-cli",
+            "update-host",
+            "12",
+            "--password-stdin",
+        ])
+        .expect("password-stdin alone is valid");
+        assert!(matches!(
+            ok.command,
+            Command::UpdateHost {
+                password_stdin: true,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn serve_subcommand_web_token_flag_works_with_flattened_serve_args() {
+        let cli = Cli::try_parse_from([
+            "ashell-cli",
+            "serve",
+            "--bind",
+            "127.0.0.1:18090",
+            "--web-token",
+            "secret-web",
+            "--force-key-file",
+        ])
+        .expect("serve --web-token should parse");
+        match cli.command {
+            Command::Serve { args } => {
+                assert_eq!(args.web_token.as_deref(), Some("secret-web"));
+                assert_eq!(args.bind.as_deref(), Some("127.0.0.1:18090"));
+                assert!(args.force_key_file);
+                let opts = args.into_options();
+                assert_eq!(opts.token.as_deref(), Some("secret-web"));
+                assert_eq!(opts.bind, "127.0.0.1:18090");
+            }
+            other => panic!("expected serve, got {other:?}"),
+        }
+
+        // 顶层 --token（Agent 令牌）与 serve 的 --web-token 互不干扰
+        let cli = Cli::try_parse_from([
+            "ashell-cli",
+            "--token",
+            "ash_agent",
+            "serve",
+            "--web-token",
+            "web-pass",
+        ])
+        .expect("global token and serve web-token parse");
+        assert_eq!(cli.token.as_deref(), Some("ash_agent"));
+    }
+
+    #[test]
+    fn serve_args_bind_precedence_and_compose() {
+        use clap::Parser;
+        let args = ServeArgs::try_parse_from([
+            "ashell-server",
+            "--host",
+            "::1",
+            "--port",
+            "9090",
+        ])
+        .expect("ipv6 host parses");
+        assert_eq!(args.into_options().bind, "[::1]:9090");
+
+        let args = ServeArgs::try_parse_from([
+            "ashell-server",
+            "--host",
+            "0.0.0.0",
+            "--port",
+            "9090",
+            "--bind",
+            "127.0.0.1:8088",
+        ])
+        .expect("bind overrides host/port");
+        assert_eq!(args.into_options().bind, "127.0.0.1:8088");
     }
 }

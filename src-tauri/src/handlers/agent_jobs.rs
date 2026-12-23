@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::errors::{AppError, AppResult};
-use crate::handlers::agent::{audit, guard_dangerous, require_exec};
+use crate::handlers::agent::{audit, danger_allowed, guard_dangerous, require_exec};
 use crate::handlers::ApiResponse;
 use crate::middleware::agent_auth::AgentPrincipal;
 use crate::models::Host;
@@ -47,6 +47,9 @@ pub struct StartJobReq {
     pub cmd: String,
     /// 远端目录（绝对路径或 `~/...`）；缺省 `~/.ashell-jobs`
     pub workdir: Option<String>,
+    /// 放行危险命令护栏，语义同 `ExecReq::allow_dangerous`（仅全局访问令牌生效）
+    #[serde(default)]
+    pub allow_dangerous: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -244,22 +247,30 @@ pub async fn start(
     let wd = validate_workdir(req.workdir.as_deref())?;
     let job_id = uuid::Uuid::new_v4().simple().to_string();
 
-    // 先对用户原始命令过护栏（allow_dangerous 语义与 exec 完全一致）
+    // 护栏放行口径与 exec 完全一致：Agent 令牌看令牌自身 allow_dangerous 开关；
+    // 全局令牌看本次请求是否显式 allow_dangerous=true（需用户先同意）
+    let allow_dangerous = danger_allowed(&principal, req.allow_dangerous);
     guard_dangerous(
         &state,
         &principal,
         Some(&host),
         &req.sid,
         &cmd,
-        // start 请求不收 allow_dangerous：Agent 令牌看令牌开关；全局令牌直接放行是
-        // 危险的误配，要求走 exec 通道逐条放行——这里按「不放行」处理
-        false,
+        allow_dangerous,
     )
     .await?;
 
     let wrapped = build_start_command(&wd, &job_id, &cmd);
     // 包装后的完整命令行再过一次：包装词不能成为绕过检测的掩护
-    guard_dangerous(&state, &principal, Some(&host), &req.sid, &wrapped, false).await?;
+    guard_dangerous(
+        &state,
+        &principal,
+        Some(&host),
+        &req.sid,
+        &wrapped,
+        allow_dangerous,
+    )
+    .await?;
 
     let client = ssh_svc::get_client(&req.sid).await?;
     let outcome = client

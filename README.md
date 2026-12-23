@@ -272,7 +272,7 @@ AShell 提供一组面向 AI Agent / 脚本的接口：列出授权范围内的�
 > 桌面安装包不随带 ashell-cli（避免重复打包同一套 server 栈导致体积膨胀），通过下面渠道获取。
 
 - **桌面端一键安装**：「设置 → Agent 集成 → 命令行工具」→ 安装到 `~/.ashell/bin`（与本应用同版本）
-- **Release 独立压缩包**：`ashell-cli_<版本>_<os>_<arch>.tar.gz` / `.zip`（仅 CLI 二进制；`SKILL.md` 见仓库 `skills/ashell-cli/SKILL.md`）
+- **Release 独立压缩包**：`ashell-cli_<版本>_<os>_<arch>.tar.gz` / `.zip`（解压出 `ashell-cli/` 目录，内含二进制、`README.txt` 与 `SKILL.md`）
 - **Docker 镜像**：镜像内已内置 `/usr/local/bin/ashell-cli`
 - **源码安装**：
 
@@ -299,25 +299,33 @@ ashell-cli restore-host 12                # 恢复被软删的主机（需 host_
 ashell-cli groups                         # 授权目录（--gid 用）
 ashell-cli whoami                         # 当前凭据的范围与能力位
 ashell-cli sftp-put 12 ./app.conf /etc/app.conf   # 传文件（需 sftp 能力位）
-ashell-cli job-start 12 -- ./deploy.sh    # 后台长任务（>120s）
+ashell-cli job-start 12 -- './deploy.sh' # 后台长任务（>120s）
 ```
 
 会话**默认复用**：同一台主机已有会话时直接复用连接（复用前先探活，连接已断自动重建），
 多轮命令不必每次重新 SSH 握手；会话 30 分钟空闲自动回收，每个令牌最多同时 16 条。
 `--fresh` 强制新建会话，`--close` 执行完立即断开（即用即断）。
 
-### 主机写操作（添加 / 删除 / 恢复）
+`--` 之后的多个参数以空格拼接：含引号 / 管道 / `$()` 的命令请整体用一个单引号包住
+（如 `ashell-cli exec 12 -- 'python3 -c "print(1+2)"'`）。另外只有 `--server` / `--token` /
+`--global-token` / `--json` 是全局选项，`--timeout` / `--close` / `--allow-dangerous` 等均为
+子命令专属参数，需放在子命令名之后。
 
-主机库对 Agent 令牌默认只读，两个能力位需在「设置 → Agent 集成」创建令牌时显式开启
-（全局访问令牌不受限），所有写操作都记审计：
+### 主机写操作（添加 / 修改 / 删除 / 恢复）
+
+主机库对 Agent 令牌默认只读，`host_write`（添加 / 修改）与 `host_delete`（删除 / 恢复）需在
+「设置 → Agent 集成」创建令牌时显式开启（全局访问令牌不受限），所有写操作都记审计：
 
 - `add-host`（`host_write`）：只建 SSH 主机，`--name` / `--addr` / `--user` 必填，另有 `--port`
-  （默认 22）、`--password`、`--private-key-path`、`--gid`（默认 0 = 根目录）、`--desc`、
-  `--jump-host-id`。Agent 令牌**只能落在授权目录内**（根目录恒不可写）；跳板机也必须在范围内。
-  密码加密存储、接口不回显（`--password` 会进 shell 历史与进程列表，能用私钥路径就用私钥路径）；
-  新主机的 SSH 主机密钥不自动信任，首次 `exec` 返回 409，需在界面里信任。
-- `update-host`（`host_write`）：修改已有主机，未传的字段保持不变（`--clear-password` /
-  `--no-jump-host` 显式清除）；只能改 SSH 主机，换目录 / 换跳板机同样受范围校验。
+  （默认 22）、`--password`、`--password-stdin`、`--private-key-path`、`--gid`（默认 0 = 根目录）、
+  `--desc`、`--jump-host-id`。Agent 令牌**只能落在授权目录内**（根目录恒不可写）；跳板机也必须在范围内。
+  密码加密存储、接口不回显（`--password` 会进 shell 历史与进程列表，脚本里优先用
+  `--password-stdin` 从标准输入读一行，或改用私钥路径）；新主机的 SSH 主机密钥不自动信任，
+  首次 `exec` 返回 409，需在界面里信任。
+- `update-host`（`host_write`）：修改已有主机，未传的字段保持不变（同样支持 `--password-stdin`；
+  `--clear-password` / `--no-jump-host` 显式清除）；只能改 SSH 主机，换目录 / 换跳板机同样受范围校验。
+- `hosts` 与主机写接口返回的脱敏主机对象包含 `id / name / addr / port / protocol / username /
+  gid / group_name / desc / jump_host_id`，写后可直接读回核对备注与跳板机（不含任何密码与密钥）。
 - `groups` / `whoami`：授权目录 id 与当前令牌的范围、能力位（无需能力位，只读自身范围）。
 - `delete-host <host> --yes`（`host_delete`）：软删除，凭证保留；**不加 `--yes` 只回显目标并以
   退出码 2 结束**。被其他主机当作跳板机引用时拒绝（400）。
@@ -335,22 +343,30 @@ ashell-cli job-start 12 -- ./deploy.sh    # 后台长任务（>120s）
 - `sftp-put` / `sftp-get` 默认流式：字节在调用方与远端之间流动，落盘位置是 CLI 所在机器；
   `--from-local` / `--to-local` 改为读写 **AShell 所在机器**的绝对路径——授予 `sftp` 能力位
   等于允许 agent 读写该机器上运行用户可访问的文件，只给可信 agent。
-- 远端路径必须绝对路径；目标已存在默认拒绝（409），加 `--force` 才覆盖。每次操作记审计。
+- 远端路径必须绝对路径（`sftp-ls` 省略路径时列家目录）；目标已存在默认拒绝覆盖（远端返回 409，
+  `sftp-get` 本地已存在时报错退出非零），加 `--force` 才覆盖（流式与 `--to-local` 一致）。每次操作记审计。
+- 流式下载先写同目录 `.part-<pid>` 临时文件、传完再原子改名，中途失败不留半截文件；文件传输走独立
+  HTTP 客户端（只设连接超时，不设 exec 的 180s 总超时）。下载流结束后按实际写出字节记审计。
 - 接口：`GET /api/agent/sftp/list`、`GET /api/agent/sftp/download`、`POST /api/agent/sftp/upload`
   （multipart 流式）、`POST /api/agent/sftp/download-to-local`、`POST /api/agent/sftp/upload-from-local`；
-  MCP 工具 `sftp_list` / `sftp_download` / `sftp_upload` 只走文本。
+  MCP 工具 `sftp_list` / `sftp_download` / `sftp_upload` 只走文本（`sftp_download` 流式读到
+  `max_bytes` 即停，不把整个文件读入内存）。
 
 ### 后台长任务（超过 120 秒）
 
 `exec` / `terminal-exec` 有 120s 硬上限；`job-start` 把命令包成 `nohup` 在远端脱离会话，
 日志 / 退出码 / pid 落在远端 workdir（缺省 `~/.ashell-jobs`）：
 
-- `job-start <host> -- <cmd>` 返回 job id 与日志路径；`job-logs`（远端 `tail -c`，默认 200KB）、
-  `job-status`（running / done / gone）、`job-kill`（SIGKILL 任务 shell，被杀即 gone）、`jobs` 列表。
-- **服务端不存状态**：job 由「主机 + workdir + job id」定位，每次控制都带同一台主机；
-  AShell 重启不影响远端进程，远端文件不自动清理。
+- `job-start <host> -- '<cmd>'` 返回 job id 与日志路径；`job-logs`（远端 `tail -c`，默认 200KB）、
+  `job-status`（running / done / gone）、`job-kill`（SIGKILL 任务 shell，被杀即 gone）、`jobs` 列表
+  （`jobs <host>` 不带 `<job>` 参数）。
+- **服务端不存状态**：job 由「主机 + workdir + job id」定位，每次控制都带同一台主机与同一 workdir；
+  AShell 重启不影响远端进程，远端文件不自动清理。`job-status` 的进程退出码是查询动作的退出码（成功
+  查到为 0），任务退出码看 `done (exit N)` 或 `--json` 的 `exit_code`。
 - 危险命令护栏同样生效，且 `nohup` / `setsid` / `sh -c '…'` 包装不会绕过检测（原始命令与
-  包装后的完整命令行各查一次）。
+  包装后的完整命令行各查一次）。放行口径与 `exec` 一致：Agent 令牌看令牌自身 `allow_dangerous`
+  开关；全局令牌经用户同意后可给 `job-start` 加 `--allow-dangerous`（MCP `job_start` 传
+  `allow_dangerous: true`）按次放行。
 - 接口：`POST /api/agent/jobs`、`GET /api/agent/jobs`、`GET /api/agent/jobs/status`、
   `GET /api/agent/jobs/logs`、`POST /api/agent/jobs/kill`；MCP 工具 `job_start` / `list_jobs` /
   `job_status` / `job_logs` / `job_kill`。
@@ -396,8 +412,9 @@ export ASHELL_GLOBAL_TOKEN=<令牌>        # 或用环境变量
 
 - 凭据优先级：命令行 `--global-token` / `--token` > 环境变量 `ASHELL_GLOBAL_TOKEN` / `ASHELL_TOKEN` >
   `~/.ashell/cli-token`（仅 Agent 令牌）。两个命令行参数互斥；全局令牌只认参数，CLI 不会去读本机的令牌文件。
-- 危险命令护栏对全局令牌同样生效，需在调用时显式放行：CLI 加 `--allow-dangerous`，MCP 传
-  `allow_dangerous: true`。放行只对当前这一条命令有效；Agent 令牌以令牌自身的放行开关为准，不接受按请求放行。
+- 危险命令护栏对全局令牌同样生效，需在调用时显式放行：CLI 给 `exec` / `terminal-exec` / `job-start`
+  加 `--allow-dangerous`，MCP 传 `allow_dangerous: true`。放行只对当前这一条命令有效；Agent 令牌
+  以令牌自身的放行开关为准，不接受按请求放行。
 - **定位**：全局令牌适合临时交给 agent 做需要可观测的协作——桌面形态的令牌每次启动重新生成，
   重启即失效，天然适合临时授权；服务器 / serve 形态的 `~/.ashell/web-token` 是持久化的长期凭据，
   不要当临时令牌发放。常态自动化请用 Agent 令牌（headless：`ashell-cli serve`）。
@@ -420,6 +437,10 @@ ashell-cli hosts                               # 之后所有子命令都连这�
 - 数据目录与桌面版相同（`~/.ashell/`），**请勿与桌面端同时运行**（SQLite 争用）；
   确需并行时给 serve 换一个 `HOME`（如 `HOME=~/.ashell-headless ashell-cli serve`）。
 - 无头环境（CI / 容器）加 `--force-key-file` 跳过 OS 钥匙串。
+- `ashell-server` 与 `ashell-cli serve` 共用同一套参数解析与启动入口（`--host` / `--port` / `--bind` /
+  `--web-token` / `--force-key-file` / `--dist`）；独立 `ashell-server` 额外支持 `--token` 作为
+  `--web-token` 的兼容别名。注意 `ashell-cli serve` 后请写 `--web-token`（写在 `serve` 前面的
+  `--token` 是客户端 Agent 令牌参数，会被忽略并打印告警）。
 - 提前在桌面端创建的 Agent 令牌直接可用（同一数据库），或用全局令牌经 `POST /api/agent-tokens` 签发。
 
 ### 复用已打开的终端
@@ -443,37 +464,55 @@ ashell-cli terminal-exec <sid> -- 'git status'  # 命令会原样出现在用户
 
 ### 作为 MCP 服务端
 
-```json
-{
-  "mcpServers": {
-    "ashell": {
-      "command": "ashell-cli",
-      "args": ["mcp"],
-      "env": {
-        "ASHELL_SERVER": "http://127.0.0.1:8090",
-        "ASHELL_TOKEN": "ash_xxx"
+`ashell-cli mcp`（stdio）同时支持**传统握手协议**（`initialize` / `ping` / `notifications/initialized`，
+2024-11-05 ~ 2025-11-25）与 **2026-07-28 无状态协议**：
+
+- Claude Code、Cursor 等默认走 `initialize` 握手的客户端可直接使用下面的通用配置，无需额外字段：
+
+  ```json
+  {
+    "mcpServers": {
+      "ashell": {
+        "command": "ashell-cli",
+        "args": ["mcp"],
+        "env": {
+          "ASHELL_SERVER": "http://127.0.0.1:8090",
+          "ASHELL_TOKEN": "ash_xxx"
+        }
       }
     }
   }
-}
-```
+  ```
+
+- **ZCode 用户级配置**（`~/.zcode/cli/config.json`）：默认配置即可通过握手兼容层工作；若想锁定
+  2026-07-28 无状态协议，显式指定 `"protocolVersion": "2026-07-28"`（支持 `legacy` / `auto` /
+  `2026-07-28`）：
+
+  ```json
+  "ashell": {
+    "command": "ashell-cli",
+    "args": ["mcp"],
+    "protocolVersion": "2026-07-28",
+    "env": { "ASHELL_SERVER": "…", "ASHELL_GLOBAL_TOKEN": "…" }
+  }
+  ```
 
 把 `ASHELL_TOKEN` 换成 `ASHELL_GLOBAL_TOKEN` 即以全局访问令牌运行。
 
-**ZCode 用户级配置**（`~/.zcode/cli/config.json`）需要为该服务器显式指定协议版本——
-本服务端实现 MCP 2026-07-28 无状态协议（无 `initialize` 握手），ZCode 的 `protocolVersion`
-选项支持 `legacy` / `auto` / `2026-07-28`：
+工具（共 21 个，`tools/list` 会按当前令牌能力位过滤，只返回有权使用的工具）：
+`list_hosts` / `connect` / `exec` / `disconnect` / `list_sessions` / `list_terminal_sessions` /
+`terminal_exec` / `add_host` / `update_host` / `delete_host` / `restore_host` / `list_groups` /
+`whoami` / `sftp_list` / `sftp_download` / `sftp_upload` / `job_start` / `list_jobs` / `job_status` /
+`job_logs` / `job_kill`。
 
-```json
-"ashell": {
-  "command": "ashell-cli",
-  "args": ["mcp"],
-  "protocolVersion": "2026-07-28",
-  "env": { "ASHELL_SERVER": "…", "ASHELL_GLOBAL_TOKEN": "…" }
-}
-```
+MCP 侧约定：
 
-工具：`list_hosts` / `connect` / `exec` / `disconnect` / `list_sessions` / `list_terminal_sessions` / `terminal_exec`。
+- `exec` 直接传 `host`（id 或名称）即可，无需先 `connect`；也可传 `sid`（两者都给时 `host` 优先）。
+  默认复用会话，不必每轮 `disconnect`；`connect` 仅用于预热连接或显式要 sid。
+- `exec` 与 `terminal_exec` 超时参数统一为 `timeout_ms`（毫秒，1..120000；兼容别名 `wait_ms`）。
+  `username` 兼容别名 `user`，`remote` / `path` 互为别名；拼错的未知参数会明确报错，不会被静默忽略。
+- `delete_host` 需 `confirm: true`；`job_start` / `exec` / `terminal_exec` 支持 `allow_dangerous`（规则同 CLI）；
+  `sftp_download` / `sftp_upload` 只走文本（下载流式截断返回），二进制 / 大文件用 CLI 的 `sftp-get` / `sftp-put`。
 
 ### 说明
 
@@ -481,8 +520,8 @@ ashell-cli terminal-exec <sid> -- 'git status'  # 命令会原样出现在用户
 - `exec` 走 exec 通道：无 TTY、shell 无状态（`cd` / `export` 不跨调用保留）。
 - `rm -rf`、关机重启、写块设备等高危命令默认被服务端拦截（Agent 令牌可单独放行）。
 - 每条命令（含被拦截的）都写审计：保留 90 天 / 最多 1 万条，同步追加到数据目录的 `agent-audit.jsonl` 便于 `tail -f` 与日志采集，可在「Agent 集成 → 操作审计」筛选与导出 CSV；令牌支持 7 / 30 / 90 天或永不过期，全局访问令牌的操作记为「全局令牌」。
-- `ashell-cli mcp` 基于 rust-mcp-sdk 2.x（MCP 2026-07-28 无状态协议，无 `initialize` 握手）；
-  只支持旧协议握手的客户端会收到 `-32601`，需要改用 rust-mcp-sdk 1.x。
+- `ashell-cli mcp` 基于 rust-mcp-sdk 2.x：原生讲 2026-07-28 无状态协议，并在服务端 handler 层内置了
+  传统 `initialize` 握手与无 `_meta` 请求的兼容应答（两种协议客户端均可接入）。
 
 ---
 

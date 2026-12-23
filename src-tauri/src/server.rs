@@ -51,6 +51,84 @@ pub fn compose_bind(host: Option<&str>, port: Option<u16>) -> String {
     }
 }
 
+// ── headless CLI 入口（`ashell-server` 与 `ashell-cli serve` 共用，仅 server feature 编译）──
+
+/// 两个启动入口共用的 clap 参数：统一参数语义、env 变量与帮助文案，避免两份解析逻辑分叉。
+/// `ashell-server` 直接 `ServeArgs::parse()`；`ashell-cli` 在 `serve` 子命令里 flatten 复用。
+#[cfg(feature = "server")]
+#[derive(Debug, Clone, clap::Parser)]
+#[command(
+    name = "ashell-server",
+    version,
+    about = "AShell Web 服务器（headless 服务；与 ashell-cli serve 同一入口）"
+)]
+pub struct ServeArgs {
+    /// 监听主机 / IP（默认 127.0.0.1；IPv6 字面量自动加方括号）。与 --bind 同时给出时以 --bind 为准
+    #[arg(long)]
+    pub host: Option<String>,
+
+    /// 监听端口（默认 8090）
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=65535))]
+    pub port: Option<u16>,
+
+    /// 完整监听地址 host:port 或 [IPv6]:port（环境变量 ASHELL_BIND；优先于 --host/--port）
+    #[arg(long, env = "ASHELL_BIND")]
+    pub bind: Option<String>,
+
+    /// 服务端访问令牌（环境变量 ASHELL_WEB_TOKEN；缺省读 ~/.ashell/web-token，无则生成并打印）。
+    /// 区别于 ashell-cli 顶层的 Agent 令牌 --token（ashell-server 独立入口另支持 --token 别名）
+    #[arg(long = "web-token", env = "ASHELL_WEB_TOKEN")]
+    pub web_token: Option<String>,
+
+    /// 跳过 OS 钥匙串，强制使用 ~/.ashell/secret.key 文件密钥（无头环境推荐）
+    #[arg(long)]
+    pub force_key_file: bool,
+
+    /// 前端 dist 目录（可选；托管后浏览器可直接打开 Web 版，环境变量 ASHELL_DIST）
+    #[arg(long, env = "ASHELL_DIST")]
+    pub dist: Option<PathBuf>,
+}
+
+#[cfg(feature = "server")]
+impl ServeArgs {
+    pub fn into_options(self) -> ServerOptions {
+        ServerOptions {
+            bind: self
+                .bind
+                .unwrap_or_else(|| compose_bind(self.host.as_deref(), self.port)),
+            token: self.web_token,
+            dist: self.dist,
+            force_key_file: self.force_key_file,
+        }
+    }
+}
+
+/// serve 日志初始化：tracing 事件 + log 宏，均读 `RUST_LOG`，关闭 ANSI 颜色
+#[cfg(feature = "server")]
+pub fn init_serve_logging() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_ansi(false)
+        .init();
+    env_logger::Builder::from_env(env_logger::Env::default().filter_or("RUST_LOG", "info"))
+        .write_style(env_logger::WriteStyle::Never)
+        .init();
+}
+
+/// 阻塞运行 headless 服务直到退出（构建多线程 tokio 运行时后进入 [`run`]）
+#[cfg(feature = "server")]
+pub fn run_serve_blocking(opts: ServerOptions) -> anyhow::Result<()> {
+    init_serve_logging();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| anyhow::anyhow!("build tokio runtime: {e}"))?;
+    rt.block_on(run(opts))
+}
+
 /// 运行 Web 服务器（阻塞直到 Ctrl+C / SIGTERM）。
 pub async fn run(opts: ServerOptions) -> anyhow::Result<()> {
     if opts.force_key_file {

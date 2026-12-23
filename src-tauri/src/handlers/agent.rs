@@ -1,9 +1,9 @@
 //! Agent 侧接口（`/api/agent/*`）。
 //!
 //! 与管理员接口完全隔离：只认 Agent 令牌或全局访问令牌（见 `middleware::agent_auth`），
-//! 只暴露「列主机 / 建连 / 执行命令 / 断连 / 复用已激活的终端会话」，
-//! 以及需能力位的主机写操作（`host_write` 新增、`host_delete` 删除 / 恢复），
-//! 拿不到凭证、备份、本地文件等能力。
+//! 暴露「列主机 / 列目录 / 自省 / 建连 / 执行命令 / 断连 / 复用已激活的终端会话」，
+//! 以及需能力位的主机写操作（`host_write` 新增 / 修改、`host_delete` 删除 / 恢复）；
+//! SFTP 文件传输与后台长任务分别在 `agent_sftp` / `agent_jobs` 模块。拿不到凭证、备份等能力。
 //!
 //! 两条执行路径：
 //! - **exec 通道**（`Session::execute_with_timeout`）：一命令一通道、退出码确定、
@@ -44,6 +44,10 @@ pub struct AgentHost {
     pub username: String,
     pub gid: i64,
     pub group_name: Option<String>,
+    /// 备注（供 add-host / update-host 写后读回确认；非凭证字段）
+    pub desc: Option<String>,
+    /// 跳板机主机 id（供写后读回确认；非凭证字段）
+    pub jump_host_id: Option<i64>,
 }
 
 /// `GET /api/agent/hosts` — 列出令牌授权范围内的主机
@@ -69,6 +73,8 @@ pub async fn hosts(
             username: h.username,
             gid: h.gid,
             group_name: h.group_name,
+            desc: h.desc,
+            jump_host_id: h.jump_host_id,
         });
     }
     Ok(ApiResponse::ok(out))
@@ -774,6 +780,8 @@ async fn to_agent_host(state: &AppState, h: crate::models::Host) -> AppResult<Ag
         username: h.username,
         gid: h.gid,
         group_name,
+        desc: h.desc,
+        jump_host_id: h.jump_host_id,
     })
 }
 

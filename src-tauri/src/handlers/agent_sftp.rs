@@ -24,6 +24,7 @@ use axum::http::header;
 use axum::response::IntoResponse;
 use axum::{Extension, Json};
 use axum_extra::extract::Multipart;
+use futures_util::StreamExt;
 use serde::Deserialize;
 use tokio::io::AsyncWriteExt;
 
@@ -199,7 +200,7 @@ pub async fn download(
 
     let command = format!("sftp download {}", q.filename);
     let opened = sftp_svc::open_for_read(&q.sid, &q.filename).await;
-    let (meta, stream) = match opened {
+    let (_meta, stream) = match opened {
         Ok(v) => v,
         Err(e) => {
             audit(
@@ -221,28 +222,81 @@ pub async fn download(
         .file_name()
         .and_then(|s| s.to_str())
         .ok_or_else(|| AppError::BadRequest("invalid filename".into()))?;
-    let disposition = format!("attachment; filename=\"{basename}\"");
-    let len = meta.size.unwrap_or(0).to_string();
+    // 非 ASCII / 引号 / 反斜杠替换掉，避免构造 HeaderValue 失败或破坏 quoted-string
+    let safe_name: String = basename
+        .chars()
+        .map(|c| {
+            if c.is_ascii_graphic() && c != '"' && c != '\\' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let disposition = format!("attachment; filename=\"{safe_name}\"");
 
-    audit(
-        &state,
-        &principal,
-        Some(&host),
-        Some(&q.sid),
-        command,
-        None,
-        "ok",
-        Some(format!("{len} bytes")),
-    )
-    .await;
+    // 不写 Content-Length：/proc/cpuinfo 等伪文件 fstat 大小为 0（或未知），
+    // 硬写 0 会让客户端按 0 字节读取；交给 hyper 走 chunked 流式编码。
+    // 审计改为流真正结束后按实际写出字节落账（中途断流记 error 而不是提前记 ok）。
+    let audited = futures_util::stream::unfold(
+        (Box::pin(stream), false, 0u64),
+        move |(mut body_stream, finished, mut written)| {
+            let state = state.clone();
+            let principal = principal.clone();
+            let host = host.clone();
+            let sid = q.sid.clone();
+            let command = command.clone();
+            async move {
+                if finished {
+                    return None;
+                }
+                match body_stream.next().await {
+                    Some(Ok(chunk)) => {
+                        written += chunk.len() as u64;
+                        Some((Ok(chunk), (body_stream, false, written)))
+                    }
+                    Some(Err(e)) => {
+                        audit(
+                            &state,
+                            &principal,
+                            Some(&host),
+                            Some(&sid),
+                            command,
+                            None,
+                            "error",
+                            Some(format!("{written} bytes then stream error: {e}")),
+                        )
+                        .await;
+                        Some((
+                            Err(std::io::Error::new(e.kind(), e.to_string())),
+                            (body_stream, true, written),
+                        ))
+                    }
+                    None => {
+                        audit(
+                            &state,
+                            &principal,
+                            Some(&host),
+                            Some(&sid),
+                            command,
+                            None,
+                            "ok",
+                            Some(format!("{written} bytes")),
+                        )
+                        .await;
+                        None
+                    }
+                }
+            }
+        },
+    );
 
     Ok((
         [
             (header::CONTENT_TYPE, "application/octet-stream"),
-            (header::CONTENT_LENGTH, len.as_str()),
             (header::CONTENT_DISPOSITION, disposition.as_str()),
         ],
-        Body::from_stream(stream),
+        Body::from_stream(audited),
     )
         .into_response())
 }
@@ -269,7 +323,11 @@ pub async fn upload(
 
         let mut file = sftp_svc::open_for_write(&q.sid, &q.filename).await?;
         let mut written: u64 = 0;
-        while let Ok(Some(mut field)) = multipart.next_field().await {
+        while let Some(mut field) = multipart
+            .next_field()
+            .await
+            .map_err(|e| AppError::BadRequest(format!("read multipart: {e}")))?
+        {
             loop {
                 match field.chunk().await {
                     Ok(Some(chunk)) => {
