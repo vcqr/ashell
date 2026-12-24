@@ -20,13 +20,13 @@ jobs:
     name: 前端（lint + 类型检查 + 构建）
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: setup node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
-          # vite 8 要求 ^20.19.0 || >=22.12.0（README 写的 18+ 已过时）
-          node-version: 22
+          # vite 8 要求 ^20.19.0 || >=22.12.0；统一使用 24 LTS（Krypton）
+          node-version: 24
           cache: npm
 
       - name: install dependencies
@@ -43,7 +43,7 @@ jobs:
     name: Rust（fmt + clippy + test + server 目标）
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       # 默认 feature 是 desktop（tauri），Linux 上需要 webkit2gtk 一族系统依赖
       - name: install dependencies (ubuntu)
@@ -108,12 +108,12 @@ jobs:
     name: sidecar-ai（typecheck + test）
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: setup node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version: 24
 
       - name: setup bun
         uses: oven-sh/setup-bun@v2

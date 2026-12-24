@@ -42,7 +42,7 @@ jobs:
 
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -53,9 +53,10 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
 
       - name: setup node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
-          node-version: lts/*
+          # 显式固定 24 LTS（避免 lts/* 随时间漂移到未验证的主版本）
+          node-version: 24
           cache: "npm"
 
       - name: setup bun
@@ -183,7 +184,7 @@ jobs:
 
       - name: upload portable archive (artifact)
         if: startsWith(matrix.platform, 'windows')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: portable-${{ matrix.target }}
           path: AShell_*_portable.zip
@@ -254,7 +255,7 @@ jobs:
           "CLI_RAW=$raw" >> $env:GITHUB_ENV
 
       - name: upload CLI archive (artifact)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ashell-cli-${{ matrix.target }}
           path: |

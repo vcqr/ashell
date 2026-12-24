@@ -158,7 +158,7 @@ The Agent CLI / MCP server is also shipped as a standalone archive `ashell-cli_<
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) 20.19+ or 22.12+ (22 LTS recommended, required by Vite 8)
+- [Node.js](https://nodejs.org/) 20.19+, 22.12+ or 24+ (24 LTS recommended; Vite 8 requires `^20.19.0 || >=22.12.0`)
 - [Rust](https://www.rust-lang.org/) (stable)
 - [Bun](https://bun.sh/) (for compiling sidecar binaries)
 - Platform deps: Xcode CLT on macOS; MSVC on Windows; webkit2gtk etc. on Linux

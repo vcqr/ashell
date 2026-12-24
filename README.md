@@ -158,7 +158,7 @@ Agent 命令行 / MCP 服务端另提供独立压缩包 `ashell-cli_<版本>_<os
 
 ### 环境要求
 
-- [Node.js](https://nodejs.org/) 20.19+ 或 22.12+（推荐 22 LTS，Vite 8 要求）
+- [Node.js](https://nodejs.org/) 20.19+、22.12+ 或 24+（推荐 24 LTS，Vite 8 要求 `^20.19.0 || >=22.12.0`）
 
 - [Rust](https://www.rust-lang.org/)（stable）
 - [Bun](https://bun.sh/)（编译 sidecar 二进制）
