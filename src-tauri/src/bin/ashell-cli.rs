@@ -854,16 +854,8 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             close,
         } => {
             let sid = open_host_session(&client, opts, &host).await?;
-            let result = sftp_get(
-                &transfer_client,
-                opts,
-                &sid,
-                &remote,
-                out,
-                to_local,
-                force,
-            )
-            .await;
+            let result =
+                sftp_get(&transfer_client, opts, &sid, &remote, out, to_local, force).await;
             if close {
                 close_host_session(&client, opts, &sid).await;
             }
@@ -879,8 +871,16 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             close,
         } => {
             let sid = open_host_session(&client, opts, &host).await?;
-            let result =
-                sftp_put(&transfer_client, opts, &sid, &local, &remote, from_local, force).await;
+            let result = sftp_put(
+                &transfer_client,
+                opts,
+                &sid,
+                &local,
+                &remote,
+                from_local,
+                force,
+            )
+            .await;
             if close {
                 close_host_session(&client, opts, &sid).await;
             }
@@ -2063,13 +2063,8 @@ mod tests {
         ])
         .is_err());
 
-        let ok = Cli::try_parse_from([
-            "ashell-cli",
-            "update-host",
-            "12",
-            "--password-stdin",
-        ])
-        .expect("password-stdin alone is valid");
+        let ok = Cli::try_parse_from(["ashell-cli", "update-host", "12", "--password-stdin"])
+            .expect("password-stdin alone is valid");
         assert!(matches!(
             ok.command,
             Command::UpdateHost {
@@ -2119,14 +2114,8 @@ mod tests {
     #[test]
     fn serve_args_bind_precedence_and_compose() {
         use clap::Parser;
-        let args = ServeArgs::try_parse_from([
-            "ashell-server",
-            "--host",
-            "::1",
-            "--port",
-            "9090",
-        ])
-        .expect("ipv6 host parses");
+        let args = ServeArgs::try_parse_from(["ashell-server", "--host", "::1", "--port", "9090"])
+            .expect("ipv6 host parses");
         assert_eq!(args.into_options().bind, "[::1]:9090");
 
         let args = ServeArgs::try_parse_from([

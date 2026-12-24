@@ -67,13 +67,7 @@ mod tests {
             assert_eq!(opts.token.as_deref(), Some("s3cret"));
             assert_eq!(opts.bind, "0.0.0.0:8091");
         }
-        let cli = ServerCli::try_parse_from([
-            "ashell-server",
-            "--token",
-            "a",
-            "--web-token",
-            "b",
-        ]);
+        let cli = ServerCli::try_parse_from(["ashell-server", "--token", "a", "--web-token", "b"]);
         assert!(cli.is_err(), "--token and --web-token must conflict");
     }
 }

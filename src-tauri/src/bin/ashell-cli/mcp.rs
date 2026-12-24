@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures_util::StreamExt;
 use rust_mcp_sdk::macros::{mcp_tool, JsonSchema};
 use rust_mcp_sdk::mcp_server::{server_runtime, McpServerOptions, ServerHandler};
 use rust_mcp_sdk::schema::{
@@ -21,7 +22,6 @@ use rust_mcp_sdk::{
     tool_box, McpServer, RequestContext, ServerDetails, StdioTransport, ToMcpServerHandler,
     TransportOptions,
 };
-use futures_util::StreamExt;
 use serde_json::{json, Value};
 
 use rust_mcp_sdk::schema::{schema_utils::CustomRequest, GenericResult};
@@ -542,7 +542,9 @@ impl AgentHandler {
             None => match sid.map(str::trim).filter(|s| !s.is_empty()) {
                 Some(s) => s.to_string(),
                 None => {
-                    return err_text("exec needs either host (host id or exact name) or sid (from connect)")
+                    return err_text(
+                        "exec needs either host (host id or exact name) or sid (from connect)",
+                    )
                 }
             },
         };
@@ -1182,7 +1184,11 @@ impl AgentHandler {
 
 /// 按 `whoami` 返回的主体能力位判定工具是否可见（纯函数，便于单测）
 fn tool_allowed_for_whoami(tool_name: &str, whoami: &Value) -> bool {
-    if whoami.get("global").and_then(Value::as_bool).unwrap_or(false) {
+    if whoami
+        .get("global")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
         return true;
     }
     let scopes = whoami.get("scopes");
@@ -1199,15 +1205,8 @@ fn tool_allowed_for_whoami(tool_name: &str, whoami: &Value) -> bool {
 
     match tool_name {
         "list_hosts" | "list_groups" | "whoami" => true,
-        "connect"
-        | "exec"
-        | "disconnect"
-        | "list_sessions"
-        | "job_start"
-        | "list_jobs"
-        | "job_status"
-        | "job_logs"
-        | "job_kill" => has_cap("exec"),
+        "connect" | "exec" | "disconnect" | "list_sessions" | "job_start" | "list_jobs"
+        | "job_status" | "job_logs" | "job_kill" => has_cap("exec"),
         "list_terminal_sessions" => allow_terminal,
         "terminal_exec" => has_cap("exec") && allow_terminal,
         "add_host" | "update_host" => has_cap("host_write"),
@@ -1448,8 +1447,11 @@ mod tests {
     fn exec_accepts_host_and_timeout_aliases_rejects_typos() {
         assert_eq!(required_fields("exec"), vec!["cmd".to_string()]);
 
-        match AgentTools::try_from(call_params("exec", json!({ "host": "web-1", "cmd": "uptime" })))
-            .expect("exec by host")
+        match AgentTools::try_from(call_params(
+            "exec",
+            json!({ "host": "web-1", "cmd": "uptime" }),
+        ))
+        .expect("exec by host")
         {
             AgentTools::Exec(t) => {
                 assert_eq!(t.host.as_deref(), Some("web-1"));
@@ -1481,7 +1483,11 @@ mod tests {
     fn tools_are_filtered_by_token_capabilities() {
         let global = json!({ "global": true, "scopes": null });
         for t in AgentTools::tools() {
-            assert!(tool_allowed_for_whoami(&t.name, &global), "global sees {}", t.name);
+            assert!(
+                tool_allowed_for_whoami(&t.name, &global),
+                "global sees {}",
+                t.name
+            );
         }
 
         // 只有 exec + 不开终端复用：只见 exec / job / 基础只读工具
@@ -1492,7 +1498,10 @@ mod tests {
         assert!(tool_allowed_for_whoami("exec", &exec_only));
         assert!(tool_allowed_for_whoami("job_start", &exec_only));
         assert!(!tool_allowed_for_whoami("terminal_exec", &exec_only));
-        assert!(!tool_allowed_for_whoami("list_terminal_sessions", &exec_only));
+        assert!(!tool_allowed_for_whoami(
+            "list_terminal_sessions",
+            &exec_only
+        ));
         assert!(!tool_allowed_for_whoami("sftp_upload", &exec_only));
         assert!(!tool_allowed_for_whoami("add_host", &exec_only));
         assert!(!tool_allowed_for_whoami("delete_host", &exec_only));
@@ -1507,7 +1516,11 @@ mod tests {
             }
         });
         for t in AgentTools::tools() {
-            assert!(tool_allowed_for_whoami(&t.name, &full), "full caps sees {}", t.name);
+            assert!(
+                tool_allowed_for_whoami(&t.name, &full),
+                "full caps sees {}",
+                t.name
+            );
         }
         assert_eq!(AgentTools::tools().len(), 21);
     }
