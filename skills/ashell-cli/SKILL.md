@@ -1,6 +1,6 @@
 ---
 name: ashell-cli
-description: 通过本机 AShell 的授权接口在远程主机上执行命令（ashell-cli）。列出主机、执行命令、复用用户已打开的终端、传输文件、跑后台长任务，以及在授权目录内添加 / 修改 / 删除 / 恢复主机（需对应能力位）。Use when the user asks to run commands on, inspect, or operate SSH hosts managed by AShell, or asks what ashell-cli can do.
+description: 通过本机 AShell 的授权接口在远程主机上执行命令（ashell-cli）。列出主机、执行命令（支持 2FA/TOTP 参数与交互读码）、复用用户已打开的终端、传输文件、跑后台长任务，以及在授权目录内添加 / 修改 / 删除 / 恢复主机（需对应能力位）。Use when the user asks to run commands on, inspect, or operate SSH hosts managed by AShell (including 2FA hosts), or asks what ashell-cli can do.
 ---
 
 # ashell-cli — 通过 AShell 操作主机
@@ -110,6 +110,48 @@ ashell-cli jobs 12                                  # 列 workdir 下的任务�
 - 终端复用按令牌 opt-in：Agent 令牌默认看不到任何终端，创建时需开启「允许终端复用」
   （allow_terminal）；全局令牌始终可复用（含本地终端）。
 
+## 2FA / keyboard-interactive 主机怎么连
+
+主机要求 TOTP 动态码 / 键盘交互验证码时，**优先问用户希望走哪条路**（如果用户没表态，优先推荐路 A）：
+
+### 路 A：界面过 2FA + `terminal-exec`（推荐，验证码不进 AI 对话）
+
+用户不想把验证码发给 AI / 不想让验证码出现在模型上下文或对话记录里时走这条：
+
+1. 让用户在 AShell 界面里连上这台主机、输验证码登录成功，**保持终端标签页开着**。
+2. `ashell-cli terminal-sessions` 找到该主机的 `sid`（Agent 令牌需开 `allow_terminal` 且主机在范围内；全局令牌可直接看到）。
+3. `ashell-cli terminal-exec <sid> -- '命令'` 复用这条已登录 shell（限制见上一节：屏幕上可见、用户关标签页即 404、`completion=none` 无退出码）。
+
+### 路 B：CLI 原生 2FA 参数（用户明确愿意把验证码交给 agent）
+
+支持子命令：`exec`、`sftp-ls` / `sftp-get` / `sftp-put`、`job-start` / `jobs` / `job-status` /
+`job-logs` / `job-kill`（所有走 agent 会话的命令；`terminal-exec` 本身已登录不需要这些参数）。
+
+- **先裸跑一次拿到提示清单**：不带码直接 `exec` 会因 2FA 以**退出码 1**失败，stderr 明确带
+  `kind=keyboard_interactive` 以及待答提示列表（`answered=false` 的提示按顺序列出，已自动应答的密码不会列为待答）。
+  这个 401 不是 AShell 令牌失效（报错不会是 `token invalid`），不要去改令牌。
+- **按剩余提示顺序给码重试**（三种方式两两互斥）：
+  ```bash
+  # 1) 只问一个动态验证码：--totp 快捷参数（已存密码的「密码+TOTP」主机也能一条命令直连）
+  ashell-cli exec 12 --totp 483920 -- 'uptime'
+
+  # 2) 报错里列出多个 answered=false 提示：按列表顺序传多个 --kbd-answer（例如先要键盘交互密码再要验证码）
+  ashell-cli exec 12 --kbd-answer '<密码>' --kbd-answer '<验证码>' -- 'uptime'
+
+  # 3) 现场从 stdin 逐行读码（可交互输入，也可管道喂入）：提示打印到 stderr，输错会自动重问最多 3 轮
+  ashell-cli exec 12 --kbd-stdin -- 'uptime'
+  printf '%s\n' "$CODE" | ashell-cli sftp-get 12 /var/log/a.log --kbd-stdin
+  ```
+- **会话复用免重复验证码**：2FA 只在**新建会话**时验一次。同一令牌在同一主机上已有活会话时默认直接复用
+  （30 分钟空闲自动回收），后续 `exec` / `sftp-*` / `job-*` 不带码也能直接执行；`exec --fresh` 强制新建连接会重新要码。
+  若跨多次 CLI 调用给码（先裸跑拿 401、下一次 `--kbd-answer` 补码），服务端会在内存里暂存 5 分钟待应答挑战用于对齐提示位置。
+- **安全纪律**：
+  - 已存密码的自动应答值由**服务端本地**按位置回填，密码明文绝不下发给 CLI/MCP（401 响应不含 `given`）；验证码本身不写入审计。
+  - **绝不猜码、绝不循环重试 401**：TOTP 是一次性短时有效的，输错或报错后就向用户要新码，不要自己枚举（会触发 fail2ban / 账号锁定）。
+  - `--kbd-stdin` 在真实 TTY 上输入字符不会被隐藏（终端回显由 shell 控制），脚本/管道用 `printf ... | ... --kbd-stdin` 或 `--totp` / `--kbd-answer` 传参（注意明文码会出现在命令行参数里——已登录过的会话不要再传码）。
+  - 纯「键盘交互收密码」（`Password:` 提示，服务器关 `PasswordAuthentication`）且主机已存密码时 CLI 本来就自动应答、直接可连，不算需要用户给码的场景。
+  - 私钥需要 passphrase 且未在 AShell 保存时返回 401 `ssh private key passphrase required`：CLI 不支持输入 passphrase，走「路 A 界面登录 + `terminal-exec`」或让用户在界面里配好口令。
+
 ## 文件传输（sftp 能力位）
 
 能力位 `sftp`（创建令牌时显式开启；全局令牌不受限），只能在授权范围内的 SSH 主机上操作：
@@ -163,8 +205,11 @@ ashell-cli jobs 12                           # 列 workdir 下的任务（没有
 
 | 现象 | 处置 |
 | --- | --- |
-| HTTP 401 且提示 `token invalid, expired or revoked` | 令牌无效 / 已撤销 / 已过期：停下让用户检查凭据，勿重试 |
-| HTTP 401 且带其他原因文案（如 SSH 认证失败） | 是目标主机登录认证失败，不是 AShell 令牌失效：检查用户名 / 密钥 / 密码配置 |
+| HTTP 401 且提示 `token invalid, expired or revoked` | AShell 令牌无效 / 已撤销 / 已过期：停下让用户检查凭据，勿重试 |
+| HTTP 401 且含 `kind=keyboard_interactive` / `2FA/TOTP` | 主机需要 2FA / 键盘交互（**不是令牌失效，不要改密码**）。按上面「2FA / keyboard-interactive 主机怎么连」流程：向用户要新码后按报错中 `answered=false` 提示顺序用 `--kbd-answer`（多个按序）/`--totp`/`--kbd-stdin` 重试；或走路 A（界面过 2FA + `terminal-exec`）。绝不猜码循环 |
+| MCP 工具 `isError` 且文本含 `keyboard_interactive` | 同上：文本里已列出待答提示。向用户要码后只重试一次 `connect(host, kbd_answers=[...])` 或 `exec(host, cmd, kbd_answers=[...])`（顺序对应 `answered=false`）；成功后 `sftp_*` / `job_*` 复用该会话免码 |
+| HTTP 401 `ssh private key passphrase required` | 私钥 passphrase 未保存或口令错误：CLI 不支持输入 passphrase，让用户在界面里配好口令，或用户在界面登录后用 `terminal-exec` |
+| HTTP 401 `ssh authentication failed` | 目标主机认证失败（密码错 / 私钥不匹配 / 刚给的 2FA 码错或已过期），不是 AShell 令牌失效：向用户核实凭据，2FA 场景要一个新验证码再试一次 |
 | HTTP 403 `not in this token's scope` | 主机不在授权范围：换范围内主机，或让用户调整授权 |
 | HTTP 403 `blocked by safety check` | 危险命令护栏。流程：把拦截原因与风险如实告诉用户并征求同意 → 用户同意后才对**这一条**命令加 `--allow-dangerous` 重试（`exec` / `terminal-exec` / `job-start` 均支持；仅全局令牌按次放行生效，Agent 令牌需用户在设置里开启令牌的放行开关）。用户未同意就不执行，也不要拼接 / 转义绕过 |
 | HTTP 409 `hostkey_verify` | 主机密钥未信任：让用户在 AShell 里连一次该主机，再重试 |
@@ -193,6 +238,11 @@ MCP 工具（共 21 个；`tools/list` 会按当前令牌能力位自动过滤�
 MCP 侧使用要点（与 CLI 的差异）：
 - `exec` 直接传 `host`（id 或名称）即可，**不需要先 `connect`**；也可传 `sid`（两者都给时 `host`
   优先）。默认复用连接，用完不必每次 `disconnect`。`connect` 只用于预热或显式要 sid。
+- **2FA 支持**：`connect` 和 `exec`（传 `host` 开新会话时）都有可选 `kbd_answers: string[]`。
+  首次不带 `kbd_answers` 调用遇到 401 时，工具返回 `isError` 且文本里列出 `answered=false` 的提示
+  （不含已自动应答的密码明文）——把提示转述给用户要验证码，**只重试一次** `connect` / `exec` 并传
+  `kbd_answers`（严格按 `answered=false` 顺序）。成功后建立的会话会被后续 `exec(sid)`、`sftp_*`、`job_*`
+  自动复用，后续工具调用**无需再传验证码**（2FA 只在建会话时验一次）。绝不猜码或循环重试。
 - 超时参数统一为 `timeout_ms`（毫秒，默认 30000，上限 120000；兼容别名 `wait_ms`）。`username`
   兼容别名 `user`，`remote` / `path` 路径参数互为别名。**拼错参数名会直接报错**（如 `timout_ms`），
   不会静默忽略。

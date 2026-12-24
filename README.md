@@ -311,6 +311,28 @@ ashell-cli job-start 12 -- './deploy.sh' # 后台长任务（>120s）
 `--global-token` / `--json` 是全局选项，`--timeout` / `--close` / `--allow-dangerous` 等均为
 子命令专属参数，需放在子命令名之后。
 
+### 2FA / 键盘交互认证（keyboard-interactive）
+
+对要求 TOTP 动态码 / keyboard-interactive 密码提示的主机：
+
+- **纯键盘交互收密码**（提示 `Password:`，服务器禁用 `PasswordAuthentication`）：只要主机在 AShell 里已存密码，
+  会自动应答，CLI 无需任何额外参数即可直连。
+- **需要 TOTP / 验证码**时有两条路：
+  1. **不让验证码进入 AI 对话（隐私优先）**：用户在 AShell 界面登录并完成 2FA、保持终端标签页开着，CLI 走
+     `terminal-sessions` + `terminal-exec` 复用已登录 shell（Agent 令牌需开启 `allow_terminal` 且主机在范围内）。
+  2. **CLI 原生 2FA 参数**：`exec`、`sftp-ls`/`get`/`put` 及全部 `job*` 子命令均支持
+     `--totp <CODE>`、`--kbd-answer <VALUE>`（可重复）、`--kbd-stdin`（三者两两互斥）：
+     - 不带码首跑以退出码 1 失败，stderr 带 `kind=keyboard_interactive` 和按顺序列出的待答提示
+       （只列 `answered=false` 的项，已自动应答的密码不列入、也不下发密码明文）。
+     - 单个验证码用 `--totp`（已存密码的「密码 + TOTP」主机也能一条命令直连）；多个未答提示按报错顺序传多个
+       `--kbd-answer`；现场输入或管道喂入用 `--kbd-stdin`（提示打到 stderr，错码自动重问最多 3 轮，stdin EOF 报错）。
+     - **会话复用免码**：2FA 只在新建会话时验证一次；同一令牌在该主机的活会话存续期内（30 分钟空闲回收），
+       后续 `exec` / `sftp-*` / `job-*` 不带码直接复用（`exec --fresh` 强制新建除外）。
+     - **安全边界**：已存密码由服务端本地按提示位置回填，密码明文绝不下发；验证码不写入审计；待应答挑战仅在服务端
+       内存暂存 5 分钟。绝不猜码或循环重试 401。
+- 私钥 passphrase 未保存时返回 401 `ssh private key passphrase required`：CLI 不支持输入 passphrase，
+  请在界面里配置口令或走「界面登录 + `terminal-exec`」。
+
 ### 主机写操作（添加 / 修改 / 删除 / 恢复）
 
 主机库对 Agent 令牌默认只读，`host_write`（添加 / 修改）与 `host_delete`（删除 / 恢复）需在
@@ -509,6 +531,9 @@ MCP 侧约定：
 
 - `exec` 直接传 `host`（id 或名称）即可，无需先 `connect`；也可传 `sid`（两者都给时 `host` 优先）。
   默认复用会话，不必每轮 `disconnect`；`connect` 仅用于预热连接或显式要 sid。
+- **2FA**：`connect` 与 `exec`（传 `host` 建新会话时）支持可选 `kbd_answers: string[]`，值为 401
+  `keyboard_interactive` 报错文本中 `answered=false` 提示按序对应的答案。首次不带码返回 `isError` 并列出
+  待答提示——向用户要码后只重试一次，绝不猜码循环；建连成功后后续 `sftp_*` / `job_*` 复用该会话免码。
 - `exec` 与 `terminal_exec` 超时参数统一为 `timeout_ms`（毫秒，1..120000；兼容别名 `wait_ms`）。
   `username` 兼容别名 `user`，`remote` / `path` 互为别名；拼错的未知参数会明确报错，不会被静默忽略。
 - `delete_host` 需 `confirm: true`；`job_start` / `exec` / `terminal_exec` 支持 `allow_dangerous`（规则同 CLI）；

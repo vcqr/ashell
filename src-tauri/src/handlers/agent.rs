@@ -11,7 +11,8 @@
 //! - **复用终端通道**（`terminal_sessions`）：往用户已打开的 PTY 会话注入命令，
 //!   shell 有状态、有 TTY，但退出码依赖提示符钩子，可能不可信。
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use axum::extract::{Path, State};
@@ -19,7 +20,7 @@ use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::errors::{AppError, AppResult};
+use crate::errors::{AppError, AppResult, KbdPrompt};
 use crate::handlers::terminal::{self, send_to_terminal};
 use crate::handlers::ApiResponse;
 use crate::middleware::agent_auth::AgentPrincipal;
@@ -792,6 +793,14 @@ pub struct CreateSessionReq {
     pub host_id: i64,
     /// 复用该令牌在该主机上已有的会话（默认 true）。false = 强制新建一条。
     pub reuse: Option<bool>,
+    /// keyboard-interactive（2FA/TOTP）应答：对应上一次 401 `keyboard_interactive`
+    /// 响应里 `prompts` 中 `answered=false` 的提示（按出现顺序）。
+    ///
+    /// 安全约定：`answered=true` 的密码式提示由服务端本地用 `given` 补回对应位置，
+    /// `given`（含已存密码明文）绝不下发给调用方；若直接传与 `prompts` 等长的完整
+    /// 位置数组则按位置原样作为重放序列（供预置验证码首连使用）。
+    #[serde(default)]
+    pub kbd_answers: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -803,14 +812,199 @@ pub struct CreateSessionResp {
     pub reused: bool,
 }
 
+// ── 2FA / keyboard-interactive 待应答挑战缓存（仅服务端内存）──
+//
+// 目的：REST 调用方只回传「未答提示（answered=false）的答案」，由服务端把它和上一次
+// 挑战里的 `given`（已自动应答项，含已存密码明文）按提示位置拼回完整重放序列——
+// 既保证位置对齐（密码提示和验证码提示交错也不会错位），又绝不把密码明文发给 CLI/MCP。
+
+/// 待应答挑战有效期（5 分钟，覆盖人找验证码 / agent 向用户要码的时间）
+const KBD_PENDING_TTL: Duration = Duration::from_secs(5 * 60);
+/// 全局待应答挑战条数上限（防恶意刷 401 撑内存）
+const KBD_PENDING_MAX: usize = 64;
+
+struct PendingKbd {
+    prompts: Vec<KbdPrompt>,
+    given: Vec<String>,
+    /// 该机器最近一次拼好/确认过的完整位置答案（多跳场景跳板机先答完再答目标机时沿用）
+    resolved: Vec<String>,
+    updated_at: Instant,
+}
+
+/// key = `(token_id, 被挑战机器的 host_id)`（跳板机挑战的 host_id 是跳板机自己的 id）
+static PENDING_KBD: LazyLock<tokio::sync::Mutex<HashMap<(i64, i64), PendingKbd>>> =
+    LazyLock::new(|| tokio::sync::Mutex::new(HashMap::new()));
+
+fn prune_kbd_pending(map: &mut HashMap<(i64, i64), PendingKbd>) {
+    let now = Instant::now();
+    map.retain(|_, v| now.duration_since(v.updated_at) <= KBD_PENDING_TTL);
+}
+
+async fn record_kbd_pending(
+    token_id: i64,
+    challenged_host_id: i64,
+    prompts: Vec<KbdPrompt>,
+    given: Vec<String>,
+) {
+    let mut map = PENDING_KBD.lock().await;
+    prune_kbd_pending(&mut map);
+    while map.len() >= KBD_PENDING_MAX {
+        let oldest_key = map
+            .iter()
+            .min_by_key(|(_, v)| v.updated_at)
+            .map(|(k, _)| *k);
+        match oldest_key {
+            Some(k) => {
+                map.remove(&k);
+            }
+            None => break,
+        }
+    }
+    map.insert(
+        (token_id, challenged_host_id),
+        PendingKbd {
+            prompts,
+            given,
+            resolved: Vec::new(),
+            updated_at: Instant::now(),
+        },
+    );
+}
+
+async fn clear_kbd_pending(token_id: i64, host_ids: &[i64]) {
+    let mut map = PENDING_KBD.lock().await;
+    for id in host_ids {
+        map.remove(&(token_id, *id));
+    }
+}
+
+/// 返回 `(jump_kbd, target_kbd)`。
+///
+/// 有缓存挑战时：把调用方给的「未答项答案」与缓存的 `given` 按 `prompts` 位置交错拼回
+/// 完整重放序列（长度校验不符返回 400 并在消息里列出期望的未答提示，不浪费 SSH 认证次数）；
+/// 无缓存挑战时（首次直接带 `--totp` / `kbd_answers` 预置码）：目标机直接使用给定数组按位置
+/// 重放——单提示 TOTP 场景一次即通，多提示场景由对端再发 401 建立缓存后精确重试。
+async fn plan_kbd_replay(
+    token_id: i64,
+    target_host_id: i64,
+    jump_host_id: Option<i64>,
+    target_password: Option<&str>,
+    jump_password: Option<&str>,
+    user_answers: &[String],
+) -> AppResult<(Vec<String>, Vec<String>)> {
+    let mut map = PENDING_KBD.lock().await;
+    prune_kbd_pending(&mut map);
+
+    let mut candidates: Vec<(i64, Instant)> = Vec::new();
+    if let Some(e) = map.get(&(token_id, target_host_id)) {
+        candidates.push((target_host_id, e.updated_at));
+    }
+    if let Some(jid) = jump_host_id {
+        if let Some(e) = map.get(&(token_id, jid)) {
+            candidates.push((jid, e.updated_at));
+        }
+    }
+    candidates.sort_by_key(|(_, t)| *t);
+
+    if let Some((challenged_id, _)) = candidates.last().copied() {
+        let full = {
+            let entry = map
+                .get(&(token_id, challenged_id))
+                .expect("candidate entry just read under lock");
+            let pw = if challenged_id == target_host_id {
+                target_password
+            } else {
+                jump_password
+            };
+            build_replay_for_challenge(&entry.prompts, &entry.given, pw, user_answers)?
+        };
+        if let Some(entry) = map.get_mut(&(token_id, challenged_id)) {
+            entry.resolved = full.clone();
+            entry.updated_at = Instant::now();
+        }
+        let jump_kbd = jump_host_id
+            .and_then(|jid| map.get(&(token_id, jid)))
+            .map(|e| e.resolved.clone())
+            .unwrap_or_default();
+        let target_kbd = map
+            .get(&(token_id, target_host_id))
+            .map(|e| e.resolved.clone())
+            .unwrap_or_default();
+        return Ok((jump_kbd, target_kbd));
+    }
+
+    Ok((Vec::new(), user_answers.to_vec()))
+}
+
+/// 把 `user_answers`（对应 `answered=false` 的提示）与服务端本地的 `stored_password`
+/// 按 `prompts` 原始顺序交错拼回完整位置序列（`answered=true` 的密码位置）。
+///
+/// 为什么优先用 `stored_password` 而不是 `given`：首连盲发 `--totp` 时 `replay` 会把用户
+/// 验证码填进密码位置并把该值也 push 进 `given`（真 PAM e2e 实测），导致 `given` 里的
+/// 「已答值」是被错放的验证码而不是密码。因此只要本机有已存密码，所有 `answered=true`
+/// 位置一律用本机真实密码回填；无已存密码时才兜底用 `given`（顺序仍保持一一对应）。
+/// 调用方若传了与 `prompts` 等长的完整数组（且不同于未答数），视为显式全位置序列原样接受。
+fn build_replay_for_challenge(
+    prompts: &[KbdPrompt],
+    given: &[String],
+    stored_password: Option<&str>,
+    user_answers: &[String],
+) -> AppResult<Vec<String>> {
+    let unanswered: Vec<&str> = prompts
+        .iter()
+        .filter(|p| !p.answered)
+        .map(|p| p.prompt.as_str())
+        .collect();
+    let has_local_pw = stored_password.is_some_and(|s| !s.is_empty());
+
+    if user_answers.len() == unanswered.len()
+        && (has_local_pw || given.len() == prompts.len() - unanswered.len())
+    {
+        let mut out = Vec::with_capacity(prompts.len());
+        let mut gi = given.iter();
+        let mut ui = user_answers.iter();
+        for p in prompts {
+            if p.answered {
+                let fallback = gi.next().cloned();
+                let v = stored_password
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .or(fallback)
+                    .unwrap_or_default();
+                out.push(v);
+            } else {
+                out.push(ui.next().cloned().unwrap_or_default());
+            }
+        }
+        return Ok(out);
+    }
+    if user_answers.len() == prompts.len() && unanswered.len() != prompts.len() {
+        return Ok(user_answers.to_vec());
+    }
+
+    let expected_list = unanswered
+        .iter()
+        .map(|s| format!("{s:?}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(AppError::BadRequest(format!(
+        "kbd_answers count mismatch: got {} answer(s), expected {} for unanswered prompts (answered=false): [{}] (or {} for a full positional sequence)",
+        user_answers.len(),
+        unanswered.len(),
+        expected_list,
+        prompts.len()
+    )))
+}
+
 /// `POST /api/agent/sessions` — 无 UI 建立 SSH 会话
 ///
 /// Agent 是多轮命令场景，默认**复用**该令牌在该主机上已有的会话：复用前先探活
 /// （开通道立即关闭），连接已断就丢弃陈旧会话并重建，避免把死 sid 交给调用方。
 /// 传 `reuse: false` 强制新建。
 ///
-/// 主机密钥未信任时 `Session::connect` 返回 `HostKeyVerify`（409），**不做自动信任**：
-/// Agent 侧没有人工确认环节，必须先在 UI 里信任该指纹。2FA / 密码过期同理直接失败。
+/// 主机密钥未信任时返回 `HostKeyVerify`（409），**不做自动信任**：必须先在 UI 里信任指纹。
+/// 需要 2FA / keyboard-interactive 时返回 401 `kind: keyboard_interactive` + `prompts`
+/// （不含已自动应答的密码），调用方带 `kbd_answers` 重试即可；一旦会话建立，后续复用不再要码。
 pub async fn create_session(
     State(state): State<AppState>,
     Extension(principal): Extension<AgentPrincipal>,
@@ -889,6 +1083,7 @@ pub async fn create_session(
             if alive {
                 // get_owned 顺带刷新 last_used，避免活跃会话被空闲回收
                 let _ = agent_svc::get_owned(&sid, principal.token_id).await;
+                clear_kbd_pending(principal.token_id, &[host.id]).await;
                 log::info!("agent session {sid} reused for host {}", host.id);
                 return Ok(ApiResponse::ok(CreateSessionResp {
                     sid,
@@ -904,25 +1099,79 @@ pub async fn create_session(
     let with_creds =
         service::host::get_with_credentials(&state.db, &state.config.crypto_key, host.id).await?;
 
+    // connect_prepared 覆盖跳板机与目标机各自的 keyboard-interactive 应答序列；
+    // jump_host 凭证仅在服务端内存解密使用，不下发给调用方
+    let jump_host = match with_creds.jump_host_id {
+        Some(jid) => Some(
+            service::host::get_with_credentials(&state.db, &state.config.crypto_key, jid).await?,
+        ),
+        None => None,
+    };
+    let jump_ids: Vec<i64> = jump_host.as_ref().map(|j| vec![j.id]).unwrap_or_default();
+    let mut watched_ids = vec![host.id];
+    watched_ids.extend(jump_ids.iter().copied());
+
+    let (jump_kbd, target_kbd) = match req.kbd_answers.as_deref() {
+        Some(answers) if !answers.is_empty() => {
+            plan_kbd_replay(
+                principal.token_id,
+                host.id,
+                jump_host.as_ref().map(|j| j.id),
+                with_creds.password.as_deref(),
+                jump_host.as_ref().and_then(|j| j.password.as_deref()),
+                answers,
+            )
+            .await?
+        }
+        _ => (Vec::new(), Vec::new()),
+    };
+
     let sid = Uuid::new_v4().to_string();
-    let session =
-        match ssh_svc::Session::connect(&state.db, &state.config.crypto_key, &with_creds).await {
-            Ok(s) => s,
-            Err(e) => {
-                audit(
-                    &state,
-                    &principal,
-                    Some(&host),
-                    Some(&sid),
-                    String::new(),
-                    None,
-                    "error",
-                    Some(e.to_string()),
+    let session = match ssh_svc::Session::connect_prepared(
+        &state.db,
+        jump_host.as_ref(),
+        &with_creds,
+        &jump_kbd,
+        &target_kbd,
+        ssh_svc::noop_stage_reporter(),
+    )
+    .await
+    {
+        Ok(s) => {
+            clear_kbd_pending(principal.token_id, &watched_ids).await;
+            s
+        }
+        Err(e) => {
+            if let AppError::KeyboardInteractiveRequired {
+                host_id: challenged_id,
+                prompts,
+                given,
+                ..
+            } = &e
+            {
+                record_kbd_pending(
+                    principal.token_id,
+                    *challenged_id,
+                    prompts.clone(),
+                    given.clone(),
                 )
                 .await;
-                return Err(e);
             }
-        };
+            // 审计 command 固定为空、detail 只写 AppError 文案（不含任何密码或验证码答案）
+            audit(
+                &state,
+                &principal,
+                Some(&host),
+                Some(&sid),
+                String::new(),
+                None,
+                "error",
+                Some(e.to_string()),
+            )
+            .await;
+            return Err(e);
+        }
+    };
 
     let owner = ssh_svc::new_session_owner();
     ssh_svc::set_client(sid.clone(), Arc::new(session), owner).await;
@@ -1686,5 +1935,127 @@ mod tests {
         // scopes 是结构化的，不是原始字符串
         assert!(json.contains("\"caps\":[\"exec\",\"sftp\"]"));
         assert!(json.contains("\"groups\":[3]"));
+    }
+
+    /// 位置拼接：answered=false 的答案填进各自提示位置，answered=true 用 given 原位回填，
+    /// 密码提示在前或在后都不会错位；given 永不出现在 401 HTTP 响应体里
+    #[test]
+    fn kbd_replay_splices_positions_without_leaking_given() {
+        let prompts = vec![
+            KbdPrompt {
+                prompt: "Password:".into(),
+                echo: false,
+                answered: true,
+            },
+            KbdPrompt {
+                prompt: "Verification code:".into(),
+                echo: true,
+                answered: false,
+            },
+        ];
+        let given = vec!["S3cretPassword".to_string()];
+        let full = build_replay_for_challenge(
+            &prompts,
+            &given,
+            Some("S3cretPassword"),
+            &["123456".to_string()],
+        )
+        .unwrap();
+        assert_eq!(
+            full,
+            vec!["S3cretPassword".to_string(), "123456".to_string()]
+        );
+
+        // 反向顺序（验证码在前、密码在后）也必须各归其位
+        let rev_prompts = vec![
+            KbdPrompt {
+                prompt: "Verification code:".into(),
+                echo: true,
+                answered: false,
+            },
+            KbdPrompt {
+                prompt: "Password:".into(),
+                echo: false,
+                answered: true,
+            },
+        ];
+        let full2 = build_replay_for_challenge(
+            &rev_prompts,
+            &given,
+            Some("S3cretPassword"),
+            &["654321".to_string()],
+        )
+        .unwrap();
+        assert_eq!(
+            full2,
+            vec!["654321".to_string(), "S3cretPassword".to_string()]
+        );
+
+        // 显式全位置数组原样接受
+        let full3 = build_replay_for_challenge(
+            &prompts,
+            &given,
+            Some("S3cretPassword"),
+            &["pw-override".to_string(), "111111".to_string()],
+        )
+        .unwrap();
+        assert_eq!(full3, vec!["pw-override".to_string(), "111111".to_string()]);
+
+        // 污染回归：首连盲发 --totp 时 given 里混入的是用户验证码而非密码，
+        // 有本机已存密码时密码位置必须回填真实密码，绝不使用被污染的 given
+        let polluted_given = vec!["wrong-user-totp".to_string()];
+        let healed = build_replay_for_challenge(
+            &prompts,
+            &polluted_given,
+            Some("REAL_STORED_PASSWORD"),
+            &["fresh-otp".to_string()],
+        )
+        .unwrap();
+        assert_eq!(
+            healed,
+            vec!["REAL_STORED_PASSWORD".to_string(), "fresh-otp".to_string()]
+        );
+
+        // 无已存密码时兜底用 given（顺序一一对应）
+        let fallback =
+            build_replay_for_challenge(&prompts, &given, None, &["123456".to_string()]).unwrap();
+        assert_eq!(
+            fallback,
+            vec!["S3cretPassword".to_string(), "123456".to_string()]
+        );
+
+        // 个数不符返回 400，并列出未答提示文本帮助调用方纠正
+        let err =
+            build_replay_for_challenge(&prompts, &given, Some("S3cretPassword"), &[]).unwrap_err();
+        assert!(matches!(err, AppError::BadRequest(_)));
+        assert!(err.to_string().contains("Verification code:"));
+    }
+
+    #[tokio::test]
+    async fn keyboard_interactive_http_body_never_contains_given_password() {
+        use axum::response::IntoResponse;
+        let err = AppError::KeyboardInteractiveRequired {
+            host_id: 9,
+            name: "pam".into(),
+            instructions: "enter otp".into(),
+            prompts: vec![KbdPrompt {
+                prompt: "Password:".into(),
+                echo: false,
+                answered: true,
+            }],
+            given: vec!["TOP_SECRET_STORED_PASSWORD".to_string()],
+        };
+        let resp = err.into_response();
+        assert_eq!(resp.status(), axum::http::StatusCode::UNAUTHORIZED);
+        let bytes = axum::body::to_bytes(resp.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(text.contains("keyboard_interactive"));
+        assert!(
+            !text.contains("TOP_SECRET_STORED_PASSWORD"),
+            "given leaked: {text}"
+        );
+        assert!(!text.contains("given"), "given key present: {text}");
     }
 }

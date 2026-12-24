@@ -7,6 +7,7 @@
 //! ashell-cli hosts
 //! ashell-cli exec 12 -- uptime
 //! ashell-cli exec prod-web --json -- 'cd /srv && git pull'
+//! ashell-cli exec 12 --totp 483920 -- uptime  # 2FA 主机（也可 --kbd-answer / --kbd-stdin）
 //! ashell-cli sessions
 //! ashell-cli disconnect <sid>
 //! ashell-cli terminal-sessions            # 用户在 UI 里打开的终端
@@ -37,7 +38,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use ashell_lib::server::{run_serve_blocking, ServeArgs};
-use clap::{CommandFactory, Parser, Subcommand};
+use clap::{Args, CommandFactory, Parser, Subcommand};
 use clap_complete::{generate, Shell};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
@@ -74,6 +75,23 @@ struct Cli {
 
     #[command(subcommand)]
     command: Command,
+}
+
+/// 2FA / keyboard-interactive 应答参数（仅在建新会话、首次认证时需要；
+/// 一旦会话建立并复用，后续命令无需重复给验证码）
+#[derive(Args, Debug, Clone, Default)]
+struct KbdArgs {
+    /// 单个动态验证码的快捷写法（等价于一个 --kbd-answer；若服务器还要求密码等其他提示，按 401 报错里的 answered=false 提示顺序改用多个 --kbd-answer 或 --kbd-stdin）
+    #[arg(long, conflicts_with_all = ["kbd_answer", "kbd_stdin"])]
+    totp: Option<String>,
+
+    /// keyboard-interactive 应答（可重复传多个 --kbd-answer，按顺序对应未答提示 prompts 中 answered=false 的项）
+    #[arg(long = "kbd-answer", value_name = "VALUE", conflicts_with_all = ["totp", "kbd_stdin"])]
+    kbd_answer: Vec<String>,
+
+    /// 遇到 2FA / keyboard-interactive 提示时从标准输入逐行读取答案（提示打印到 stderr，可管道喂入；TTY 下输入不隐藏回显）
+    #[arg(long, conflicts_with_all = ["totp", "kbd_answer"])]
+    kbd_stdin: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -215,6 +233,9 @@ enum Command {
         /// 用完即断开会话（默认保留，供后续命令复用）
         #[arg(long)]
         close: bool,
+
+        #[command(flatten)]
+        kbd: KbdArgs,
     },
 
     /// 下载远端文件（需 sftp 能力位）
@@ -240,6 +261,9 @@ enum Command {
         /// 用完即断开会话
         #[arg(long)]
         close: bool,
+
+        #[command(flatten)]
+        kbd: KbdArgs,
     },
 
     /// 上传文件到远端（需 sftp 能力位）
@@ -264,6 +288,9 @@ enum Command {
         /// 用完即断开会话
         #[arg(long)]
         close: bool,
+
+        #[command(flatten)]
+        kbd: KbdArgs,
     },
 
     /// 在远端启动后台长任务（复用 exec 能力位；服务端不存状态，状态在远端文件里）
@@ -278,6 +305,9 @@ enum Command {
         /// 放行危险命令护栏（仅全局访问令牌生效；Agent 令牌以令牌自身的开关为准）
         #[arg(long)]
         allow_dangerous: bool,
+
+        #[command(flatten)]
+        kbd: KbdArgs,
 
         /// 要在远端后台执行的命令（写在 `--` 之后；多个参数以空格拼接，含引号/管道的命令请整体用一个引号包住）
         #[arg(last = true, required = true, num_args = 1..)]
@@ -296,6 +326,9 @@ enum Command {
         /// 用完即断开会话
         #[arg(long)]
         close: bool,
+
+        #[command(flatten)]
+        kbd: KbdArgs,
     },
 
     /// 查后台任务状态（运行中 / 已结束含退出码）
@@ -313,6 +346,9 @@ enum Command {
         /// 用完即断开会话
         #[arg(long)]
         close: bool,
+
+        #[command(flatten)]
+        kbd: KbdArgs,
     },
 
     /// 读后台任务日志（远端 tail -c；默认 200KB，超出部分截断）
@@ -337,6 +373,9 @@ enum Command {
         /// 用完即断开会话
         #[arg(long)]
         close: bool,
+
+        #[command(flatten)]
+        kbd: KbdArgs,
     },
 
     /// 终止后台任务（KILL 任务记录的 shell pid；命令派生的子进程可能存活）
@@ -354,6 +393,9 @@ enum Command {
         /// 用完即断开会话
         #[arg(long)]
         close: bool,
+
+        #[command(flatten)]
+        kbd: KbdArgs,
     },
 
     /// 执行一条命令（默认复用该主机会话并保留，退出码透传远端）
@@ -380,6 +422,9 @@ enum Command {
         /// 放行危险命令护栏（仅全局访问令牌生效；Agent 令牌以令牌自身的开关为准）
         #[arg(long)]
         allow_dangerous: bool,
+
+        #[command(flatten)]
+        kbd: KbdArgs,
 
         /// 要在远端执行的命令（写在 `--` 之后；多个参数以空格拼接，含引号/管道的命令请整体用一个引号包住）
         #[arg(last = true, required = true, num_args = 1..)]
@@ -825,8 +870,13 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             print_host(&data, opts.json);
             Ok(0)
         }
-        Command::SftpLs { host, path, close } => {
-            let sid = open_host_session(&client, opts, &host).await?;
+        Command::SftpLs {
+            host,
+            path,
+            close,
+            kbd,
+        } => {
+            let (sid, _) = open_host_session(&client, opts, &host, false, &kbd).await?;
             let mut query = format!("sid={}", encode_query(&sid));
             if let Some(p) = &path {
                 query.push_str(&format!("&path={}", encode_query(p)));
@@ -852,8 +902,9 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             to_local,
             force,
             close,
+            kbd,
         } => {
-            let sid = open_host_session(&client, opts, &host).await?;
+            let (sid, _) = open_host_session(&client, opts, &host, false, &kbd).await?;
             let result =
                 sftp_get(&transfer_client, opts, &sid, &remote, out, to_local, force).await;
             if close {
@@ -869,8 +920,9 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             from_local,
             force,
             close,
+            kbd,
         } => {
-            let sid = open_host_session(&client, opts, &host).await?;
+            let (sid, _) = open_host_session(&client, opts, &host, false, &kbd).await?;
             let result = sftp_put(
                 &transfer_client,
                 opts,
@@ -892,13 +944,14 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             host,
             workdir,
             allow_dangerous,
+            kbd,
             cmd,
         } => {
             let cmd = cmd.join(" ");
             if cmd.trim().is_empty() {
                 bail!("job-start needs a command, e.g. `ashell-cli job-start 1 -- ./build.sh`");
             }
-            let sid = open_host_session(&client, opts, &host).await?;
+            let (sid, _) = open_host_session(&client, opts, &host, false, &kbd).await?;
             let data = call(
                 &client,
                 opts,
@@ -920,8 +973,9 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             host,
             workdir,
             close,
+            kbd,
         } => {
-            let sid = open_host_session(&client, opts, &host).await?;
+            let (sid, _) = open_host_session(&client, opts, &host, false, &kbd).await?;
             let mut query = format!("sid={}", encode_query(&sid));
             if let Some(wd) = &workdir {
                 query.push_str(&format!("&workdir={}", encode_query(wd)));
@@ -965,8 +1019,9 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             job,
             workdir,
             close,
+            kbd,
         } => {
-            let sid = open_host_session(&client, opts, &host).await?;
+            let (sid, _) = open_host_session(&client, opts, &host, false, &kbd).await?;
             let result = job_ctrl_query(&client, opts, &sid, &workdir, &job, "/status", None).await;
             if close {
                 close_host_session(&client, opts, &sid).await;
@@ -990,8 +1045,9 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             workdir,
             bytes,
             close,
+            kbd,
         } => {
-            let sid = open_host_session(&client, opts, &host).await?;
+            let (sid, _) = open_host_session(&client, opts, &host, false, &kbd).await?;
             let mut query = String::new();
             if let Some(b) = bytes {
                 query.push_str(&format!("&bytes={b}"));
@@ -1029,8 +1085,9 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             job,
             workdir,
             close,
+            kbd,
         } => {
-            let sid = open_host_session(&client, opts, &host).await?;
+            let (sid, _) = open_host_session(&client, opts, &host, false, &kbd).await?;
             let body = json!({ "sid": sid, "job": job, "workdir": workdir });
             let result = call(
                 &client,
@@ -1086,6 +1143,7 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
             fresh,
             close,
             allow_dangerous,
+            kbd,
             cmd,
         } => {
             let cmd = cmd.join(" ");
@@ -1101,6 +1159,7 @@ async fn run(opts: &Opts, command: Command) -> Result<i32> {
                 fresh,
                 close,
                 allow_dangerous,
+                &kbd,
             )
             .await
         }
@@ -1271,30 +1330,11 @@ async fn exec(
     fresh: bool,
     close: bool,
     allow_dangerous: bool,
+    kbd: &KbdArgs,
 ) -> Result<i32> {
-    let hosts = call(client, opts, reqwest::Method::GET, "/api/agent/hosts", None).await?;
-    let host = resolve_host(&hosts, target)?;
-
     // 默认复用该主机上已有的会话（服务端复用前会探活，连接已断就重建），
-    // 多轮命令因此不必每次重新 SSH 握手
-    let created = call(
-        client,
-        opts,
-        reqwest::Method::POST,
-        "/api/agent/sessions",
-        Some(json!({ "host_id": host, "reuse": !fresh })),
-    )
-    .await
-    .context("connect")?;
-    let sid = created
-        .get("sid")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("connect response has no sid"))?
-        .to_string();
-    let reused = created
-        .get("reused")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    // 多轮命令因此不必每次重新 SSH 握手（2FA 也只在首次建连时验一次）
+    let (sid, reused) = open_host_session(client, opts, target, fresh, kbd).await?;
 
     let result = call(
         client,
@@ -1370,25 +1410,140 @@ async fn exec(
     })
 }
 
-/// 解析主机并建立（或复用）会话，返回 sid。SFTP / 后台任务复用 exec 的会话模型：
-/// 同一主机已有会话直接复用，多个文件操作不必重复握手。
-async fn open_host_session(client: &reqwest::Client, opts: &Opts, target: &str) -> Result<String> {
+/// `--kbd-stdin` 允许的最大交互重试轮数（防无限喂错码触发对端 fail2ban / 账号锁）
+const MAX_KBD_STDIN_ROUNDS: usize = 3;
+
+/// 解析主机并建立（或复用）会话，返回 `(sid, reused)`。SFTP / 后台任务 / exec 共用：
+/// 同一主机已有会话直接复用（复用成功时服务端不要求重复 2FA）。
+///
+/// 2FA / keyboard-interactive 处理：
+/// - 未给答案时首次直接发建连，遇到 401 `keyboard_interactive` 原样返回结构化错误
+///   （[`ApiError`] 的 Display 已带 prompts 与可执行的重试指引）；
+/// - `--totp` / `--kbd-answer` 作为首次 `kbd_answers` 传入（服务端按缓存的挑战自动对齐位置）；
+/// - `--kbd-stdin` 在每次收到 401 `keyboard_interactive` 时，把 `answered=false` 的提示打到
+///   stderr，从 stdin 逐行读取对应答案后重试，最多 [`MAX_KBD_STDIN_ROUNDS`] 轮。
+async fn open_host_session(
+    client: &reqwest::Client,
+    opts: &Opts,
+    target: &str,
+    fresh: bool,
+    kbd: &KbdArgs,
+) -> Result<(String, bool)> {
     let hosts = call(client, opts, reqwest::Method::GET, "/api/agent/hosts", None).await?;
     let host_id = resolve_host(&hosts, target)?;
-    let created = call(
-        client,
-        opts,
-        reqwest::Method::POST,
-        "/api/agent/sessions",
-        Some(json!({ "host_id": host_id, "reuse": true })),
-    )
-    .await
-    .context("connect")?;
-    created
-        .get("sid")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(|| anyhow!("connect response has no sid"))
+
+    let mut answers: Option<Vec<String>> = if let Some(code) = &kbd.totp {
+        Some(vec![code.trim().to_string()])
+    } else if !kbd.kbd_answer.is_empty() {
+        Some(kbd.kbd_answer.clone())
+    } else {
+        None
+    };
+
+    let mut rounds = 0usize;
+    let mut totp_retried_once = false;
+    loop {
+        let mut body = json!({ "host_id": host_id, "reuse": !fresh });
+        if let Some(a) = answers.as_ref().filter(|a| !a.is_empty()) {
+            body["kbd_answers"] = json!(a);
+        }
+        match call(
+            client,
+            opts,
+            reqwest::Method::POST,
+            "/api/agent/sessions",
+            Some(body),
+        )
+        .await
+        {
+            Ok(created) => {
+                let sid = created
+                    .get("sid")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| anyhow!("connect response has no sid"))?
+                    .to_string();
+                let reused = created
+                    .get("reused")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                return Ok((sid, reused));
+            }
+            Err(e) => {
+                let kbd_err = e
+                    .downcast_ref::<ApiError>()
+                    .filter(|ae| ae.is_kbd_challenge());
+                let Some(ae) = kbd_err else {
+                    return Err(e).context("connect");
+                };
+                if !kbd.kbd_stdin {
+                    // --totp 快捷模式的唯一一次确定性重试：首连盲发时若服务器把验证码排在
+                    // 已存密码之后（密码位置被误填），服务端二次空回放已把它纠正为
+                    // 「密码 answered=true + 验证码 answered=false」并缓存。
+                    // 此时只剩 1 个未答提示时把同一验证码填进该位置即可一次命令内连通
+                    // （注意 PAM 的 TOTP 提示常带 echo=false，不能按 echo 判断是不是验证码）；
+                    // 若服务器无已存密码只问一个密码，最多多失败这一次即停（totp_retried_once），
+                    // 其余仍缺密码等多提示的情况绝不重试，原样报错让用户看提示补答。
+                    let pending = ae.unanswered_prompts();
+                    if kbd.totp.is_some() && !totp_retried_once && pending.len() == 1 {
+                        totp_retried_once = true;
+                        continue;
+                    }
+                    // 其余情况不盲目重试同一个码（可能是密码提示或码已失效），
+                    // 直接把列出剩余提示与替代参数的错误交还给调用方
+                    return Err(e).context("connect");
+                }
+                if rounds >= MAX_KBD_STDIN_ROUNDS {
+                    bail!(
+                        "{e:#}; too many keyboard-interactive attempts ({MAX_KBD_STDIN_ROUNDS}), giving up"
+                    );
+                }
+                rounds += 1;
+                let pending = ae.unanswered_prompts();
+                if pending.is_empty() {
+                    bail!("{e:#}; keyboard-interactive reported no pending prompts to answer");
+                }
+                let collected = read_kbd_answers_from_stdin(&pending)?;
+                answers = Some(collected);
+            }
+        }
+    }
+}
+
+/// `--kbd-stdin` 从标准输入逐行读取未答提示的答案（提示写 stderr，不污染 stdout / --json）。
+/// 同步函数内完成 stdin 读取，锁不跨 `.await` 持有（避免 non-Send future）。
+fn read_kbd_answers_from_stdin(pending: &[(String, bool)]) -> Result<Vec<String>> {
+    use std::io::{BufRead, IsTerminal, Write};
+
+    let stdin = std::io::stdin();
+    let is_tty = stdin.is_terminal();
+    eprintln!(
+        "ashell-cli: keyboard-interactive needs {} answer(s) on stdin (one line per prompt, in order):",
+        pending.len()
+    );
+    let mut reader = stdin.lock();
+    let mut out = Vec::with_capacity(pending.len());
+    for (prompt, echo) in pending {
+        let note = if !*echo && is_tty {
+            " [note: input on a TTY will NOT be hidden]"
+        } else {
+            ""
+        };
+        eprintln!("  prompt: {prompt}{note}");
+        let _ = std::io::stderr().flush();
+        let mut line = String::new();
+        let n = reader
+            .read_line(&mut line)
+            .context("read keyboard-interactive answer from stdin")?;
+        if n == 0 {
+            bail!(
+                "stdin closed before all answers were provided (expected {}, got {})",
+                pending.len(),
+                out.len()
+            );
+        }
+        out.push(line.trim_end_matches(['\r', '\n']).to_string());
+    }
+    Ok(out)
 }
 
 /// `--close`：断开本次用的会话；失败只告警，不影响已经完成的传输
@@ -1578,24 +1733,123 @@ pub fn resolve_host(hosts: &Value, target: &str) -> Result<i64> {
     }
 }
 
-/// 调用 Agent 接口并解包 `ApiResponse.data`；非 2xx 一律转成带后端文案的错误
-/// 401 统一口径：令牌失效（服务端文案就是裸的 "unauthorized"）提示检查凭据；
-/// 其余 401（SSH 认证失败、keyboard-interactive 等）原样透出服务端原因——
-/// 误报「令牌失效」会把排查方向引到凭据上（e2e 实测误导）
-fn unauthorized_or_bail(
+/// 带结构化响应体的 HTTP 错误：保留服务端 `kind` / `prompts` 等字段供程序判断
+/// （如 401 `keyboard_interactive` 的 stdin 重试），Display 同时给出人类与模型可读的提示。
+/// CLI 与 MCP 共用本错误类型，MCP 的 `err_text(format!("{e:#}"))` 会自动带上完整指引。
+#[derive(Debug)]
+pub struct ApiError {
+    pub method: reqwest::Method,
+    pub path: String,
+    pub status: reqwest::StatusCode,
+    pub body: Value,
+    pub raw_text: String,
+}
+
+impl ApiError {
+    pub fn kind(&self) -> Option<&str> {
+        self.body.get("kind").and_then(Value::as_str)
+    }
+
+    pub fn is_kbd_challenge(&self) -> bool {
+        self.status == reqwest::StatusCode::UNAUTHORIZED
+            && self.kind() == Some("keyboard_interactive")
+    }
+
+    /// 需要调用方补答的提示：`answered=false` 的项（已自动应答的密码不在内）
+    pub fn unanswered_prompts(&self) -> Vec<(String, bool)> {
+        self.body
+            .get("prompts")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter(|p| p.get("answered").and_then(Value::as_bool) != Some(true))
+                    .filter_map(|p| {
+                        p.get("prompt").and_then(Value::as_str).map(|s| {
+                            let echo = p.get("echo").and_then(Value::as_bool).unwrap_or(false);
+                            (s.to_string(), echo)
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn message(&self) -> &str {
+        self.body
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or(self.raw_text.as_str())
+    }
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let msg = self.message();
+        if self.is_kbd_challenge() {
+            let list = self
+                .unanswered_prompts()
+                .into_iter()
+                .map(|(p, _echo)| format!("{p:?}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let instructions = self
+                .body
+                .get("instructions")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| format!(" instructions={s:?}."))
+                .unwrap_or_default();
+            return write!(
+                f,
+                "{} {}: keyboard-interactive (2FA/TOTP) verification required (kind=keyboard_interactive);{} prompts needing answers (answered=false) in order: [{}]. \
+                 Pass fresh answers in that exact order via --kbd-answer <value> (repeatable; --totp <code> as shorthand for a single code) or use --kbd-stdin to enter them on stdin \
+                 (MCP: pass kbd_answers=[...] to connect or exec). Never guess codes or loop on 401 — get a fresh code from the user. \
+                 Alternatively connect in the AShell UI and reuse the open terminal via terminal-exec.",
+                self.method,
+                self.path,
+                instructions,
+                list,
+            );
+        }
+        // 非 2FA 口径与原 unauthorized_or_bail 完全一致：只有裸 "unauthorized" 才判令牌失效，
+        // 其余 401（SSH 密码错误 / 私钥 passphrase 等）原样透出服务端原因，不误导成令牌失效
+        if self.status != reqwest::StatusCode::UNAUTHORIZED {
+            write!(
+                f,
+                "{} {} failed ({}): {}",
+                self.method,
+                self.path,
+                self.status.as_u16(),
+                msg
+            )
+        } else if msg.is_empty() || msg.eq_ignore_ascii_case("unauthorized") {
+            write!(
+                f,
+                "{} {}: unauthorized — token invalid, expired or revoked",
+                self.method, self.path
+            )
+        } else {
+            write!(f, "{} {}: {}", self.method, self.path, msg)
+        }
+    }
+}
+
+impl std::error::Error for ApiError {}
+
+fn api_err_from_response(
     method: reqwest::Method,
     path: &str,
     status: reqwest::StatusCode,
-    msg: &str,
+    text: String,
 ) -> anyhow::Error {
-    if status != reqwest::StatusCode::UNAUTHORIZED {
-        return anyhow::anyhow!("{method} {path} failed ({}): {msg}", status.as_u16());
-    }
-    if msg.is_empty() || msg.eq_ignore_ascii_case("unauthorized") {
-        anyhow::anyhow!("{method} {path}: unauthorized — token invalid, expired or revoked")
-    } else {
-        anyhow::anyhow!("{method} {path}: {msg}")
-    }
+    let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    anyhow::Error::new(ApiError {
+        method,
+        path: path.to_string(),
+        status,
+        body: value,
+        raw_text: text,
+    })
 }
 
 pub async fn call(
@@ -1619,16 +1873,12 @@ pub async fn call(
         .with_context(|| format!("{method} {url}"))?;
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
-    let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
 
     if !status.is_success() {
-        let msg = value
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or(text.as_str());
-        return Err(unauthorized_or_bail(method, path, status, msg));
+        return Err(api_err_from_response(method, path, status, text));
     }
 
+    let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     Ok(value.get("data").cloned().unwrap_or(Value::Null))
 }
 
@@ -1649,12 +1899,7 @@ pub async fn call_raw(
     let status = resp.status();
     if !status.is_success() {
         let text = resp.text().await.unwrap_or_default();
-        let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-        let msg = value
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or(text.as_str());
-        return Err(unauthorized_or_bail(method, path, status, msg));
+        return Err(api_err_from_response(method, path, status, text));
     }
     Ok(resp)
 }
@@ -1676,19 +1921,15 @@ pub async fn call_multipart(
         .with_context(|| format!("POST {url}"))?;
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
-    let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     if !status.is_success() {
-        let msg = value
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or(text.as_str());
-        return Err(unauthorized_or_bail(
+        return Err(api_err_from_response(
             reqwest::Method::POST,
             path,
             status,
-            msg,
+            text,
         ));
     }
+    let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
     Ok(value.get("data").cloned().unwrap_or(Value::Null))
 }
 
@@ -2129,5 +2370,175 @@ mod tests {
         ])
         .expect("bind overrides host/port");
         assert_eq!(args.into_options().bind, "127.0.0.1:8088");
+    }
+
+    #[test]
+    fn kbd_args_flatten_conflicts_and_shared_across_subcommands() {
+        let cli = Cli::try_parse_from([
+            "ashell-cli",
+            "exec",
+            "12",
+            "--totp",
+            "123456",
+            "--",
+            "uptime",
+        ])
+        .expect("exec --totp parses");
+        assert!(matches!(
+            cli.command,
+            Command::Exec {
+                ref kbd, ..
+            } if kbd.totp.as_deref() == Some("123456")
+        ));
+
+        let cli = Cli::try_parse_from([
+            "ashell-cli",
+            "exec",
+            "12",
+            "--kbd-answer",
+            "pw1",
+            "--kbd-answer",
+            "654321",
+            "--",
+            "uptime",
+        ])
+        .expect("multiple --kbd-answer parse");
+        assert!(matches!(
+            cli.command,
+            Command::Exec { ref kbd, .. }
+                if kbd.kbd_answer == vec!["pw1".to_string(), "654321".to_string()]
+        ));
+
+        // sftp / job 子命令同样支持
+        assert!(Cli::try_parse_from([
+            "ashell-cli",
+            "sftp-get",
+            "12",
+            "/etc/hosts",
+            "--totp",
+            "123456",
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from([
+            "ashell-cli",
+            "job-start",
+            "12",
+            "--kbd-stdin",
+            "--",
+            "./deploy.sh",
+        ])
+        .is_ok());
+
+        // 互斥组合
+        for bad in [
+            vec![
+                "ashell-cli",
+                "exec",
+                "12",
+                "--totp",
+                "1",
+                "--kbd-stdin",
+                "--",
+                "ls",
+            ],
+            vec![
+                "ashell-cli",
+                "exec",
+                "12",
+                "--totp",
+                "1",
+                "--kbd-answer",
+                "2",
+                "--",
+                "ls",
+            ],
+            vec![
+                "ashell-cli",
+                "exec",
+                "12",
+                "--kbd-stdin",
+                "--kbd-answer",
+                "2",
+                "--",
+                "ls",
+            ],
+        ] {
+            assert!(
+                Cli::try_parse_from(bad).is_err(),
+                "mutually exclusive flags must fail"
+            );
+        }
+    }
+
+    #[test]
+    fn api_error_formats_kbd_challenge_and_preserves_non_kbd_401_rules() {
+        let kbd = ApiError {
+            method: reqwest::Method::POST,
+            path: "/api/agent/sessions".into(),
+            status: reqwest::StatusCode::UNAUTHORIZED,
+            body: json!({
+                "kind": "keyboard_interactive",
+                "message": "ssh keyboard-interactive auth required (host 12)",
+                "instructions": "enter otp",
+                "prompts": [
+                    {"prompt": "Password:", "echo": false, "answered": true},
+                    {"prompt": "Verification code:", "echo": true, "answered": false}
+                ]
+            }),
+            raw_text: String::new(),
+        };
+        assert!(kbd.is_kbd_challenge());
+        assert_eq!(
+            kbd.unanswered_prompts(),
+            vec![("Verification code:".to_string(), true)]
+        );
+        let disp = kbd.to_string();
+        assert!(disp.contains("keyboard_interactive"), "{disp}");
+        assert!(disp.contains("Verification code:"), "{disp}");
+        assert!(
+            disp.contains("--kbd-answer") && disp.contains("--kbd-stdin"),
+            "{disp}"
+        );
+        assert!(
+            !disp.contains("Password:"),
+            "auto-answered password prompt should not be listed as pending: {disp}"
+        );
+
+        // 非 2FA 口径保持与原来完全一致
+        let bare_401 = ApiError {
+            method: reqwest::Method::POST,
+            path: "/api/agent/sessions".into(),
+            status: reqwest::StatusCode::UNAUTHORIZED,
+            body: json!({ "code": 401, "message": "unauthorized" }),
+            raw_text: "{\"code\":401,\"message\":\"unauthorized\"}".into(),
+        };
+        assert_eq!(
+            bare_401.to_string(),
+            "POST /api/agent/sessions: unauthorized — token invalid, expired or revoked"
+        );
+
+        let ssh_401 = ApiError {
+            method: reqwest::Method::POST,
+            path: "/api/agent/sessions".into(),
+            status: reqwest::StatusCode::UNAUTHORIZED,
+            body: json!({ "message": "ssh authentication failed (host 12)" }),
+            raw_text: String::new(),
+        };
+        assert_eq!(
+            ssh_401.to_string(),
+            "POST /api/agent/sessions: ssh authentication failed (host 12)"
+        );
+
+        let non_json_403 = ApiError {
+            method: reqwest::Method::GET,
+            path: "/api/agent/hosts".into(),
+            status: reqwest::StatusCode::FORBIDDEN,
+            body: Value::Null,
+            raw_text: "plain text denial".into(),
+        };
+        assert_eq!(
+            non_json_403.to_string(),
+            "GET /api/agent/hosts failed (403): plain text denial"
+        );
     }
 }

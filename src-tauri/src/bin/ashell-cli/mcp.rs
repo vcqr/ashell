@@ -47,7 +47,7 @@ pub struct ListHosts {}
 
 #[mcp_tool(
     name = "connect",
-    description = "Optional pre-warming: open a session to a host and return a session id (sid) for exec. Not required before exec — exec can take host directly. Reuses an existing live session for the same host when there is one (probed first, dead ones rebuilt); set fresh=true to force a brand-new session. The host must be in the token's scope and its SSH host key must already be trusted in AShell."
+    description = "Optional pre-warming: open a session to a host and return a session id (sid) for exec. Not required before exec — exec can take host directly. Reuses an existing live session for the same host when there is one (probed first, dead ones rebuilt); set fresh=true to force a brand-new session. The host must be in the token's scope and its SSH host key must already be trusted in AShell. For 2FA/keyboard-interactive hosts, first call returns a 401 keyboard-interactive error listing prompts (answered=false); retry with kbd_answers in that order."
 )]
 #[derive(Debug, ::serde::Deserialize, ::serde::Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -56,6 +56,8 @@ pub struct Connect {
     host: String,
     /// Force a brand-new session instead of reusing an existing one for this host. Default: false.
     fresh: Option<bool>,
+    /// Answers for SSH keyboard-interactive prompts (2FA/TOTP), in the exact order of prompts with answered=false from the 401 error. Omit on first call; on 401 ask the user for the codes and retry ONCE. Never guess TOTP codes or loop on 401. Stored passwords are spliced server-side (never returned to you). Once connected, sftp_* and job_* tools reuse this session without needing codes again.
+    kbd_answers: Option<Vec<String>>,
 }
 
 #[mcp_tool(
@@ -76,6 +78,8 @@ pub struct Exec {
     timeout_ms: Option<u64>,
     /// Bypass the dangerous-command guard. Only honored with the global access token; a scoped agent token is never granted this (its own allow_dangerous setting decides). Default: false. Pass true ONLY after the user explicitly approves this specific command in the conversation; otherwise keep false and explain the block (and the risk) to the user.
     allow_dangerous: Option<bool>,
+    /// Answers for SSH keyboard-interactive prompts (2FA/TOTP) when opening a new session via host: values for prompts with answered=false in order (from a previous 401 error). Omit for an already connected sid. Ask the user for codes; never guess or loop on 401. Once connected, subsequent calls reuse the session without codes.
+    kbd_answers: Option<Vec<String>>,
 }
 
 #[mcp_tool(
@@ -490,7 +494,12 @@ impl AgentHandler {
         }
     }
 
-    async fn connect(&self, host: &str, fresh: bool) -> CallToolResult {
+    async fn connect(
+        &self,
+        host: &str,
+        fresh: bool,
+        kbd_answers: Option<&[String]>,
+    ) -> CallToolResult {
         let hosts = match call(
             &self.client,
             &self.opts,
@@ -508,12 +517,17 @@ impl AgentHandler {
             Err(e) => return err_text(format!("{e:#}")),
         };
 
+        let mut body = json!({ "host_id": host_id, "reuse": !fresh });
+        if let Some(a) = kbd_answers.filter(|a| !a.is_empty()) {
+            body["kbd_answers"] = json!(a);
+        }
+
         match call(
             &self.client,
             &self.opts,
             reqwest::Method::POST,
             "/api/agent/sessions",
-            Some(json!({ "host_id": host_id, "reuse": !fresh })),
+            Some(body),
         )
         .await
         {
@@ -529,13 +543,14 @@ impl AgentHandler {
         cmd: &str,
         timeout_ms: Option<u64>,
         allow_dangerous: Option<bool>,
+        kbd_answers: Option<&[String]>,
     ) -> CallToolResult {
         let timeout = timeout_ms
             .unwrap_or(DEFAULT_EXEC_TIMEOUT_MS)
             .clamp(1, MAX_EXEC_TIMEOUT_MS);
 
         let session_id = match host.map(str::trim).filter(|h| !h.is_empty()) {
-            Some(h) => match self.open_session(h).await {
+            Some(h) => match self.open_session(h, kbd_answers).await {
                 Ok(id) => id,
                 Err(e) => return err_text(e),
             },
@@ -849,8 +864,13 @@ impl AgentHandler {
         }
     }
 
-    /// 解析主机并建立（或复用）会话，返回 sid（SFTP 复用 exec 的会话模型）
-    async fn open_session(&self, host: &str) -> std::result::Result<String, String> {
+    /// 解析主机并建立（或复用）会话，返回 sid（SFTP / job 复用 exec 的会话模型：
+    /// 先用 connect / exec(host, kbd_answers) 过一次 2FA 建立会话后，这里直接复用已活会话）
+    async fn open_session(
+        &self,
+        host: &str,
+        kbd_answers: Option<&[String]>,
+    ) -> std::result::Result<String, String> {
         let hosts = call(
             &self.client,
             &self.opts,
@@ -861,12 +881,16 @@ impl AgentHandler {
         .await
         .map_err(|e| format!("{e:#}"))?;
         let host_id = resolve_host(&hosts, host).map_err(|e| format!("{e:#}"))?;
+        let mut body = json!({ "host_id": host_id, "reuse": true });
+        if let Some(a) = kbd_answers.filter(|a| !a.is_empty()) {
+            body["kbd_answers"] = json!(a);
+        }
         let created = call(
             &self.client,
             &self.opts,
             reqwest::Method::POST,
             "/api/agent/sessions",
-            Some(json!({ "host_id": host_id, "reuse": true })),
+            Some(body),
         )
         .await
         .map_err(|e| format!("{e:#}"))?;
@@ -878,7 +902,7 @@ impl AgentHandler {
     }
 
     async fn sftp_list(&self, host: &str, path: Option<&str>) -> CallToolResult {
-        let sid = match self.open_session(host).await {
+        let sid = match self.open_session(host, None).await {
             Ok(sid) => sid,
             Err(e) => return err_text(e),
         };
@@ -906,7 +930,7 @@ impl AgentHandler {
         remote: &str,
         max_bytes: Option<u32>,
     ) -> CallToolResult {
-        let sid = match self.open_session(host).await {
+        let sid = match self.open_session(host, None).await {
             Ok(sid) => sid,
             Err(e) => return err_text(e),
         };
@@ -961,7 +985,7 @@ impl AgentHandler {
         content: &str,
         force: bool,
     ) -> CallToolResult {
-        let sid = match self.open_session(host).await {
+        let sid = match self.open_session(host, None).await {
             Ok(sid) => sid,
             Err(e) => return err_text(e),
         };
@@ -998,7 +1022,7 @@ impl AgentHandler {
         workdir: Option<&str>,
         allow_dangerous: bool,
     ) -> CallToolResult {
-        let sid = match self.open_session(host).await {
+        let sid = match self.open_session(host, None).await {
             Ok(sid) => sid,
             Err(e) => return err_text(e),
         };
@@ -1030,7 +1054,7 @@ impl AgentHandler {
         workdir: Option<&str>,
         extra: Option<String>,
     ) -> CallToolResult {
-        let sid = match self.open_session(host).await {
+        let sid = match self.open_session(host, None).await {
             Ok(sid) => sid,
             Err(e) => return err_text(e),
         };
@@ -1057,7 +1081,7 @@ impl AgentHandler {
     }
 
     async fn list_jobs(&self, host: &str, workdir: Option<&str>) -> CallToolResult {
-        let sid = match self.open_session(host).await {
+        let sid = match self.open_session(host, None).await {
             Ok(sid) => sid,
             Err(e) => return err_text(e),
         };
@@ -1080,7 +1104,7 @@ impl AgentHandler {
     }
 
     async fn job_kill(&self, host: &str, job: &str, workdir: Option<&str>) -> CallToolResult {
-        let sid = match self.open_session(host).await {
+        let sid = match self.open_session(host, None).await {
             Ok(sid) => sid,
             Err(e) => return err_text(e),
         };
@@ -1102,7 +1126,10 @@ impl AgentHandler {
     async fn execute_tool(&self, tool: AgentTools) -> CallToolResult {
         match tool {
             AgentTools::ListHosts(_) => self.list_hosts().await,
-            AgentTools::Connect(t) => self.connect(&t.host, t.fresh.unwrap_or(false)).await,
+            AgentTools::Connect(t) => {
+                self.connect(&t.host, t.fresh.unwrap_or(false), t.kbd_answers.as_deref())
+                    .await
+            }
             AgentTools::Exec(t) => {
                 self.exec(
                     t.host.as_deref(),
@@ -1110,6 +1137,7 @@ impl AgentHandler {
                     &t.cmd,
                     t.timeout_ms,
                     t.allow_dangerous,
+                    t.kbd_answers.as_deref(),
                 )
                 .await
             }
@@ -1241,6 +1269,10 @@ const SERVER_INSTRUCTIONS: &str = "Workflow: call exec(host, cmd) directly with 
 list_hosts if needed) — exec opens or reuses a live session automatically and sessions idle out after 30 \
 minutes, so you do NOT need connect before every command or disconnect after each one. Use connect only to \
 pre-warm a connection or when you explicitly want a sid, and disconnect only to release connections early. \
+If a host requires 2FA / keyboard-interactive, the first connect or exec(host, ...) fails with a 401 error listing \
+the prompts needing answers (answered=false); ask the user for the codes and retry ONCE with kbd_answers in that \
+order — never guess TOTP codes or loop on 401. Once a session is open, later calls (including sftp_* and job_*) \
+reuse the live session and do not need codes again. \
 exec runs one command per call in a fresh exec channel: the shell is not stateful (use `cd /dir && cmd` or \
 absolute paths) and there is no TTY (sudo needs -n or NOPASSWD). To reuse a terminal the user has open instead, \
 call list_terminal_sessions and then terminal_exec(sid, cmd): that shell is stateful and visible to the user, \
@@ -1523,6 +1555,40 @@ mod tests {
             );
         }
         assert_eq!(AgentTools::tools().len(), 21);
+    }
+
+    /// 2FA 参数：connect 只必填 host，kbd_answers 可选；exec 同样接受 kbd_answers
+    #[test]
+    fn kbd_answers_optional_on_connect_and_exec() {
+        let c_req = required_fields("connect");
+        assert_eq!(c_req, vec!["host".to_string()]);
+
+        match AgentTools::try_from(call_params(
+            "connect",
+            json!({ "host": "mfa-host", "kbd_answers": ["123456"] }),
+        ))
+        .expect("connect with kbd_answers")
+        {
+            AgentTools::Connect(t) => {
+                assert_eq!(t.kbd_answers.as_deref(), Some(&["123456".to_string()][..]));
+            }
+            _ => panic!("expected connect"),
+        }
+
+        match AgentTools::try_from(call_params(
+            "exec",
+            json!({ "host": "mfa-host", "cmd": "uptime", "kbd_answers": ["pw", "123456"] }),
+        ))
+        .expect("exec with kbd_answers")
+        {
+            AgentTools::Exec(t) => {
+                assert_eq!(
+                    t.kbd_answers,
+                    Some(vec!["pw".to_string(), "123456".to_string()])
+                );
+            }
+            _ => panic!("expected exec"),
+        }
     }
 
     #[test]

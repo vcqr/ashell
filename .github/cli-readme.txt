@@ -62,11 +62,34 @@ Agent 授权接口的命令行客户端，同时可作为 MCP（stdio）服务�
 选项作用范围（注意不是全部全局）
   真正全局（可放在子命令前后）：--server、--token、--global-token、--json。
   子命令专属：
-  - exec：--timeout <SEC>（1-120，默认 30）、--fresh、--close、--allow-dangerous
-  - terminal-exec：--timeout <SEC>（1-120，默认 30）、--allow-dangerous
-  - job-start：--workdir D、--allow-dangerous（没有 --close）
-  - sftp-ls / sftp-get / sftp-put / jobs / job-status / job-logs / job-kill：--close
+  - exec：--timeout <SEC>（1-120，默认 30）、--fresh、--close、--allow-dangerous、2FA 参数
+  - terminal-exec：--timeout <SEC>（1-120，默认 30）、--allow-dangerous（无 2FA 参数）
+  - job-start：--workdir D、--allow-dangerous（没有 --close）、2FA 参数
+  - sftp-ls / sftp-get / sftp-put / jobs / job-status / job-logs / job-kill：--close、2FA 参数
+  2FA 参数（三者两两互斥）：--totp <CODE>、--kbd-answer <VALUE>（可重复）、--kbd-stdin。
   --allow-dangerous 仅全局令牌生效；Agent 令牌以令牌自身的 allow_dangerous 开关为准。
+
+2FA / keyboard-interactive 主机
+  纯键盘交互收密码（提示 Password:）且已存密码的主机会自动应答，可直接执行。
+  需要 TOTP / 验证码时，两条路径：
+  1) 不让验证码进 AI 对话（隐私优先）：用户在 AShell 界面登录并完成 2FA、保持标签页开着，
+     CLI 用 `terminal-sessions` 找 sid，再 `terminal-exec <sid> -- '<cmd>'`（Agent 令牌需开
+     allow_terminal 且主机在范围内；全局令牌可复用全部已开终端）。注意终端须保持打开、
+     命令对用户屏幕可见、completion=none 时无退出码。
+  2) 用户愿意提供验证码给 CLI/agent：在 exec / sftp-* / job* 上使用 2FA 参数。
+     - 首次不带码裸跑返回退出码 1，stderr 带 `kind=keyboard_interactive` 与按顺序列出的
+       待答提示（只列 prompts 中 answered=false 的项）。这是 401 但不是令牌失效，不要换令牌。
+     - `--totp <CODE>`：单个动态码快捷写法（已存密码的「密码+TOTP」主机也能一条命令直连；
+       首连盲发若误填密码槽，在只剩 1 个未答提示时自动按服务端缓存位置重试一次）。
+     - `--kbd-answer <VALUE>`：可重复传多个，严格按报错里 answered=false 提示的顺序对应。
+     - `--kbd-stdin`：提示打印到 stderr，从标准输入逐行读取答案；错码会自动重问最多 3 轮，
+       stdin 提前 EOF 明确报错；在真实 TTY 上输入字符不会被隐藏（管道喂入不存在屏幕回显）。
+     - 会话复用免码：2FA 只在新建会话时验一次。同一令牌在该主机已有活会话时默认直接复用
+       （30 分钟空闲回收），后续 exec / sftp-* / job-* 无需再传码；`exec --fresh` 重新建连需再给码。
+     - 安全：已存密码由服务端本地拼回密码位置，密码明文绝不下发（401 响应不含 given）；
+       验证码不写审计；待应答挑战仅在服务端内存保留 5 分钟。绝不猜码、绝不循环重试 401。
+     - 私钥 passphrase 未存/口令错返回 401 `ssh private key passphrase required`：CLI 不支持
+       输入 passphrase，用界面配置口令或「界面登录 + terminal-exec」。
 
 会话复用
   同一台主机已有会话时默认直接复用连接（复用前先探活，连接已断自动重建），
@@ -164,6 +187,10 @@ MCP 工具（共 21 个；tools/list 会按当前令牌的能力位过滤，只�
     主机用户名参数为 username（兼容别名 user）；远端路径参数为 remote / path（可互作别名）。
   - 参数拼写错误会明确报 invalid arguments（不会静默忽略退回默认值）。
   - delete_host 需 confirm=true 才会真正删除（语义同 CLI 的 --yes）。
+  - 2FA：connect 与 exec（传 host 建新会话时）支持可选 kbd_answers=[...]，值为上一次 401
+    keyboard_interactive 文本中 answered=false 提示按序对应的答案（不含已自动应答的密码）。
+    首次不带码调用返回 isError 并列出待答提示——向用户要码后只重试一次，绝不猜码循环；
+    建连成功后后续 sftp_* / job_* 自动复用该会话免验证码。
   - sftp_download / sftp_upload 只走文本（下载流式读到 max_bytes 即停止、不再全量读入内存；
     上传写文本内容、默认不覆盖）；二进制 / 大文件用 CLI 的 sftp-get / sftp-put。
   - job_* 管理后台长任务，服务端不存状态——记住 job_start 返回的 job_id，控制时始终带

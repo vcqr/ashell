@@ -316,6 +316,34 @@ Multiple arguments after `--` are joined with spaces: wrap commands containing q
 `--server` / `--token` / `--global-token` / `--json` are global flags; `--timeout` / `--close` /
 `--allow-dangerous` belong to individual subcommands and must follow the subcommand name.
 
+### 2FA / keyboard-interactive authentication
+
+For hosts requiring TOTP codes or keyboard-interactive prompts:
+
+- **Password-only keyboard-interactive** (`Password:` prompt, server disables `PasswordAuthentication`):
+  if the password is already saved in AShell it is answered automatically — no extra CLI flags needed.
+- **TOTP / verification code hosts** have two paths:
+  1. **Keep codes out of the AI conversation (privacy first)**: log into the host in the AShell UI, complete 2FA,
+     keep the terminal tab open, and let the CLI reuse it via `terminal-sessions` + `terminal-exec` (agent tokens
+     need `allow_terminal` and the host in scope; global token sees all open terminals).
+  2. **Native CLI 2FA flags**: `exec`, `sftp-ls`/`get`/`put` and all `job*` subcommands accept
+     `--totp <CODE>`, `--kbd-answer <VALUE>` (repeatable) and `--kbd-stdin` (mutually exclusive):
+     - Running without codes fails with exit code 1; stderr includes `kind=keyboard_interactive` and the
+       pending prompts in order (only `answered=false` prompts are listed — auto-answered passwords are neither
+       listed as pending nor sent back to you).
+     - Use `--totp` for a single code (also works one-shot on "password + TOTP" hosts with a saved password);
+       pass multiple `--kbd-answer` values in the exact order of `answered=false` prompts when several remain;
+       or use `--kbd-stdin` to read one answer per line from stdin (prompts go to stderr, wrong codes re-prompt
+       up to 3 rounds, early EOF fails cleanly). Note: on a real TTY stdin input is not hidden.
+     - **Session reuse without re-prompting**: 2FA runs only when establishing a session. While a live session
+       for this token on that host exists (30-minute idle TTL), later `exec` / `sftp-*` / `job-*` calls reuse it
+       without codes (`exec --fresh` forces a new authenticated connection).
+     - **Security**: stored passwords are spliced into password positions server-side and never sent to CLI/MCP
+       (401 bodies omit `given`); codes are never written to audit logs; pending challenges stay in server memory
+       for at most 5 minutes. Never guess codes or loop on 401.
+- Missing/invalid private-key passphrase returns 401 `ssh private key passphrase required`: the CLI cannot prompt
+  for passphrases — configure the passphrase in AShell or use "UI login + `terminal-exec`".
+
 ### Host write operations (add / update / delete / restore)
 
 The host list is read-only for agent tokens by default; `host_write` (add / update) and `host_delete`
@@ -540,6 +568,10 @@ MCP conventions:
 - Pass `host` (id or name) directly to `exec` — `connect` beforehand is not required; you may pass
   `sid` instead (`host` wins if both are given). Sessions are reused by default; no need to
   `disconnect` after every call. `connect` is only for pre-warming or when you explicitly want a sid.
+- **2FA**: `connect` and `exec` (when opening a session via `host`) accept optional `kbd_answers: string[]`,
+  holding answers for the `answered=false` prompts from the 401 `keyboard_interactive` error text in exact order.
+  The first call without codes returns `isError` listing pending prompts — ask the user for codes and retry ONCE,
+  never guess or loop. Once connected, later `sftp_*` / `job_*` calls reuse that session without codes.
 - Timeout parameter is `timeout_ms` on both `exec` and `terminal_exec` (milliseconds, 1..120000;
   `wait_ms` accepted as alias). `username` accepts `user`, `remote` and `path` are aliases of each
   other. Misspelled unknown parameters fail with a clear error instead of being silently ignored.
