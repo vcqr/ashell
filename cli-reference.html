@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ashell-cli 命令参考 — 全部子命令、参数与 MCP 工具 | AShell</title>
+  <meta name="description" content="ashell-cli 完整命令参考：全部子命令、位置参数、选项、默认值、可选值、互斥关系、退出码与 21 个 MCP 工具的参数说明，支持搜索与稳定版切换。" />
+  <meta property="og:title" content="ashell-cli 命令参考 — AShell Agent CLI" />
+  <meta property="og:description" content="逐项查阅 ashell-cli 子命令、参数默认值、权限要求、退出码与 MCP 工具参数。" />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="assets/ui-new.png" />
+  <link rel="icon" type="image/png" href="assets/icon.png" />
+  <link rel="stylesheet" href="assets/style.css?v=20261224m" />
+  <link rel="stylesheet" href="assets/cli.css?v=20261224d" />
+</head>
+<body class="ref-page" data-title-zh="ashell-cli 命令参考 — 全部子命令、参数与 MCP 工具 | AShell" data-title-en="ashell-cli Command Reference — All Subcommands, Options & MCP Tools | AShell" data-desc-zh="ashell-cli 完整命令参考：全部子命令、位置参数、选项、默认值、可选值、互斥关系、退出码与 MCP 工具的参数说明，支持搜索与稳定版切换。" data-desc-en="Complete ashell-cli reference: subcommands, positional arguments, options, defaults, choices, conflicts, exit codes, and MCP tool schemas — searchable with stable/dev version switching.">
+  <a class="skip-link" href="#main-content" data-i18n="skip">跳到主要内容</a>
+  <div class="bg-deco" aria-hidden="true">
+    <div class="bg-glow bg-glow--1"></div>
+    <div class="bg-glow bg-glow--2"></div>
+    <div class="bg-grid"></div>
+  </div>
+
+  <!-- ======= 顶部导航 ======= -->
+  <header class="nav nav--docs" id="nav">
+    <div class="container nav__inner">
+      <a class="nav__brand" href="index.html">
+        <img src="assets/icon.png" alt="" class="nav__logo" />
+        <span class="nav__name">AShell</span>
+      </a>
+      <nav class="nav__links" id="navLinks">
+        <a href="features.html" data-i18n="nav.features">功能介绍</a>
+        <a href="index.html#webserver" data-i18n="nav.webserver">Web 服务器</a>
+        <a href="cli.html" class="is-active" data-i18n="nav.cli" data-doc-link="cli.html">Agent CLI</a>
+        <a href="index.html#download" data-i18n="nav.download">下载</a>
+        <a href="index.html#build" data-i18n="nav.build">源码构建</a>
+        <a href="https://github.com/vcqr/ashell" target="_blank" rel="noopener" class="nav__gh">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+          GitHub
+        </a>
+      </nav>
+      <div class="nav__actions">
+        <button class="lang-toggle" id="langToggle" type="button" aria-label="Switch language">
+          <span class="lang-toggle__track"><span class="lang-toggle__thumb" id="langThumb">中</span></span>
+          <span id="langLabel">EN</span>
+        </button>
+        <button class="nav__burger" id="navBurger" type="button" aria-label="Menu" aria-expanded="false">
+          <span></span><span></span><span></span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ======= 版本提示条 ======= -->
+  <div class="version-banner" id="versionBanner" role="status">
+    <div class="docs-container version-banner__inner">
+      <span class="version-banner__tag" data-banner-tag>开发版</span>
+      <span data-banner-text>正在查看 dev 分支文档，包含尚未随正式版发布的新命令与参数。</span>
+      <button class="version-banner__action" type="button" data-banner-action data-set-version="stable">切换到 v0.12.1 稳定版 →</button>
+    </div>
+  </div>
+
+  <div class="mobile-docs-bar">
+    <button class="mobile-docs-bar__btn" id="docsMenuBtn" type="button" aria-controls="docsSidebar" aria-expanded="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="15" y2="18"/></svg>
+      <span data-i18n="mobile.toc">文档导航</span>
+    </button>
+    <a class="mobile-docs-bar__ref" href="cli.html" data-doc-link="cli.html" data-i18n="mobile.guide">CLI 指南 →</a>
+  </div>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" aria-hidden="true"></div>
+
+  <div class="docs-container">
+    <div class="docs-shell docs-shell--reference">
+      <!-- ======= 左侧导航 ======= -->
+      <aside class="docs-sidebar" id="docsSidebar" aria-label="Documentation navigation">
+        <button class="sidebar-close" id="sidebarCloseBtn" type="button" data-i18n="sidebar.close">收起导航 ✕</button>
+        <div class="docs-version-box">
+          <label for="versionSelectSide" data-i18n="version.label">文档版本</label>
+          <select class="docs-version-select" id="versionSelectSide">
+            <option value="dev" data-i18n="version.dev">开发分支 dev（最新能力）</option>
+            <option value="stable" data-i18n="version.stable">稳定版 v0.12.1（当前 Release）</option>
+          </select>
+        </div>
+
+        <div class="side-group">
+          <p class="side-group__title"><span class="lang-zh">文档</span><span class="lang-en" hidden>Documentation</span></p>
+          <ul>
+            <li><a href="cli.html" data-doc-link="cli.html"><span class="lang-zh">← 返回 CLI 指南</span><span class="lang-en" hidden>← Back to CLI guide</span></a></li>
+            <li><a href="#global-options"><span class="lang-zh">全局参数</span><span class="lang-en" hidden>Global options</span></a></li>
+            <li><a href="#mcp-tools"><span class="lang-zh">MCP 工具参考</span><span class="lang-en" hidden>MCP tools reference</span></a></li>
+            <li><a href="#exit-codes"><span class="lang-zh">退出码与 JSON 输出</span><span class="lang-en" hidden>Exit codes &amp; JSON output</span></a></li>
+          </ul>
+        </div>
+
+        <div class="side-group">
+          <p class="side-group__title" data-i18n="side.ref">命令参考</p>
+          <ul id="refSideCommandList"></ul>
+        </div>
+
+        <div class="side-group">
+          <p class="side-group__title" data-i18n="side.resources">相关资源</p>
+          <ul>
+            <li><a href="https://github.com/vcqr/ashell/blob/dev/README.md" target="_blank" rel="noopener" data-gh-path="README.md" data-i18n="side.githubReadme">仓库 README</a></li>
+            <li><a href="https://github.com/vcqr/ashell/blob/dev/skills/ashell-cli/SKILL.md" target="_blank" rel="noopener" data-gh-path="skills/ashell-cli/SKILL.md" data-i18n="side.skill">Agent 技能 (SKILL.md)</a></li>
+            <li><a href="https://github.com/vcqr/ashell/releases" target="_blank" rel="noopener" data-i18n="side.releases">Releases 下载</a></li>
+            <li><a href="https://github.com/vcqr/ashell/issues" target="_blank" rel="noopener" data-i18n="side.issues">反馈问题 (Issues)</a></li>
+          </ul>
+        </div>
+      </aside>
+
+      <!-- ======= 正文 ======= -->
+      <main class="docs-main" id="main-content">
+        <nav class="breadcrumb" aria-label="Breadcrumb">
+          <span class="lang-zh">文档</span><span class="lang-en" hidden>Docs</span>
+          <span class="breadcrumb__sep">/</span>
+          <a href="cli.html" data-doc-link="cli.html">Agent CLI</a>
+          <span class="breadcrumb__sep">/</span>
+          <span class="breadcrumb__current"><span class="lang-zh">命令参考</span><span class="lang-en" hidden>Command reference</span></span>
+        </nav>
+
+        <div class="cli-hero">
+          <p class="cli-eyebrow"><span class="cli-eyebrow__dot" aria-hidden="true"></span>REFERENCE · ashell-cli</p>
+          <h1 class="cli-h1">ashell-cli <span class="dim"><span class="lang-zh">命令参考</span><span class="lang-en" hidden>Reference</span></span></h1>
+          <div class="cli-lead">
+            <p class="lang-zh">这里按子命令列出全部位置参数与选项，包含别名、类型、默认值、可选值、互斥关系与所需权限。点击任意参数右侧的 <code>¶</code> 可复制它的直达链接。</p>
+            <p class="lang-en" hidden>Every positional argument and option, with aliases, types, defaults, choices, conflicts, and required permissions. Use the <code>¶</code> link next to any option to bookmark or share a deep link.</p>
+          </div>
+          <ul class="cli-meta">
+            <li><span><strong data-count-commands>24</strong> <span class="lang-zh">个子命令</span><span class="lang-en" hidden>subcommands</span></span></li>
+            <li><span><strong data-count-mcp>21</strong> <span class="lang-zh">个 MCP 工具</span><span class="lang-en" hidden>MCP tools</span></span></li>
+            <li><span>macOS · Linux · Windows</span></li>
+          </ul>
+        </div>
+
+        <!-- 搜索工具栏 -->
+        <div class="ref-toolbar" role="region" aria-label="Command filter">
+          <div class="ref-search-row">
+            <input class="ref-search" id="refSearch" type="search" autocomplete="off" spellcheck="false" data-i18n-placeholder="ref.searchPlaceholder" placeholder="搜索子命令、--option 或参数说明…" aria-label="Filter commands and options" />
+            <span class="ref-search-kbd" aria-hidden="true">/</span>
+            <button class="ref-tool-btn" id="refClearBtn" type="button" data-i18n="ref.clear">清空</button>
+          </div>
+          <div class="ref-chips-row">
+            <div class="ref-filter-chips" id="refFilterChips"></div>
+          </div>
+          <div class="ref-toolbar__meta">
+            <span id="refResultCount" aria-live="polite"></span>
+            <button class="ref-tool-btn" id="refExpandBtn" type="button">展开示例</button>
+          </div>
+        </div>
+
+        <!-- 全局参数 -->
+        <section class="cli-section" id="global-options" data-toc-section style="padding-top:10px;border-top:0">
+          <div class="cli-prose">
+            <div class="lang-zh">
+              <h2 class="cli-h2 cli-h2--mono">全局参数 <span class="badge badge--stable">Global options</span></h2>
+              <p><code>ashell-cli</code> 由 clap 解析参数。<strong>只有以下 4 个选项设置了 <code>global = true</code></strong>，既能放在子命令前，也能放在子命令后；<code>--timeout</code>、<code>--workdir</code>、<code>--force</code> 等子命令选项必须写在子命令名称之后。</p>
+            </div>
+            <div class="lang-en" hidden>
+              <h2 class="cli-h2 cli-h2--mono">Global options <span class="badge badge--stable">ashell-cli</span></h2>
+              <p><code>ashell-cli</code> uses clap for argument parsing. <strong>Only the four options below have <code>global = true</code></strong> and work on either side of the subcommand name. Subcommand-specific flags such as <code>--timeout</code>, <code>--workdir</code>, or <code>--force</code> must come after the subcommand.</p>
+            </div>
+            <div class="usage-box"><code>ashell-cli [--server URL] [--token TOKEN | --global-token TOKEN] [--json] &lt;COMMAND&gt; [ARGS]</code><button class="usage-box__btn js-copy" type="button">复制</button></div>
+            <div class="callout">
+              <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+              <div class="callout__body">
+                <div class="lang-zh"><strong class="callout__title">--token 与 --global-token 互斥</strong><p>两者不能同时出现在命令行中（Clap 会直接报冲突并以退出码 2 退出）。同样不要在 MCP 环境里同时配置 <code>ASHELL_TOKEN</code> 与 <code>ASHELL_GLOBAL_TOKEN</code>，只设置当前凭据对应的那一个。</p></div>
+                <div class="lang-en" hidden><strong class="callout__title">--token and --global-token conflict</strong><p>Passing both on the command line fails with a clap conflict error (exit code 2). Likewise, set only one of <code>ASHELL_TOKEN</code> and <code>ASHELL_GLOBAL_TOKEN</code> in your MCP environment block.</p></div>
+              </div>
+            </div>
+            <div id="globalOptionsBody"></div>
+          </div>
+        </section>
+
+        <!-- 子命令（由 cli-reference.js 渲染） -->
+        <div id="refCommandsContainer" class="cli-prose"></div>
+
+        <div class="search-empty" id="refEmpty" hidden>
+          <p data-i18n="ref.empty">没有匹配的子命令或参数。试试清空搜索，或切换到开发版查看全部命令。</p>
+        </div>
+
+        <!-- MCP 工具参考 -->
+        <section class="cli-section cli-prose" id="mcp-tools">
+          <div class="lang-zh">
+            <h2 class="cli-h2 cli-h2--mono">MCP 工具参考 <span class="badge badge--type">stdio</span></h2>
+            <div data-only-version="dev">
+              <p>运行 <code>ashell-cli mcp</code> 会在标准输入输出上提供 MCP 服务。开发版共定义 <strong>21 个工具</strong>：<code>tools/list</code> 会调用 <code>whoami</code>（5 秒超时）按令牌能力位过滤——全局令牌返回全部 21 个；Agent 令牌只列出符合能力位的工具（<code>list_hosts</code> / <code>list_groups</code> / <code>whoami</code> 对任何令牌都可见）。<strong>若查询 <code>whoami</code> 失败或超时（例如 AShell 尚未启动），会回退返回全量 21 个工具</strong>，实际权限仍在 <code>tools/call</code> 时由服务端校验。</p>
+              <p>参数命名约定：超时统一用毫秒 <code>timeout_ms</code>（默认 30000，范围 1–120000，兼容别名 <code>wait_ms</code>）；用户名 <code>username</code>（别名 <code>user</code>）；<code>sftp_list</code> 的路径参数规范名是 <code>path</code>（别名 <code>remote</code>），而 <code>sftp_download</code> / <code>sftp_upload</code> 的规范名是 <code>remote</code>（别名 <code>path</code>）。所有 21 个参数结构体都启用了 <code>deny_unknown_fields</code>，<strong>拼错的参数名会明确报错</strong>而不是被静默忽略。工具执行中的业务/HTTP 错误会以 <code>isError: true</code> 的工具结果返回，方便模型自我纠正。</p>
+              <div class="callout callout--warn">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <div class="callout__body"><strong class="callout__title">已知边界：仅有 sftp 能力的令牌会看到 sftp_* 工具但调用失败</strong><p>过滤规则里 <code>sftp_list</code> / <code>sftp_download</code> / <code>sftp_upload</code> 只检查 <code>sftp</code> 能力位；但 CLI 与 MCP 的 SFTP 实现都通过建会话接口（<code>create_session</code> 要求 <code>exec</code> 能力位）拿会话。因此只开 <code>sftp</code> 而不开 <code>exec</code> 的令牌会在调用时收到 403。<strong>给文件传输 Agent 开权限时，请同时开启 <code>exec</code> 与 <code>sftp</code></strong>。</p></div>
+              </div>
+            </div>
+            <div data-only-version="stable">
+              <p>v0.12.1 正式版定义 <strong>7 个 MCP 工具</strong>，<code>tools/list</code> 固定返回这 7 个（<strong>不按令牌能力位预过滤</strong>；越权调用在服务端返回 403 后作为工具错误返回给模型）。下表中的 <code>exec</code> 与 <code>terminal_exec</code> 已按 v0.12.1 的真实 schema 展示——它们与开发版差异很大，请务必注意。</p>
+              <div class="callout callout--danger">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                <div class="callout__body"><strong class="callout__title">v0.12.1 仅支持 2026-07-28 无状态 MCP 协议</strong><p>该版本的 <code>mcp</code> 未实现旧协议的 <code>initialize</code> 握手兼容层，默认 legacy 模式的 Claude Code 等客户端会直接收到 <code>-32601</code>。请使用支持并显式设置 <code>"protocolVersion": "2026-07-28"</code> 的客户端（如 ZCode），或升级到包含双协议兼容的新构建。配置详见<a href="cli.html#mcp" data-doc-link="cli.html#mcp">指南：mcp</a>。</p></div>
+              </div>
+            </div>
+            <p><a class="cmd-ref-link" href="cli.html#mcp" data-doc-link="cli.html#mcp"><span class="lang-zh">查看 MCP 客户端配置示例与协议说明 →</span><span class="lang-en" hidden>See MCP client configuration and protocol details →</span></a></p>
+          </div>
+          <div class="lang-en" hidden>
+            <h2 class="cli-h2 cli-h2--mono">MCP tools reference <span class="badge badge--type">stdio</span></h2>
+            <div data-only-version="dev">
+              <p><code>ashell-cli mcp</code> serves MCP over stdin/stdout. The dev branch defines <strong>21 tools</strong>. <code>tools/list</code> queries <code>whoami</code> (5s timeout) to filter tools by token capabilities: global tokens get all 21; Agent tokens get matching tools (<code>list_hosts</code>, <code>list_groups</code>, and <code>whoami</code> are visible to any token). <strong>If the <code>whoami</code> query fails or times out (e.g. AShell isn't running yet), it falls back to returning all 21 tools</strong>; actual authorization is still enforced by the server on every <code>tools/call</code>.</p>
+              <p>Parameter conventions: timeouts use milliseconds via <code>timeout_ms</code> (default 30000, range 1–120000, alias <code>wait_ms</code>); usernames use <code>username</code> (alias <code>user</code>); for paths, <code>sftp_list</code> uses <code>path</code> (alias <code>remote</code>), while <code>sftp_download</code> / <code>sftp_upload</code> use <code>remote</code> (alias <code>path</code>). All 21 structs enable <code>deny_unknown_fields</code>, so <strong>misspelled parameter names fail explicitly</strong>. Business/HTTP errors inside a tool call are returned as tool results with <code>isError: true</code> so the model can recover.</p>
+              <div class="callout callout--warn">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <div class="callout__body"><strong class="callout__title">Known edge case: sftp-only tokens see sftp_* tools that then fail</strong><p>Tool filtering checks only the <code>sftp</code> capability for <code>sftp_*</code> tools, but both CLI and MCP SFTP flows open an agent session via <code>create_session</code>, which requires <code>exec</code>. A token with <code>sftp</code> but no <code>exec</code> gets 403 at call time. <strong>Grant both <code>exec</code> and <code>sftp</code> to file-transfer agents.</strong></p></div>
+              </div>
+            </div>
+            <div data-only-version="stable">
+              <p>The v0.12.1 release defines <strong>7 MCP tools</strong>. <code>tools/list</code> always returns all 7 (<strong>without capability pre-filtering</strong>; unauthorized calls fail with 403 and are surfaced as tool errors). Below, <code>exec</code> and <code>terminal_exec</code> show the exact v0.12.1 schemas, which differ substantially from dev.</p>
+              <div class="callout callout--danger">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                <div class="callout__body"><strong class="callout__title">v0.12.1 supports only stateless MCP 2026-07-28</strong><p>This release's <code>mcp</code> server does not implement legacy <code>initialize</code> handshake compatibility: default legacy clients such as Claude Code receive <code>-32601</code>. Use a client that supports and pins <code>"protocolVersion": "2026-07-28"</code> (such as ZCode), or upgrade to a newer build with dual-protocol support. See <a href="cli.html#mcp" data-doc-link="cli.html#mcp">Guide: mcp</a> for details.</p></div>
+              </div>
+            </div>
+            <p><a class="cmd-ref-link" href="cli.html#mcp" data-doc-link="cli.html#mcp"><span class="lang-zh">查看 MCP 客户端配置示例与协议说明 →</span><span class="lang-en" hidden>See MCP client configuration and protocol details →</span></a></p>
+          </div>
+          <div id="mcpToolsList"></div>
+        </section>
+
+        <!-- 退出码与 JSON -->
+        <section class="cli-section cli-prose" id="exit-codes" data-toc-section>
+          <div class="lang-zh">
+            <h2 class="cli-h2"><span class="lang-zh">退出码与 JSON 输出</span><span class="lang-en" hidden>Exit codes &amp; JSON output</span></h2>
+            <p>写脚本或封装 CI 流水线时，建议同时看<strong>进程退出码</strong>与<strong>标准输出 / 标准错误</strong>：<code>--json</code> 让成功结果以结构化 JSON 输出，便于 <code>jq</code> 或程序解析；命令本身的错误信息写入 stderr。</p>
+          </div>
+          <div class="lang-en" hidden>
+            <h2 class="cli-h2"><span class="lang-zh">退出码与 JSON 输出</span><span class="lang-en" hidden>Exit codes &amp; JSON output</span></h2>
+            <p>When scripting or integrating into CI, inspect <strong>both the process exit code and stdout/stderr</strong>. With <code>--json</code>, successful results are emitted as structured JSON for <code>jq</code> or scripts; diagnostics go to stderr.</p>
+          </div>
+          <div class="code-block" data-lang="bash" data-title="jq">
+            <pre><code>ashell-cli --json hosts
+ashell-cli --json exec prod-web -- 'systemctl is-active nginx' | jq .</code></pre>
+          </div>
+          <div class="table-wrap">
+            <table class="docs-table">
+              <thead>
+                <tr>
+                  <th class="lang-zh">场景</th><th class="lang-en" hidden>Scenario</th>
+                  <th class="lang-zh">进程退出码</th><th class="lang-en" hidden>Process exit code</th>
+                  <th class="lang-zh">说明</th><th class="lang-en" hidden>Notes</th>
+                </tr>
+              </thead>
+              <tbody class="lang-zh">
+                <tr><td><code>exec</code> / <code>terminal-exec</code> 拿到远端退出码</td><td>远端退出码原值（如 <code>0–255</code>）</td><td><code>exit_status</code> / <code>exit_code</code> 为 <code>Some</code> 时优先返回它，高于超时兜底</td></tr>
+                <tr><td><code>exec</code> / <code>terminal-exec</code> 超时且无退出码</td><td><code>124</code></td><td><code>timed_out</code> 为真但无退出码；远端命令可能仍在运行，不要盲目重跑</td></tr>
+                <tr><td><code>terminal-exec</code> 无退出码且未超时</td><td><code>0</code></td><td>常见于 <code>completion: none</code>（JSON 中 <code>exit_code: null</code>）或信号未观测到（quiesced），stderr 有提示，按输出判断</td></tr>
+                <tr><td><code>exec</code> 无退出码且未超时</td><td><code>1</code></td><td>与 terminal-exec 不同：exec 拿不到退出码且非超时时按失败返回 1</td></tr>
+                <tr><td><code>job-status</code> 查询成功</td><td><code>0</code></td><td>这是「查询动作」的退出码；远端任务退出码看 <code>done (exit N)</code> 或 JSON 的 <code>exit_code</code></td></tr>
+                <tr><td><code>delete-host</code> 未加 <code>--yes</code></td><td><code>2</code></td><td>stdout 回显目标（<code>--json</code> 时也输出 JSON）、stderr 提示拒绝，不执行删除</td></tr>
+                <tr><td>clap 参数错误 / 未找到凭据（no token）</td><td><code>2</code></td><td>参数解析或互斥失败、退出前构建凭据失败（<code>--help</code> / <code>--version</code> / <code>completions</code> 不需要令牌）</td></tr>
+                <tr><td>HTTP / 运行期错误（401/403/409、连接失败等）</td><td><code>1</code></td><td>stderr 纯文本 <code>ashell-cli: ...</code>（--json 不会把错误变成 JSON）；详见<a href="cli.html#troubleshooting" data-doc-link="cli.html#troubleshooting">故障排查表</a></td></tr>
+              </tbody>
+              <tbody class="lang-en" hidden>
+                <tr><td><code>exec</code> / <code>terminal-exec</code> gets remote exit code</td><td>Exact remote exit code (e.g. <code>0–255</code>)</td><td>A reported <code>exit_status</code> / <code>exit_code</code> takes precedence over timeout fallback</td></tr>
+                <tr><td><code>exec</code> / <code>terminal-exec</code> timeout without exit code</td><td><code>124</code></td><td><code>timed_out</code> true and no exit status; remote process may still be running — don't blindly retry</td></tr>
+                <tr><td><code>terminal-exec</code> no exit code, not timed out</td><td><code>0</code></td><td>Typical for <code>completion: none</code> (<code>exit_code: null</code>) or unobserved signal (quiesced); stderr note explains</td></tr>
+                <tr><td><code>exec</code> no exit code, not timed out</td><td><code>1</code></td><td>Unlike terminal-exec, missing exit status without timeout is treated as failure</td></tr>
+                <tr><td><code>job-status</code> lookup succeeds</td><td><code>0</code></td><td>Exit code of the query itself; read remote task status from <code>done (exit N)</code> or JSON <code>exit_code</code></td></tr>
+                <tr><td><code>delete-host</code> without <code>--yes</code></td><td><code>2</code></td><td>Echoes target on stdout (JSON too with <code>--json</code>), refusal on stderr, never deletes</td></tr>
+                <tr><td>clap error / no credential (no token)</td><td><code>2</code></td><td>Parse/conflict failure or missing credential (<code>--help</code> / <code>--version</code> / <code>completions</code> need no token)</td></tr>
+                <tr><td>HTTP / runtime failure (401/403/409, network, etc.)</td><td><code>1</code></td><td>Plain text <code>ashell-cli: ...</code> on stderr (--json never converts errors to JSON); see <a href="cli.html#troubleshooting" data-doc-link="cli.html#troubleshooting">troubleshooting</a></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- More Help（参考 vLLM） -->
+        <div class="more-help cli-prose">
+          <h2 data-i18n="ref.moreHelpTitle">更多帮助</h2>
+          <p data-i18n="ref.moreHelpDesc">CLI 内置了完整的帮助信息；遇到参数问题时，先在终端运行：</p>
+          <div class="code-block" data-lang="bash" data-title="help">
+            <pre><code>ashell-cli --help
+ashell-cli help exec
+ashell-cli exec --help</code></pre>
+          </div>
+          <div class="cli-hero__actions">
+            <a class="btn btn--primary" href="cli.html" data-doc-link="cli.html" data-i18n="mobile.guide">CLI 指南 →</a>
+            <a class="btn btn--ghost" href="https://github.com/vcqr/ashell/blob/dev/skills/ashell-cli/SKILL.md" target="_blank" rel="noopener" data-gh-path="skills/ashell-cli/SKILL.md" data-i18n="side.skill">Agent 技能 (SKILL.md)</a>
+          </div>
+        </div>
+      </main>
+
+      <!-- ======= 右侧本页目录 ======= -->
+      <aside class="page-toc" aria-label="On this page">
+        <p class="page-toc__title" data-i18n="toc.title">本页目录</p>
+        <ul id="pageTocList"></ul>
+        <a class="page-toc__top" href="#main-content" data-i18n="toc.back">回到顶部 ↑</a>
+      </aside>
+    </div>
+  </div>
+
+  <footer class="footer">
+    <div class="container footer__inner">
+      <div class="footer__brand">
+        <img src="assets/icon.png" alt="" class="footer__logo" />
+        <div>
+          <p class="footer__name">AShell</p>
+          <p class="footer__desc" data-i18n="footer.desc">现代化跨平台终端 / SSH 客户端</p>
+        </div>
+      </div>
+      <nav class="footer__links">
+        <a href="features.html" data-i18n="nav.features">功能介绍</a>
+        <a href="cli.html" data-doc-link="cli.html" data-i18n="nav.cli">Agent CLI</a>
+        <a href="index.html#download" data-i18n="nav.download">下载</a>
+        <a href="https://github.com/vcqr/ashell" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+      <p class="footer__copy">
+        <span>© <span id="year"></span> AShell · MIT License</span>
+        <span data-i18n="footer.made">以 Tauri 2 + Vue 3 构建</span>
+      </p>
+    </div>
+  </footer>
+
+  <button class="back-to-top-float" id="backToTopFloat" type="button" data-i18n-aria="backTop" aria-label="回到顶部">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+  </button>
+
+  <script src="assets/cli-data.js?v=20261224"></script>
+  <script src="assets/cli-common.js?v=20261224t1"></script>
+  <script src="assets/cli-reference.js?v=20261224d"></script>
+</body>
+</html>

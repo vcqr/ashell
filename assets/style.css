@@ -706,6 +706,7 @@ section { padding: 84px 0; }
   color: var(--dim);
 }
 .dl__actions { margin-top: 34px; text-align: center; }
+.btn-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 28px; }
 
 /* ---------- 源码构建 ---------- */
 .build { padding-bottom: 110px; }

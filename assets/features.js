@@ -9,7 +9,7 @@
     zh: {
       "nav.features": "功能介绍",
       "nav.webserver": "Web 服务器",
-      "nav.agent": "Agent 接口",
+      "nav.cli": "Agent CLI",
       "nav.download": "下载",
       "nav.build": "源码构建",
       "footer.desc": "现代化跨平台终端 / SSH 客户端",
@@ -18,13 +18,15 @@
       "doc.sub":
         "从本地终端到远程运维，从文件传输、加密备份到 AI 助手与 Agent 接口——逐项看 AShell 能做什么。",
       "doc.toc": "目录",
+      "meta.title": "功能介绍 — AShell 现代化跨平台终端 / SSH 客户端",
+      "meta.description": "AShell 功能详解：终端、主机管理、SFTP、主机监控、端口转发、广播输入、AI 助手、加密备份、通知与微信远程、安全与网络、效率与无障碍、外观、国际化与自动更新。",
       "copy": "复制",
       "copied": "已复制 ✓",
     },
     en: {
       "nav.features": "Features",
       "nav.webserver": "Web Server",
-      "nav.agent": "Agent API",
+      "nav.cli": "Agent CLI",
       "nav.download": "Download",
       "nav.build": "Build",
       "footer.desc": "A modern cross-platform terminal / SSH client",
@@ -33,6 +35,8 @@
       "doc.sub":
         "From local terminals to remote ops, encrypted backups, the AI assistant, and the Agent API — see what AShell does, feature by feature.",
       "doc.toc": "Contents",
+      "meta.title": "Features — AShell Modern Cross-Platform Terminal / SSH Client",
+      "meta.description": "Explore AShell features: terminal, host management, SFTP, host monitoring, port forwarding, broadcast input, AI assistant, encrypted backups, notifications & WeChat, security, productivity, appearance, i18n, and auto-update.",
       "copy": "Copy",
       "copied": "Copied ✓",
     },
@@ -467,6 +471,9 @@
     lang = next;
     var dict = I18N[lang];
     document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+    if (dict["meta.title"]) document.title = dict["meta.title"];
+    var descMeta = document.querySelector('meta[name="description"]');
+    if (descMeta && dict["meta.description"]) descMeta.setAttribute("content", dict["meta.description"]);
 
     var nodes = document.querySelectorAll("[data-i18n]");
     for (var i = 0; i < nodes.length; i++) {

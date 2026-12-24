@@ -11,7 +11,7 @@
   <meta property="og:image" content="assets/ui-new.png" />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" type="image/png" href="assets/icon.png" />
-  <link rel="stylesheet" href="assets/style.css" />
+  <link rel="stylesheet" href="assets/style.css?v=20261224m" />
 </head>
 <body>
   <div class="bg-deco" aria-hidden="true">
@@ -30,7 +30,7 @@
       <nav class="nav__links" id="navLinks">
         <a href="features.html" data-i18n="nav.features">功能介绍</a>
         <a href="#webserver" data-i18n="nav.webserver">Web 服务器</a>
-        <a href="#agent" data-i18n="nav.agent">Agent 接口</a>
+        <a href="cli.html" data-i18n="nav.cli">Agent CLI</a>
         <a href="#download" data-i18n="nav.download">下载</a>
         <a href="#build" data-i18n="nav.build">源码构建</a>
         <a href="https://github.com/vcqr/ashell" target="_blank" rel="noopener" class="nav__gh">
@@ -275,8 +275,9 @@
           <p data-i18n="agent.note">高危命令（rm -rf、关机重启、写块设备等）默认被拦截；目标主机密钥需先在 AShell 界面中信任。桌面安装包不随带 ashell-cli，可在「设置 → Agent 集成」一键安装或从 Releases 获取独立压缩包。</p>
         </div>
 
-        <div class="dl__actions reveal">
-          <a class="btn btn--ghost" href="https://github.com/vcqr/ashell#readme" target="_blank" rel="noopener" data-i18n="agent.more">查看 Agent 文档 →</a>
+        <div class="btn-row reveal">
+          <a class="btn btn--primary" href="cli.html" data-i18n="agent.guideBtn">阅读 Agent CLI 指南 →</a>
+          <a class="btn btn--ghost" href="cli-reference.html" data-i18n="agent.refBtn">完整命令参考 →</a>
         </div>
       </div>
     </section>
@@ -353,7 +354,7 @@
       </div>
       <nav class="footer__links">
         <a href="features.html" data-i18n="nav.features">功能介绍</a>
-        <a href="#agent" data-i18n="nav.agent">Agent 接口</a>
+        <a href="cli.html" data-i18n="nav.cli">Agent CLI</a>
         <a href="#download" data-i18n="nav.download">下载</a>
         <a href="https://github.com/vcqr/ashell" target="_blank" rel="noopener">GitHub</a>
         <a href="https://github.com/vcqr/ashell/releases" target="_blank" rel="noopener">Releases</a>
@@ -365,6 +366,6 @@
     </div>
   </footer>
 
-  <script src="assets/main.js"></script>
+  <script src="assets/main.js?v=20261224m"></script>
 </body>
 </html>

@@ -1,0 +1,1879 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agent CLI 使用指南 — ashell-cli 与 MCP 文档 | AShell</title>
+  <meta name="description" content="ashell-cli 官方使用指南：安装与凭据、权限能力位、exec 远程执行、终端复用、后台任务、SFTP 传输、主机管理、Shell 补全、headless serve 与 MCP stdio 接入。" />
+  <meta property="og:title" content="Agent CLI 使用指南 — ashell-cli 与 MCP | AShell" />
+  <meta property="og:description" content="让 AI Agent 与人都能通过 AShell 安全地操作远程主机：凭据托管、最小权限、危险命令护栏、全程审计与 MCP 集成。" />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="assets/ui-new.png" />
+  <link rel="icon" type="image/png" href="assets/icon.png" />
+  <link rel="stylesheet" href="assets/style.css?v=20261224m" />
+  <link rel="stylesheet" href="assets/cli.css?v=20261224d" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "AShell Agent CLI Guide (ashell-cli)",
+    "description": "Official guide and command reference for ashell-cli and its MCP stdio server.",
+    "inLanguage": ["zh-CN", "en"],
+    "about": { "@type": "SoftwareApplication", "name": "AShell", "applicationCategory": "DeveloperApplication" }
+  }
+  </script>
+</head>
+<body data-title-zh="Agent CLI 使用指南 — ashell-cli 与 MCP 文档 | AShell" data-title-en="Agent CLI Guide — ashell-cli & MCP Documentation | AShell" data-desc-zh="ashell-cli 官方使用指南：安装与凭据、权限能力位、exec 远程执行、终端复用、后台任务、SFTP 传输、主机管理、Shell 补全、headless serve 与 MCP stdio 接入。" data-desc-en="Official ashell-cli guide: installation, credentials and capability scopes, exec remote commands, terminal reuse, background jobs, SFTP transfers, host management, shell completions, headless serve, and MCP stdio integration.">
+  <a class="skip-link" href="#main-content" data-i18n="skip">跳到主要内容</a>
+  <div class="bg-deco" aria-hidden="true">
+    <div class="bg-glow bg-glow--1"></div>
+    <div class="bg-glow bg-glow--2"></div>
+    <div class="bg-grid"></div>
+  </div>
+
+  <!-- ======= 顶部导航 ======= -->
+  <header class="nav nav--docs" id="nav">
+    <div class="container nav__inner">
+      <a class="nav__brand" href="index.html">
+        <img src="assets/icon.png" alt="" class="nav__logo" />
+        <span class="nav__name">AShell</span>
+      </a>
+      <nav class="nav__links" id="navLinks">
+        <a href="features.html" data-i18n="nav.features">功能介绍</a>
+        <a href="index.html#webserver" data-i18n="nav.webserver">Web 服务器</a>
+        <a href="cli.html" class="is-active" data-i18n="nav.cli">Agent CLI</a>
+        <a href="index.html#download" data-i18n="nav.download">下载</a>
+        <a href="index.html#build" data-i18n="nav.build">源码构建</a>
+        <a href="https://github.com/vcqr/ashell" target="_blank" rel="noopener" class="nav__gh">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+          GitHub
+        </a>
+      </nav>
+      <div class="nav__actions">
+        <button class="lang-toggle" id="langToggle" type="button" aria-label="Switch language">
+          <span class="lang-toggle__track"><span class="lang-toggle__thumb" id="langThumb">中</span></span>
+          <span id="langLabel">EN</span>
+        </button>
+        <button class="nav__burger" id="navBurger" type="button" aria-label="Menu" aria-expanded="false">
+          <span></span><span></span><span></span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ======= 版本提示条 ======= -->
+  <div class="version-banner" id="versionBanner" role="status">
+    <div class="docs-container version-banner__inner">
+      <span class="version-banner__tag" data-banner-tag>开发版</span>
+      <span data-banner-text>正在查看 dev 分支文档，包含尚未随正式版发布的新命令与参数。</span>
+      <button class="version-banner__action" type="button" data-banner-action data-set-version="stable">切换到 v0.12.1 稳定版 →</button>
+    </div>
+  </div>
+
+  <div class="mobile-docs-bar">
+    <button class="mobile-docs-bar__btn" id="docsMenuBtn" type="button" aria-controls="docsSidebar" aria-expanded="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="15" y2="18"/></svg>
+      <span data-i18n="mobile.toc">文档导航</span>
+    </button>
+    <a class="mobile-docs-bar__ref" href="cli-reference.html" data-doc-link="cli-reference.html" data-i18n="mobile.ref">命令参考 →</a>
+  </div>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" aria-hidden="true"></div>
+
+  <div class="docs-container">
+    <div class="docs-shell">
+      <!-- ======= 左侧导航 ======= -->
+      <aside class="docs-sidebar" id="docsSidebar" aria-label="Documentation navigation">
+        <button class="sidebar-close" id="sidebarCloseBtn" type="button" data-i18n="sidebar.close">收起导航 ✕</button>
+        <div class="docs-version-box">
+          <label for="versionSelectGuide" data-i18n="version.label">文档版本</label>
+          <select class="docs-version-select" id="versionSelectGuide">
+            <option value="dev" data-i18n="version.dev">开发分支 dev（最新能力）</option>
+            <option value="stable" data-i18n="version.stable">稳定版 v0.12.1（当前 Release）</option>
+          </select>
+        </div>
+
+        <div class="side-group">
+          <p class="side-group__title" data-i18n="side.guide">指南</p>
+          <ul>
+            <li><a href="#overview" data-i18n="side.overview">概览与架构</a></li>
+            <li><a href="#install" data-i18n="side.install">安装与前提</a></li>
+            <li><a href="#auth" data-i18n="side.auth">凭据与权限</a></li>
+            <li><a href="#quickstart" data-i18n="side.quickstart">快速开始</a></li>
+            <li><a href="#conventions" data-i18n="side.conventions">通用规则与帮助</a></li>
+            <li><a href="#troubleshooting" data-i18n="side.troubleshooting">错误与排障</a></li>
+          </ul>
+        </div>
+
+        <div class="side-group">
+          <p class="side-group__title"><span class="lang-zh">本页命令导览</span><span class="lang-en" hidden>Commands on this page</span></p>
+          <ul id="sideGuideCommandList">
+            <li><a href="#exec" class="is-mono">exec</a></li>
+            <li><a href="#terminal-exec" class="is-mono">terminal-exec</a></li>
+            <li><a href="#hosts" class="is-mono">hosts</a></li>
+            <li><a href="#audit" class="is-mono">audit</a></li>
+            <li><a href="#mcp" class="is-mono">mcp</a></li>
+            <li><a href="#serve" class="is-mono">serve</a></li>
+          </ul>
+        </div>
+
+        <div class="side-group">
+          <p class="side-group__title" data-i18n="side.ref">命令参考</p>
+          <ul>
+            <li><a href="cli-reference.html" data-doc-link="cli-reference.html"><span class="lang-zh">完整命令参考</span><span class="lang-en" hidden>Full command reference</span></a></li>
+            <li><a href="cli-reference.html#global-options" data-doc-link="cli-reference.html#global-options"><span class="lang-zh">全局参数</span><span class="lang-en" hidden>Global options</span></a></li>
+            <li><a href="cli-reference.html#mcp-tools" data-doc-link="cli-reference.html#mcp-tools"><span class="lang-zh">MCP 工具参数</span><span class="lang-en" hidden>MCP tool parameters</span></a></li>
+          </ul>
+          <ul id="sideRefCommandList"></ul>
+        </div>
+
+        <div class="side-group">
+          <p class="side-group__title" data-i18n="side.resources">相关资源</p>
+          <ul>
+            <li><a href="https://github.com/vcqr/ashell/blob/dev/README.md" target="_blank" rel="noopener" data-gh-path="README.md" data-i18n="side.githubReadme">仓库 README</a></li>
+            <li><a href="https://github.com/vcqr/ashell/blob/dev/skills/ashell-cli/SKILL.md" target="_blank" rel="noopener" data-gh-path="skills/ashell-cli/SKILL.md" data-i18n="side.skill">Agent 技能 (SKILL.md)</a></li>
+            <li><a href="https://github.com/vcqr/ashell/releases" target="_blank" rel="noopener" data-i18n="side.releases">Releases 下载</a></li>
+            <li><a href="https://github.com/vcqr/ashell/issues" target="_blank" rel="noopener" data-i18n="side.issues">反馈问题 (Issues)</a></li>
+          </ul>
+        </div>
+      </aside>
+
+      <!-- ======= 正文 ======= -->
+      <main class="docs-main" id="main-content">
+        <nav class="breadcrumb" aria-label="Breadcrumb">
+          <span class="lang-zh">文档</span><span class="lang-en" hidden>Docs</span>
+          <span class="breadcrumb__sep">/</span>
+          <span class="breadcrumb__current">Agent CLI</span>
+        </nav>
+
+        <!-- Hero -->
+        <div class="cli-hero">
+          <p class="cli-eyebrow"><span class="cli-eyebrow__dot" aria-hidden="true"></span>ASHELL · AGENT INTEGRATION</p>
+          <h1 class="cli-h1">ashell-cli <span class="dim"><span class="lang-zh">使用指南</span><span class="lang-en" hidden>CLI Guide</span></span></h1>
+          <div class="cli-lead">
+            <p class="lang-zh"><code>ashell-cli</code> 是 AShell Agent 授权接口的命令行客户端，同时也是<strong>开箱即用的 MCP（stdio）服务端</strong>。它让 AI Agent、自动化脚本和运维人员在不接触 SSH 密码与私钥的前提下操作远程主机——权限由令牌精确收敛，高危命令默认拦截，所有操作写入审计。</p>
+            <p class="lang-en" hidden><code>ashell-cli</code> is the command-line client for AShell's Agent API and a <strong>ready-to-run MCP (stdio) server</strong>. It lets AI agents, scripts, and operators work on remote hosts without ever touching SSH passwords or private keys — with token-scoped permissions, dangerous-command guardrails, and a full audit trail.</p>
+          </div>
+          <ul class="cli-meta">
+            <li><span><strong data-count-commands>24</strong> <span class="lang-zh">个子命令</span><span class="lang-en" hidden>subcommands</span></span></li>
+            <li><span><strong data-count-mcp>21</strong> MCP tools</span></li>
+            <li><span>stdio · JSON</span></li>
+            <li><span>macOS · Linux · Windows</span></li>
+          </ul>
+          <div class="cli-hero__actions">
+            <a class="btn btn--primary" href="#quickstart"><span class="lang-zh">快速开始</span><span class="lang-en" hidden>Quick start</span></a>
+            <a class="btn btn--ghost" href="cli-reference.html" data-doc-link="cli-reference.html"><span class="lang-zh">完整参数参考 →</span><span class="lang-en" hidden>Full command reference →</span></a>
+          </div>
+
+          <!-- 交互式快速演示 -->
+          <div class="demo-box">
+            <div class="demo-tabs" id="demoTabs" role="tablist" aria-label="CLI examples"></div>
+            <div class="tab-panels" id="demoPanels"></div>
+          </div>
+        </div>
+
+        <div class="cli-prose">
+          <!-- ======= 概览 ======= -->
+          <section class="cli-section" id="overview" style="padding-top:0;border-top:0;margin-top:0">
+            <div class="lang-zh">
+              <h2 class="cli-h2">概览与工作方式</h2>
+              <p>直接让 Agent 运行 <code>ssh user@host</code> 往往意味着把私钥或密码交给它，而且难以限制它能碰哪些机器、事后追查某条命令是谁执行的。<code>ashell-cli</code> 把「连接凭证」和「执行通道」留在 AShell 里，Agent 拿到的只是一枚有范围、有能力位、可撤销的令牌。</p>
+              <div class="flow-diagram" aria-label="调用链路">
+                <div class="flow-node"><span class="flow-node__title">AI Agent / 终端 / 脚本</span><span class="flow-node__sub">Claude Code · Cursor · ZCode · 人工</span></div>
+                <span class="flow-arrow" aria-hidden="true">→</span>
+                <div class="flow-node flow-node--accent"><span class="flow-node__title">ashell-cli</span><span class="flow-node__sub">子命令调用 或 mcp (stdio)</span></div>
+                <span class="flow-arrow" aria-hidden="true">→</span>
+                <div class="flow-node"><span class="flow-node__title">AShell 授权接口</span><span class="flow-node__sub">桌面端 · ashell-server · ashell-cli serve</span></div>
+                <span class="flow-arrow" aria-hidden="true">→</span>
+                <div class="flow-node"><span class="flow-node__title">目标主机</span><span class="flow-node__sub">SSH · SFTP · 已打开的终端</span></div>
+              </div>
+              <div class="doc-grid-2">
+                <div class="mini-card">
+                  <h3>凭证不落地到 Agent</h3>
+                  <p>SSH 密码与私钥由 AShell 加密保管并代为建连。Agent 只持有 AShell 令牌；令牌随时可在「设置 → Agent 集成」中撤销或过期。</p>
+                </div>
+                <div class="mini-card">
+                  <h3>最小权限与目录范围</h3>
+                  <p>Agent 令牌只可见被授权的目录（含子树）与主机白名单。文件传输、终端复用、主机写操作、危险命令放行都是独立开关，默认关闭。</p>
+                </div>
+                <div class="mini-card">
+                  <h3>危险命令护栏</h3>
+                  <p>删除根目录、关机重启、写块设备等高危命令在服务端拦截。拦截不是「换种写法绕过」的信号，而是提示你先向用户说明风险并取得同意。</p>
+                </div>
+                <div class="mini-card">
+                  <h3>连接复用与审计</h3>
+                  <p>同一主机的多次 <code>exec</code> 默认复用 SSH 连接（复用前自动探活），省去反复握手。每一次调用都会留下审计记录供事后追溯。</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="lang-en" hidden>
+              <h2 class="cli-h2">Overview &amp; architecture</h2>
+              <p>Letting an agent run <code>ssh user@host</code> directly usually means handing over private keys or passwords, with little control over which machines it can reach and no easy way to attribute commands later. <code>ashell-cli</code> keeps credentials and transport inside AShell: the agent receives only a scoped, revocable token.</p>
+              <div class="flow-diagram" aria-label="Call flow">
+                <div class="flow-node"><span class="flow-node__title">AI Agent / terminal / script</span><span class="flow-node__sub">Claude Code · Cursor · ZCode · human</span></div>
+                <span class="flow-arrow" aria-hidden="true">→</span>
+                <div class="flow-node flow-node--accent"><span class="flow-node__title">ashell-cli</span><span class="flow-node__sub">subcommands or mcp (stdio)</span></div>
+                <span class="flow-arrow" aria-hidden="true">→</span>
+                <div class="flow-node"><span class="flow-node__title">AShell Agent API</span><span class="flow-node__sub">Desktop · ashell-server · ashell-cli serve</span></div>
+                <span class="flow-arrow" aria-hidden="true">→</span>
+                <div class="flow-node"><span class="flow-node__title">Target hosts</span><span class="flow-node__sub">SSH · SFTP · live terminals</span></div>
+              </div>
+              <div class="doc-grid-2">
+                <div class="mini-card">
+                  <h3>Credentials never reach the agent</h3>
+                  <p>SSH passwords and private keys are encrypted and managed by AShell. Agents only hold an AShell token, which you can revoke or expire in Settings → Agent Integration.</p>
+                </div>
+                <div class="mini-card">
+                  <h3>Least privilege &amp; folder scope</h3>
+                  <p>Agent tokens only see explicitly granted folders (including subtrees) and host allowlists. SFTP, terminal reuse, host writes, and dangerous-command bypass are separate opt-in switches.</p>
+                </div>
+                <div class="mini-card">
+                  <h3>Dangerous-command guardrails</h3>
+                  <p>Wiping filesystems, rebooting hosts, or writing block devices is blocked server-side. A block is a prompt to explain risk and ask the user — never a challenge to obfuscate the command.</p>
+                </div>
+                <div class="mini-card">
+                  <h3>Connection reuse &amp; auditing</h3>
+                  <p>Repeated <code>exec</code> calls to the same host reuse the SSH connection by default (with health checks before reuse). Every call is recorded in the audit log.</p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ======= 安装与前提 ======= -->
+          <section class="cli-section" id="install">
+            <div class="lang-zh">
+              <h2 class="cli-h2">安装与服务接入</h2>
+              <p>一次完整的 CLI 调用需要三样东西同时就绪：<strong>① 一个正在运行的 AShell 服务</strong>（桌面应用、Docker / 独立 <code>ashell-server</code>，或 <code>ashell-cli serve</code>）、<strong>② 一个 <code>ashell-cli</code> 可执行文件</strong>、<strong>③ 一枚凭据</strong>（Agent 令牌或全局访问令牌）。本小节解决 ② 和服务地址。</p>
+              <div class="callout callout--info">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                <div class="callout__body">
+                  <strong class="callout__title">桌面安装包里并没有内置 ashell-cli 文件</strong>
+                  <p>为了避免把整套 server 栈重复打包进安装器、撑大体积，桌面安装包与便携包都<strong>不附带</strong> <code>ashell-cli</code>。最省事的方式是在桌面端「设置 → Agent 集成 → 命令行工具」点击一键安装，它会按当前桌面版本从 GitHub Releases 下载原始二进制，保证 CLI 与服务端版本严格一致。</p>
+                </div>
+              </div>
+
+              <div class="doc-grid-2">
+                <div class="mini-card">
+                  <h3>方式 1：桌面端一键安装（推荐）</h3>
+                  <p>打开「设置 → Agent 集成 → 命令行工具」→ 安装。文件落到：</p>
+                  <p><code>~/.ashell/bin/ashell-cli</code><br>Windows：<code>%USERPROFILE%\.ashell\bin\ashell-cli.exe</code></p>
+                  <p>面板还可一键把 <code>~/.ashell/bin</code> 加入用户 PATH。加完后<strong>要新开终端</strong>才生效；已经打开的终端和已运行的 ZCode / Claude Code 进程需要重启才能继承新 PATH。</p>
+                </div>
+                <div class="mini-card">
+                  <h3>方式 2：Release 独立压缩包</h3>
+                  <p>适合无桌面服务器或不登录面板直接下载。压缩包解压出 <code>ashell-cli/</code> 目录，内含<strong>二进制、<code>README.txt</code> 与 <code>SKILL.md</code></strong>；也可以只下原始二进制（无 <code>SKILL.md</code>）。</p>
+                  <p>下方列出当前正式版 v0.12.1 各平台直链；<code>os</code> 取 <code>macos</code> / <code>linux</code> / <code>windows</code>，<code>arch</code> 取 <code>arm64</code> / <code>x64</code>。</p>
+                </div>
+                <div class="mini-card">
+                  <h3>方式 3：Docker 镜像内已自带</h3>
+                  <p><code>ghcr.io/vcqr/ashell-server</code> 镜像内预装了 <code>/usr/local/bin/ashell-cli</code>，且在容器内默认就在 PATH 里。可在宿主机直接执行 <code>docker exec &lt;容器&gt; ashell-cli ...</code>。</p>
+                  <p>容器内调用同容器服务时，服务地址是 <code>http://127.0.0.1:8090</code>（前提容器内用该端口启动）；从宿主机调用则使用映射端口。</p>
+                </div>
+                <div class="mini-card">
+                  <h3>方式 4：源码编译（体验 dev 新命令）</h3>
+                  <p>需要当前尚未发布的新命令（主机写、SFTP、后台任务等）时，从源码编译。必须带 <code>--no-default-features --features server</code>，否则不会包含 <code>serve</code>。</p>
+                  <p><a class="cmd-ref-link" href="https://github.com/vcqr/ashell/archive/refs/heads/dev.zip" target="_blank" rel="noopener">下载 dev 源码包 →</a></p>
+                </div>
+              </div>
+
+              <h3 class="cli-h3">Release 下载与源码编译命令</h3>
+              <p><strong>当前正式版 v0.12.1 压缩包直链</strong>（含 <code>SKILL.md</code>）：</p>
+              <ul>
+                <li>macOS：<a href="https://github.com/vcqr/ashell/releases/download/v0.12.1/ashell-cli_0.12.1_macos_arm64.tar.gz">Apple Silicon (arm64)</a> · <a href="https://github.com/vcqr/ashell/releases/download/v0.12.1/ashell-cli_0.12.1_macos_x64.tar.gz">Intel (x64)</a></li>
+                <li>Linux：<a href="https://github.com/vcqr/ashell/releases/download/v0.12.1/ashell-cli_0.12.1_linux_arm64.tar.gz">arm64</a> · <a href="https://github.com/vcqr/ashell/releases/download/v0.12.1/ashell-cli_0.12.1_linux_x64.tar.gz">x64</a></li>
+                <li>Windows（.zip）：<a href="https://github.com/vcqr/ashell/releases/download/v0.12.1/ashell-cli_0.12.1_windows_arm64.zip">arm64</a> · <a href="https://github.com/vcqr/ashell/releases/download/v0.12.1/ashell-cli_0.12.1_windows_x64.zip">x64</a> · <a href="https://github.com/vcqr/ashell/releases">查看所有 Releases（含更新版本与裸二进制）→</a></li>
+              </ul>
+              <div class="code-block" data-lang="bash" data-title="unpack macOS / Linux archive">
+                <pre><code># 以 macOS arm64 为例（Linux x64 把文件名中的 macos_arm64 换成 linux_x64）
+curl -fLO https://github.com/vcqr/ashell/releases/download/v0.12.1/ashell-cli_0.12.1_macos_arm64.tar.gz
+tar -xzf ashell-cli_0.12.1_macos_arm64.tar.gz
+chmod +x ashell-cli/ashell-cli
+./ashell-cli/ashell-cli --help
+# 可选：移到个人 bin 目录并加入 PATH
+mkdir -p ~/.local/bin
+mv ashell-cli/ashell-cli ~/.local/bin/ashell-cli</code></pre>
+              </div>
+              <div class="code-block" data-lang="bash" data-title="build from source">
+                <pre><code>git clone https://github.com/vcqr/ashell.git
+cd ashell
+# 如需最新开发能力：git checkout dev
+
+# 方式 A：直接安装到 Cargo bin 目录（通常是 ~/.cargo/bin）
+cargo install --path src-tauri --bin ashell-cli --no-default-features --features server
+
+# 方式 B：用仓库自带脚本编译（不安装到 PATH，产物在 src-tauri/target-cli/&lt;triple&gt;/release/ashell-cli）
+node scripts/build-cli.mjs</code></pre>
+              </div>
+
+              <div class="callout callout--warn">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <div class="callout__body">
+                  <strong class="callout__title">注意：现在只看 --version 分不清稳定版和开发版！</strong>
+                  <p><code>v0.12.1</code> 发布 tag 与当前 <code>dev</code> 分支的 <code>Cargo.toml</code> 版本号<strong>都是 0.12.1</strong>，但能力不同（10 vs 24 个子命令，7 vs 21 个 MCP 工具）。升级或下载后请运行 <code>ashell-cli --help</code> 看子命令列表里有没有 <code>whoami</code> / <code>job-start</code>：有就是包含新能力的构建。开发版文档默认对应 dev 能力，使用 v0.12.1 二进制时请把页面顶部版本切到「稳定版 v0.12.1」。</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="lang-en" hidden>
+              <h2 class="cli-h2">Installation &amp; prerequisites</h2>
+              <p>A working CLI invocation needs three things: <strong>① a running AShell service</strong> (desktop app, Docker / standalone <code>ashell-server</code>, or <code>ashell-cli serve</code>), <strong>② an <code>ashell-cli</code> binary</strong>, and <strong>③ a credential</strong> (Agent token or global access token). This section covers ② and the server URL.</p>
+              <div class="callout callout--info">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                <div class="callout__body">
+                  <strong class="callout__title">Desktop installers do NOT bundle the ashell-cli binary</strong>
+                  <p>To keep the installer small instead of shipping the server stack twice, desktop installers and portable archives do <strong>not</strong> include <code>ashell-cli</code>. Easiest path: open Settings → Agent Integration → Command-line tool and click install. It downloads the matching raw binary for your desktop's exact version from GitHub Releases.</p>
+                </div>
+              </div>
+
+              <div class="doc-grid-2">
+                <div class="mini-card">
+                  <h3>Option 1: One-click from desktop (recommended)</h3>
+                  <p>Open Settings → Agent Integration → Command-line tool → Install. The binary lands at:</p>
+                  <p><code>~/.ashell/bin/ashell-cli</code><br>Windows: <code>%USERPROFILE%\.ashell\bin\ashell-cli.exe</code></p>
+                  <p>The panel can also add <code>~/.ashell/bin</code> to your user PATH. <strong>Open a new terminal</strong> for PATH changes to take effect; already-running shells and ZCode / Claude Code processes must be restarted to inherit them.</p>
+                </div>
+                <div class="mini-card">
+                  <h3>Option 2: Standalone release archives</h3>
+                  <p>Best for servers without a desktop session. Unpacking produces an <code>ashell-cli/</code> folder containing the <strong>binary, <code>README.txt</code>, and <code>SKILL.md</code></strong>; raw binaries without docs are also published.</p>
+                  <p>Direct links for stable v0.12.1 are below. <code>os</code> is <code>macos</code> / <code>linux</code> / <code>windows</code> and <code>arch</code> is <code>arm64</code> / <code>x64</code>.</p>
+                </div>
+                <div class="mini-card">
+                  <h3>Option 3: Preinstalled in Docker images</h3>
+                  <p>The <code>ghcr.io/vcqr/ashell-server</code> image already includes <code>/usr/local/bin/ashell-cli</code> on PATH. Run <code>docker exec &lt;container&gt; ashell-cli ...</code> from the host.</p>
+                  <p>Inside the same container, the service URL is <code>http://127.0.0.1:8090</code> (assuming it listens on that port there). From the host, use the published port mapping.</p>
+                </div>
+                <div class="mini-card">
+                  <h3>Option 4: Build from source (dev features)</h3>
+                  <p>To try unreleased commands (host writes, SFTP, background jobs, etc.), build from source. Pass <code>--no-default-features --features server</code> — otherwise <code>serve</code> is not compiled in.</p>
+                  <p><a class="cmd-ref-link" href="https://github.com/vcqr/ashell/archive/refs/heads/dev.zip" target="_blank" rel="noopener">Download dev source archive →</a></p>
+                </div>
+              </div>
+
+              <h3 class="cli-h3">Release downloads &amp; source builds</h3>
+              <p><strong>Stable v0.12.1 archive links</strong> (include <code>SKILL.md</code>):</p>
+              <ul>
+                <li>macOS: <a href="https://github.com/vcqr/ashell/releases/download/v0.12.1/ashell-cli_0.12.1_macos_arm64.tar.gz">Apple Silicon (arm64)</a> · <a href="https://github.com/vcqr/ashell/releases/download/v0.12.1/ashell-cli_0.12.1_macos_x64.tar.gz">Intel (x64)</a></li>
+                <li>Linux: <a href="https://github.com/vcqr/ashell/releases/download/v0.12.1/ashell-cli_0.12.1_linux_arm64.tar.gz">arm64</a> · <a href="https://github.com/vcqr/ashell/releases/download/v0.12.1/ashell-cli_0.12.1_linux_x64.tar.gz">x64</a></li>
+                <li>Windows (.zip): <a href="https://github.com/vcqr/ashell/releases/download/v0.12.1/ashell-cli_0.12.1_windows_arm64.zip">arm64</a> · <a href="https://github.com/vcqr/ashell/releases/download/v0.12.1/ashell-cli_0.12.1_windows_x64.zip">x64</a> · <a href="https://github.com/vcqr/ashell/releases">All releases (including raw binaries) →</a></li>
+              </ul>
+              <div class="code-block" data-lang="bash" data-title="unpack macOS / Linux archive">
+                <pre><code># macOS arm64 example (for Linux x64 replace macos_arm64 with linux_x64)
+curl -fLO https://github.com/vcqr/ashell/releases/download/v0.12.1/ashell-cli_0.12.1_macos_arm64.tar.gz
+tar -xzf ashell-cli_0.12.1_macos_arm64.tar.gz
+chmod +x ashell-cli/ashell-cli
+./ashell-cli/ashell-cli --help
+# Optional: move to a personal bin directory on PATH
+mkdir -p ~/.local/bin
+mv ashell-cli/ashell-cli ~/.local/bin/ashell-cli</code></pre>
+              </div>
+              <div class="code-block" data-lang="bash" data-title="build from source">
+                <pre><code>git clone https://github.com/vcqr/ashell.git
+cd ashell
+# For latest unreleased features:
+git checkout dev
+
+# Option A: install into Cargo's bin directory (~/.cargo/bin)
+cargo install --path src-tauri --bin ashell-cli --no-default-features --features server
+
+# Option B: use the helper script (output: src-tauri/target-cli/&lt;triple&gt;/release/ashell-cli)
+node scripts/build-cli.mjs</code></pre>
+              </div>
+
+              <div class="callout callout--warn">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <div class="callout__body">
+                  <strong class="callout__title">Heads-up: --version alone cannot tell stable and dev apart right now</strong>
+                  <p>Both tag <code>v0.12.1</code> and the current <code>dev</code> branch carry <code>0.12.1</code> in <code>Cargo.toml</code>, yet they differ (10 vs 24 subcommands, 7 vs 21 MCP tools). Run <code>ashell-cli --help</code> and look for <code>whoami</code> / <code>job-start</code>. For the v0.12.1 release binary, switch this page's version selector to Stable v0.12.1.</p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ======= 凭据与权限 ======= -->
+          <section class="cli-section" id="auth">
+            <div class="lang-zh">
+              <h2 class="cli-h2">凭据与权限模型</h2>
+              <p><code>ashell-cli</code> 能访问哪些主机、能做哪些动作，完全由传给它的凭据决定。AShell 提供两种客户端凭据，定位截然不同：</p>
+              <div class="table-wrap">
+                <table class="docs-table">
+                  <thead><tr><th>对比项</th><th>Agent 令牌（<code>ash_...</code>）</th><th>全局访问令牌</th></tr></thead>
+                  <tbody>
+                    <tr><td><strong>签发 / 查看位置</strong></td><td>「设置 → Agent 集成」创建 Agent 令牌（明文仅在创建时显示一次）</td><td>「设置 → Agent 集成 → 全局令牌 → 查看」；或服务器 / <code>serve</code> 的 <code>~/.ashell/web-token</code></td></tr>
+                    <tr><td><strong>主机范围</strong></td><td>仅限显式授权的目录（含子树）与单台主机白名单</td><td>不限主机范围</td></tr>
+                    <tr><td><strong>默认能力</strong></td><td>默认只能执行命令（<code>exec</code>）；其余能力需逐项开启</td><td>能力全开（仍受服务端危险命令护栏约束）</td></tr>
+                    <tr><td><strong>终端复用</strong></td><td>需开启「允许终端复用」（<code>allow_terminal</code>），且只看得到范围内主机的终端；看不到本地终端</td><td>可复用所有已激活终端（含本机桌面上的本地终端）</td></tr>
+                    <tr><td><strong>文件传输 / 主机写</strong></td><td><code>sftp</code>、<code>host_write</code>、<code>host_delete</code> 能力位默认关闭</td><td>不受能力位限制（仍受目录与数据状态校验）</td></tr>
+                    <tr><td><strong><code>--allow-dangerous</code> 按次放行</strong></td><td>忽略该参数；只看令牌自身的 <code>allow_dangerous</code> 开关</td><td>生效；仅对用户已明确同意的那一条命令使用</td></tr>
+                    <tr><td><strong>读取审计 <code>audit</code></strong></td><td>不可读取（返回 403）</td><td>可读取</td></tr>
+                    <tr><td><strong>生命周期与定位</strong></td><td>可设定过期时间、可单独撤销，适合长期交给受控 Agent</td><td>桌面形态每次启动随机生成、重启失效（适合临时协作）；<code>serve</code> / 服务器的 <code>web-token</code> 持久化（长期凭据，切勿外发）</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <h3 class="cli-h3">凭据与服务地址的解析顺序</h3>
+              <p>服务地址按 <code>--server</code> &gt; <code>ASHELL_SERVER</code> &gt; <code>http://127.0.0.1:8090</code> 解析。令牌则是一条统一的优先级链（高优先级命中即停止，自动去除首尾空白，空字符串环境变量视为未设置）：</p>
+              <div class="code-block" data-lang="text" data-title="token resolution order">
+                <pre><code>1. --global-token &lt;TOKEN&gt;       （命令行参数；与 --token 在命令行互斥）
+2. --token &lt;TOKEN&gt;               （命令行参数；显式 --token 优先于环境变量里的全局令牌）
+3. ASHELL_GLOBAL_TOKEN 环境变量  （环境变量里的全局令牌优先于 Agent 令牌）
+4. ASHELL_TOKEN 环境变量
+5. ~/.ashell/cli-token 文件      （Windows 为 %USERPROFILE%\.ashell\cli-token；只作 Agent 令牌读取）
+   └─ 全部为空：报错 "no token"，以退出码 2 退出（--help / --version / completions 除外）</code></pre>
+              </div>
+              <p><code>--global-token</code> 与 <code>--token</code> 同时写在命令行会被 clap 拒绝（退出码 2）；但环境变量不交给 clap 的互斥检查，所以 shell 里残留了 <code>ASHELL_GLOBAL_TOKEN</code> 时再传 <code>--token</code> 是合法的——此时按上面的顺序 <strong>--token 会生效</strong>。</p>
+              <div class="callout callout--warn">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <div class="callout__body">
+                  <strong class="callout__title">三个最容易踩的凭据坑</strong>
+                  <ul>
+                    <li><strong>不要把全局令牌写进 <code>~/.ashell/cli-token</code></strong>：这个文件只被当作 Agent 令牌读取，放进去的全局令牌不会被识别。</li>
+                    <li><strong>桌面端默认 <code>8090</code> 不一定对</strong>：桌面形态的 Agent 服务端口每次启动随机分配，服务地址与全局令牌在同一个「查看」弹窗里给出；不传 <code>--server</code> 时会退回默认 <code>http://127.0.0.1:8090</code>。</li>
+                    <li><strong>避免令牌进入 shell 历史</strong>：日常终端使用 <code>export ASHELL_TOKEN=...</code>（注意历史文件仍会记录 export 那行，敏感环境优先用权限为 600 的 <code>cli-token</code> 文件或环境注入器）或让 MCP 客户端在 <code>env</code> 中注入。</li>
+                  </ul>
+                </div>
+              </div>
+
+              <div data-only-version="dev">
+                <h3 class="cli-h3">用 <code>whoami</code> 自查权限</h3>
+                <p>配置好环境变量后，先运行 <code>ashell-cli whoami</code> 看当前凭据的名称/前缀、能力位、授权目录与主机范围、过期时间。遇到 403 时它是第一排查工具。</p>
+              </div>
+            </div>
+
+            <div class="lang-en" hidden>
+              <h2 class="cli-h2">Credentials &amp; permissions</h2>
+              <p>Everything <code>ashell-cli</code> can see or do is determined by the credential you pass. AShell offers two kinds of client credentials with very different purposes:</p>
+              <div class="table-wrap">
+                <table class="docs-table">
+                  <thead><tr><th>Aspect</th><th>Agent token (<code>ash_...</code>)</th><th>Global access token</th></tr></thead>
+                  <tbody>
+                    <tr><td><strong>Where to get it</strong></td><td>Settings → Agent Integration → create Agent token (plaintext shown only once)</td><td>Settings → Agent Integration → Global Token → View; or <code>~/.ashell/web-token</code> for server / <code>serve</code> mode</td></tr>
+                    <tr><td><strong>Host scope</strong></td><td>Only explicitly granted folders (including subtrees) and host allowlist entries</td><td>Unrestricted host scope</td></tr>
+                    <tr><td><strong>Default capabilities</strong></td><td>Command execution (<code>exec</code>) only; everything else is opt-in</td><td>All capabilities (server safety guardrails still apply)</td></tr>
+                    <tr><td><strong>Terminal reuse</strong></td><td>Requires <code>allow_terminal</code> and only sees terminals on in-scope hosts; cannot see local terminals</td><td>Can reuse all active terminals, including local desktop terminals</td></tr>
+                    <tr><td><strong>SFTP / host writes</strong></td><td><code>sftp</code>, <code>host_write</code>, and <code>host_delete</code> capability bits are off by default</td><td>Not restricted by capability bits (data/state checks still apply)</td></tr>
+                    <tr><td><strong>Per-call <code>--allow-dangerous</code></strong></td><td>Ignored; governed solely by the token's own <code>allow_dangerous</code> setting</td><td>Effective; use only for the exact command the user explicitly approved</td></tr>
+                    <tr><td><strong>Reading <code>audit</code></strong></td><td>Denied (HTTP 403)</td><td>Allowed</td></tr>
+                    <tr><td><strong>Lifetime &amp; intent</strong></td><td>Expiry and individual revocation supported — suited for long-lived agents</td><td>Desktop mode: random per launch, invalidated on restart (temporary collaboration). <code>serve</code> / server <code>web-token</code>: persistent long-term credential (never share casually)</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <h3 class="cli-h3">Credential and server resolution order</h3>
+              <p>The server URL resolves as <code>--server</code> &gt; <code>ASHELL_SERVER</code> &gt; <code>http://127.0.0.1:8090</code>. Tokens follow a single priority chain (first non-empty match wins, whitespace trimmed):</p>
+              <div class="code-block" data-lang="text" data-title="token resolution order">
+                <pre><code>1. --global-token &lt;TOKEN&gt;       (CLI flag; mutually exclusive with --token on the CLI)
+2. --token &lt;TOKEN&gt;               (CLI flag; an explicit --token beats ASHELL_GLOBAL_TOKEN in env)
+3. ASHELL_GLOBAL_TOKEN env var  (global env var beats ASHELL_TOKEN)
+4. ASHELL_TOKEN env var
+5. ~/.ashell/cli-token file     (Windows: %USERPROFILE%\.ashell\cli-token; read only as an Agent token)
+   └─ If none found: fails with "no token" and exit code 2 (except --help / --version / completions)</code></pre>
+              </div>
+              <p>Passing both <code>--global-token</code> and <code>--token</code> on the command line is rejected by clap (exit code 2). Environment variables are read manually to avoid false clap conflicts, so running <code>--token ash_...</code> while <code>ASHELL_GLOBAL_TOKEN</code> exists in your shell is valid — <strong><code>--token</code> wins</strong>.</p>
+              <div class="callout callout--warn">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <div class="callout__body">
+                  <strong class="callout__title">Three common credential pitfalls</strong>
+                  <ul>
+                    <li><strong>Don't put a global token in <code>~/.ashell/cli-token</code></strong>: that file is treated strictly as an Agent token, so global tokens stored there will not work.</li>
+                    <li><strong>Desktop port is not always 8090</strong>: desktop mode picks a random Agent service port on each launch. The View dialog shows the current server URL alongside the global token; omitting <code>--server</code> falls back to <code>http://127.0.0.1:8090</code>.</li>
+                    <li><strong>Keep tokens out of shell history</strong>: prefer a <code>chmod 600</code> <code>cli-token</code> file, a secret manager, or the MCP client's <code>env</code> block over inline <code>--token</code> flags.</li>
+                  </ul>
+                </div>
+              </div>
+
+              <div data-only-version="dev">
+                <h3 class="cli-h3">Self-check permissions with <code>whoami</code></h3>
+                <p>After configuring your environment, run <code>ashell-cli whoami</code> to inspect the credential's name/prefix, capability flags, authorized folders and hosts, and expiration. It is the first thing to check on HTTP 403.</p>
+              </div>
+            </div>
+          </section>
+
+          <!-- ======= 快速开始 ======= -->
+          <section class="cli-section" id="quickstart">
+            <div class="lang-zh">
+              <h2 class="cli-h2">快速开始</h2>
+              <p>从安装好 <code>ashell-cli</code> 到让 Agent 跑通第一条命令，只需要五步。下面的示例把主机写成 <code>prod-web</code>（也可换成数字 ID 如 <code>12</code>）。</p>
+              <ol class="cli-steps">
+                <li>
+                  <p class="cli-steps__title">确认 AShell 服务正在运行，并配置凭据</p>
+                  <p>桌面用户打开 AShell 并在「设置 → Agent 集成」签发一枚 Agent 令牌；无桌面环境则在终端运行 <code>ashell-cli serve</code>（见下文 <a href="#serve">serve</a>）。然后设置环境变量：</p>
+                  <div class="code-block" data-lang="bash" data-title="env.sh">
+                    <pre><code>export ASHELL_SERVER="http://127.0.0.1:8090"   # 桌面端随机端口以「查看」弹窗为准
+export ASHELL_TOKEN="ash_你的令牌"</code></pre>
+                  </div>
+                </li>
+                <li>
+                  <p class="cli-steps__title">检查令牌能看到哪些主机</p>
+                  <div class="code-block" data-lang="bash" data-title="list hosts">
+                    <pre><code>ashell-cli hosts
+ashell-cli --json hosts</code></pre>
+                  </div>
+                  <div data-only-version="dev"><p>开发版还可以用 <code>ashell-cli whoami</code> 查看当前令牌的详细能力位与目录范围。如果列表为空，多半是令牌没有勾选对应目录/主机，而不是主机不存在。</p></div>
+                </li>
+                <li>
+                  <p class="cli-steps__title">在 AShell 界面里信任目标主机的 SSH 主机密钥</p>
+                  <p>出于安全考虑，Agent 通道<strong>绝不自动信任新主机密钥</strong>。首次连接未信任的主机会返回 HTTP 409（<code>hostkey_verify</code>）。请先在 AShell 界面里正常连接一次该主机并确认指纹。</p>
+                </li>
+                <li>
+                  <p class="cli-steps__title">执行第一条命令</p>
+                  <div class="code-block" data-lang="bash" data-title="first exec">
+                    <pre><code>ashell-cli exec prod-web -- 'uptime'
+ashell-cli exec 12 -- 'cd /srv/app &amp;&amp; git status --short'</code></pre>
+                  </div>
+                  <p>命令写在 <code>--</code> 之后。远端命令的退出码会直接成为 <code>ashell-cli</code> 的退出码，因此可以直接用于 <code>&amp;&amp;</code> 脚本判断。</p>
+                </li>
+                <li>
+                  <p class="cli-steps__title">让 AI Agent 自动学会用法（二选一）</p>
+                  <p><strong>方式 A：安装技能文档（推荐给人机对话式 Agent）</strong>——桌面端「设置 → Agent 集成」可直接一键安装技能到通用目录 <code>~/.agents/skills/ashell-cli/SKILL.md</code>（或自选目录）；手动方式可从 Release 压缩包取出 <code>SKILL.md</code>，或用下面命令下载与当前文档版本匹配的版本：</p>
+                  <div id="skillInstallCodeZh"></div>
+                  <p><strong>方式 B：配置 MCP 客户端</strong>——让 Claude Code、Cursor、ZCode 通过 stdio 直接调用工具，见下文 <a href="#mcp">mcp</a> 章节。MCP 模式无需另装技能文档也能按工具描述调用，配合技能文档效果最好。</p>
+                </li>
+              </ol>
+            </div>
+
+            <div class="lang-en" hidden>
+              <h2 class="cli-h2">Quick start</h2>
+              <p>From an installed <code>ashell-cli</code> binary to your first remote command takes five steps. Examples below use the host name <code>prod-web</code> (numeric IDs like <code>12</code> also work).</p>
+              <ol class="cli-steps">
+                <li>
+                  <p class="cli-steps__title">Make sure the AShell service is running, then set credentials</p>
+                  <p>Desktop users open AShell and issue an Agent token under Settings → Agent Integration. Headless environments can run <code>ashell-cli serve</code> (see <a href="#serve">serve</a>). Then export:</p>
+                  <div class="code-block" data-lang="bash" data-title="env.sh">
+                    <pre><code>export ASHELL_SERVER="http://127.0.0.1:8090"   # for desktop, use the random port shown in the View dialog
+export ASHELL_TOKEN="ash_your_token"</code></pre>
+                  </div>
+                </li>
+                <li>
+                  <p class="cli-steps__title">List the hosts your token can access</p>
+                  <div class="code-block" data-lang="bash" data-title="list hosts">
+                    <pre><code>ashell-cli hosts
+ashell-cli --json hosts</code></pre>
+                  </div>
+                  <div data-only-version="dev"><p>On dev builds, <code>ashell-cli whoami</code> also shows the token's capability flags and folder scope. An empty list usually means the token wasn't granted any folders or hosts — not that you have no hosts.</p></div>
+                </li>
+                <li>
+                  <p class="cli-steps__title">Trust the target's SSH host key in AShell</p>
+                  <p>For security, the Agent channel <strong>never auto-trusts unknown host keys</strong>. First-time connections to untrusted hosts fail with HTTP 409 (<code>hostkey_verify</code>). Connect to the host once in the AShell UI and verify its fingerprint first.</p>
+                </li>
+                <li>
+                  <p class="cli-steps__title">Run your first command</p>
+                  <div class="code-block" data-lang="bash" data-title="first exec">
+                    <pre><code>ashell-cli exec prod-web -- 'uptime'
+ashell-cli exec 12 -- 'cd /srv/app &amp;&amp; git status --short'</code></pre>
+                  </div>
+                  <p>Commands follow <code>--</code>. The remote command's exit code becomes <code>ashell-cli</code>'s own exit code, so <code>&amp;&amp;</code> checks work naturally in scripts.</p>
+                </li>
+                <li>
+                  <p class="cli-steps__title">Teach your AI agent how to use it (pick one)</p>
+                  <p><strong>Option A: install the skill file (great for conversational agents)</strong> — desktop Settings → Agent Integration can install it in one click to <code>~/.agents/skills/ashell-cli/SKILL.md</code> (or a folder you choose). You can also copy <code>SKILL.md</code> from a release archive, or run this version-matched download:</p>
+                  <div id="skillInstallCodeEn"></div>
+                  <p><strong>Option B: configure an MCP client</strong> — let Claude Code, Cursor, or ZCode invoke tools over stdio (see <a href="#mcp">mcp</a> below). MCP works without the skill file, and pairs well with it.</p>
+                </li>
+              </ol>
+            </div>
+          </section>
+
+          <!-- ======= exec ======= -->
+          <section class="cli-section" id="exec">
+            <div class="lang-zh">
+              <h2 class="cli-h2 cli-h2--mono">exec</h2>
+              <p><code>exec</code> 是最常用的默认入口：通过 AShell 的 exec 通道在目标主机上执行一条非交互式命令，返回标准输出、标准错误与退出码。</p>
+              <p><strong>语法</strong>：<code>ashell-cli exec &lt;host&gt; [选项] -- &lt;command&gt;...</code>。<code>&lt;host&gt;</code> 接受主机 ID 或精确名称；若存在同名主机会报错并提示改用 ID。</p>
+              <div class="code-block" data-lang="bash" data-title="exec examples">
+                <pre><code># 基本执行（默认复用连接并保留会话）
+ashell-cli exec prod-web -- 'df -h /'
+
+# cd / export 不会跨调用保留，把状态相关的步骤放在同一次调用里
+ashell-cli exec prod-web -- 'cd /srv/app &amp;&amp; ./run-check.sh'
+
+# 调整超时（秒，1-120，默认 30）
+ashell-cli exec prod-web --timeout 90 -- './scripts/backup-check.sh'
+
+# 强制新建连接（--fresh）或用完立刻断开（--close）
+ashell-cli exec prod-web --fresh -- 'env | grep ASHELL'
+ashell-cli exec prod-web --close -- 'hostname'
+
+# 输出 JSON（--json 可放在子命令前或后）
+ashell-cli --json exec prod-web -- 'uname -a'</code></pre>
+              </div>
+
+              <div class="callout">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                <div class="callout__body">
+                  <strong class="callout__title">为什么命令前面要写一个 -- ？</strong>
+                  <p><code>--</code> 告诉 clap「后面的内容不再是 CLI 的选项」，因此命令里的 <code>-rf</code>、<code>-c</code> 等短横线参数不会被当成 <code>ashell-cli</code> 的参数。而 <code>--</code> 后的多个参数在 CLI 内部会<strong>以空格重新拼接</strong>——为了不让引号边界、管道或连续空格被外层 shell 吃掉，请把整条远端命令<strong>整体包在一对单引号里</strong>：</p>
+                  <p>推荐：<code>ashell-cli exec 12 -- 'python3 -c "print(1+2)"'</code><br>容易出错：<code>ashell-cli exec 12 -- python3 -c "print(1+2)"</code>（内层双引号已被本地 shell 剥离，远端收到的代码碎成多段）。</p>
+                </div>
+              </div>
+
+              <ul>
+                <li><strong>会话复用</strong>：默认同一主机复用已有 agent 会话，复用前先探活、断了自动重建；会话空闲 30 分钟自动回收，每个令牌最多同时 16 条。<code>sessions</code> 查看本令牌名下会话，<code>disconnect &lt;sid&gt;</code> 断开指定会话。</li>
+                <li><strong>stdout / stderr 分流</strong>：远端标准输出写到本地 stdout，远端 stderr 写到本地 stderr，重定向互不污染。<code>--json</code> 时输出服务端 JSON 并额外附带 <code>sid</code>、<code>reused</code>（本次是否复用连接）、<code>kept_alive</code>（<code>!close</code>）。</li>
+                <li><strong><code>--close</code> 保证尝试清理</strong>：指定 <code>--close</code> 后，无论远端执行成功还是失败都会发起断开会话请求；若断开失败只打印 stderr 警告，不掩盖原始执行结果。</li>
+                <li><strong>超时是 124，不代表远端已停止</strong>：未拿到远端退出码且超时（<code>timed_out</code>）时返回 124，但远端进程可能还在跑。涉及写入、部署、迁移的命令不要超时后盲目重试。若既无退出码又未超时，<code>exec</code> 按失败处理返回 1。</li>
+                <li><strong>非 TTY、非登录 shell</strong>：适合脚本、CI 与 Agent 工具调用。<code>sudo</code> 请使用 NOPASSWD 或 <code>sudo -n</code>，不要试图通过 stdin 注入密码。</li>
+                <li><strong><code>--allow-dangerous</code> 的权限边界</strong>：仅全局令牌可以按次放行，且必须先征得用户明确同意；Agent 令牌只认令牌自身的 <code>allow_dangerous</code> 设置。</li>
+              </ul>
+              <p><a class="cmd-ref-link" href="cli-reference.html#cmd-exec" data-doc-link="cli-reference.html#cmd-exec">查看 exec 完整参数参考 →</a></p>
+            </div>
+
+            <div class="lang-en" hidden>
+              <h2 class="cli-h2 cli-h2--mono">exec</h2>
+              <p><code>exec</code> is the default entry point: it runs a non-interactive command on a target host through AShell's exec channel and returns stdout, stderr, and the exit code.</p>
+              <p><strong>Usage:</strong> <code>ashell-cli exec &lt;host&gt; [OPTIONS] -- &lt;command&gt;...</code>. <code>&lt;host&gt;</code> accepts a numeric host ID or an exact host name; duplicate names produce an error asking you to use the ID.</p>
+              <div class="code-block" data-lang="bash" data-title="exec examples">
+                <pre><code># Basic execution (reuses and keeps the connection by default)
+ashell-cli exec prod-web -- 'df -h /'
+
+# cd / export do not persist across calls; chain stateful steps in one call
+ashell-cli exec prod-web -- 'cd /srv/app &amp;&amp; ./run-check.sh'
+
+# Custom timeout in seconds (1-120, default 30)
+ashell-cli exec prod-web --timeout 90 -- './scripts/backup-check.sh'
+
+# Force a fresh connection (--fresh) or close right after execution (--close)
+ashell-cli exec prod-web --fresh -- 'env | grep ASHELL'
+ashell-cli exec prod-web --close -- 'hostname'
+
+# Structured JSON output (--json works before or after the subcommand)
+ashell-cli --json exec prod-web -- 'uname -a'</code></pre>
+              </div>
+
+              <div class="callout">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                <div class="callout__body">
+                  <strong class="callout__title">Why the <code>--</code> before your command?</strong>
+                  <p><code>--</code> tells clap that everything after it is positional, so flags like <code>-rf</code> or <code>-c</code> belong to the remote command, not to <code>ashell-cli</code>. Multiple tokens after <code>--</code> are then <strong>joined with spaces</strong> inside the CLI — wrap the whole remote command in a <strong>single pair of single quotes</strong> so pipes, nested quotes, and spacing survive your local shell:</p>
+                  <p>Good: <code>ashell-cli exec 12 -- 'python3 -c "print(1+2)"'</code><br>Error-prone: <code>ashell-cli exec 12 -- python3 -c "print(1+2)"</code> (your local shell strips the double quotes before ashell-cli sees them).</p>
+                </div>
+              </div>
+
+              <ul>
+                <li><strong>Connection reuse</strong>: by default, commands to the same host reuse an existing agent session (health-checked and rebuilt automatically if broken). Idle sessions expire after 30 minutes, capped at 16 per token. Use <code>sessions</code> to list them and <code>disconnect &lt;sid&gt;</code> to close one.</li>
+                <li><strong>Separate stdout and stderr</strong>: remote stdout goes to local stdout and remote stderr to local stderr, so redirections stay clean. With <code>--json</code>, the server JSON is extended with <code>sid</code>, <code>reused</code>, and <code>kept_alive</code> (<code>!close</code>).</li>
+                <li><strong><code>--close</code> always attempts cleanup</strong>: when <code>--close</code> is set, disconnection is attempted whether execution succeeded or failed. A failed disconnect only prints a stderr warning and doesn't mask the original result.</li>
+                <li><strong>Exit code 124 means timeout, not termination</strong>: if no remote <code>exit_status</code> was reported and <code>timed_out</code> is true, CLI exits 124 while the remote process may still be running. Never blindly retry non-idempotent jobs. If no exit status arrives without a timeout, <code>exec</code> exits 1.</li>
+                <li><strong>Non-TTY, non-login shell</strong>: built for scripts, CI, and agent tool calls. For <code>sudo</code>, configure NOPASSWD or use <code>sudo -n</code>; don't try piping passwords via stdin.</li>
+                <li><strong>Scope of <code>--allow-dangerous</code></strong>: only global tokens can bypass guardrails per call, and only after explicit user consent. Agent tokens obey their own <code>allow_dangerous</code> switch.</li>
+              </ul>
+              <p><a class="cmd-ref-link" href="cli-reference.html#cmd-exec" data-doc-link="cli-reference.html#cmd-exec">Full reference for exec →</a></p>
+            </div>
+          </section>
+
+          <!-- ======= terminal-exec ======= -->
+          <section class="cli-section" id="terminal-exec">
+            <div class="lang-zh">
+              <h2 class="cli-h2 cli-h2--mono">terminal-exec</h2>
+              <p><code>exec</code> 是「静默后台通道」：无 TTY、无状态、用户在屏幕上完全看不到过程。<code>terminal-exec</code> 恰恰相反——它往用户<strong>已经打开的终端标签页</strong>里注入命令，借用那条 shell 的现场状态（当前目录、环境变量、已切换的身份），执行过程用户肉眼可见。</p>
+              <p>相关命令有两个：先用 <code>terminal-sessions</code> 找到终端会话 ID（<code>sid</code>），再用 <code>terminal-exec &lt;sid&gt;</code> 执行。</p>
+              <div class="code-block" data-lang="bash" data-title="terminal reuse">
+                <pre><code># 列出当前凭据可见的已激活终端（含类型、主机、完成信号等）
+ashell-cli terminal-sessions
+
+# 在用户的 shell 里执行命令（注意参数是 sid，不是主机 ID）
+ashell-cli terminal-exec &lt;sid&gt; -- 'git status --short'
+ashell-cli terminal-exec &lt;sid&gt; --timeout 60 -- 'make test'</code></pre>
+              </div>
+
+              <h3 class="cli-h3">关键区别：完成信号（completion）</h3>
+              <p>往交互式终端里「打字」不像 exec 通道那样天然有 EOF 和退出码，AShell 依靠 shell 钩子判断一条命令何时结束：</p>
+              <div class="table-wrap">
+                <table class="docs-table">
+                  <thead><tr><th>完成信号</th><th>终端类型</th><th>退出码是否可信</th><th>CLI 表现</th></tr></thead>
+                  <tbody>
+                    <tr><td><code>hooked</code></td><td>已注入提示符钩子的 bash / zsh（含 bash-as-sh）SSH 终端</td><td>是</td><td>拿到 <code>exit_code</code> 时原样透传；无退出码且超时返回 124</td></tr>
+                    <tr><td><code>marker</code></td><td>dash / ash / ksh 等无提示符钩子的 POSIX sh 家族</td><td>是</td><td>通过在命令后追加上报标记行获取退出码，按 <code>exit_code</code> 返回</td></tr>
+                    <tr><td><code>none</code></td><td>本地终端、Telnet、串口、csh / fish / 未知 shell</td><td>否（<code>exit_code</code> 恒为 <code>null</code>）</td><td>未超时则退出码为 0（超时 124），stderr 提示无完成信号；请根据输出内容判断</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div class="callout callout--danger">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                <div class="callout__body">
+                  <strong class="callout__title">terminal-exec 使用红线</strong>
+                  <ul>
+                    <li><strong>绝不注入密码、token 或交互确认输入</strong>：命令会明文显示在用户屏幕上、留在 shell 历史里，还可能打乱终端当前的输入状态。</li>
+                    <li><strong>绝不运行全屏或交互式程序</strong>：<code>vim</code>、<code>nano</code>、<code>top</code>、<code>htop</code>、<code>less</code>、<code>tail -f</code>、需要回答 y/n 的安装脚本都会占住用户终端。</li>
+                    <li><strong>不要把 terminal-sessions 的 sid 传给 disconnect</strong>：<code>disconnect</code> 只断开 agent 会话；用户打开的终端请留给用户自己管理。</li>
+                    <li><strong>权限默认关闭</strong>：Agent 令牌必须在创建时显式开启「允许终端复用」，且只能看到授权范围内 SSH 主机的终端（范围外或本地终端不可见）；只有全局令牌能复用本地终端。</li>
+                <li><strong>输出上限与静默兜底</strong>：采集输出达到 <strong>200KB</strong> 上限会被截断（<code>truncated: true</code>，stderr 提示）；若终端有信号却迟迟没等到完成事件，服务端会按输出静默（<code>quiesced</code>）兜底返回，此时 stderr 会提醒「命令可能还在终端里运行」，不要当成已成功。</li>
+                  </ul>
+                </div>
+              </div>
+              <p><a class="cmd-ref-link" href="cli-reference.html#cmd-terminal-exec" data-doc-link="cli-reference.html#cmd-terminal-exec">查看 terminal-exec 完整参数参考 →</a> <a class="cmd-ref-link" href="cli-reference.html#cmd-terminal-sessions" data-doc-link="cli-reference.html#cmd-terminal-sessions">terminal-sessions →</a></p>
+            </div>
+
+            <div class="lang-en" hidden>
+              <h2 class="cli-h2 cli-h2--mono">terminal-exec</h2>
+              <p><code>exec</code> is a silent backend channel — no TTY, stateless, and invisible on the user's screen. <code>terminal-exec</code> is the opposite: it injects commands into a terminal tab the user <strong>already has open</strong>, borrowing that shell's live state (working directory, environment, identity) and showing every command on screen.</p>
+              <p>Two commands work together: find a terminal session ID (<code>sid</code>) with <code>terminal-sessions</code>, then run commands with <code>terminal-exec &lt;sid&gt;</code>.</p>
+              <div class="code-block" data-lang="bash" data-title="terminal reuse">
+                <pre><code># List active terminals visible to this credential (type, host, completion signal, ...)
+ashell-cli terminal-sessions
+
+# Inject into the user's shell (takes a terminal sid, NOT a host ID)
+ashell-cli terminal-exec &lt;sid&gt; -- 'git status --short'
+ashell-cli terminal-exec &lt;sid&gt; --timeout 60 -- 'make test'</code></pre>
+              </div>
+
+              <h3 class="cli-h3">The key difference: completion signals</h3>
+              <p>Typing into an interactive shell doesn't naturally produce an exit status the way an exec channel does. AShell relies on shell hooks to detect completion:</p>
+              <div class="table-wrap">
+                <table class="docs-table">
+                  <thead><tr><th>Signal</th><th>Terminal type</th><th>Exit code trustworthy?</th><th>CLI behavior</th></tr></thead>
+                  <tbody>
+                    <tr><td><code>hooked</code></td><td>Hooked bash / zsh (incl. bash-as-sh) SSH terminals</td><td>Yes</td><td>Returns <code>exit_code</code> when present; 124 if timed out without one</td></tr>
+                    <tr><td><code>marker</code></td><td>dash / ash / ksh and other POSIX sh shells without prompt hooks</td><td>Yes</td><td>Appends an exit-reporting marker line after the command; returns <code>exit_code</code></td></tr>
+                    <tr><td><code>none</code></td><td>Local terminals, Telnet, serial, csh / fish / unknown shells</td><td>No (<code>exit_code</code> is always <code>null</code>)</td><td>Exits 0 unless timed out (then 124), with a stderr notice; judge success from output</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div class="callout callout--danger">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                <div class="callout__body">
+                  <strong class="callout__title">Rules you must never break with terminal-exec</strong>
+                  <ul>
+                    <li><strong>Never inject passwords, tokens, or interactive confirmations</strong>: they appear in plain text on screen, enter shell history, and can corrupt whatever the user was typing.</li>
+                    <li><strong>Never run full-screen or interactive programs</strong>: <code>vim</code>, <code>nano</code>, <code>top</code>, <code>htop</code>, <code>less</code>, <code>tail -f</code>, or prompts asking y/n will hijack the user's terminal.</li>
+                    <li><strong>Don't pass terminal sids to <code>disconnect</code></strong>: <code>disconnect</code> only closes agent sessions. Leave terminals the user opened to the user.</li>
+                    <li><strong>Opt-in capability</strong>: Agent tokens need the terminal-reuse switch enabled and only see terminals on in-scope SSH hosts (out-of-scope or local terminals are invisible). Only global tokens can reuse local terminals.</li>
+                <li><strong>Output cap &amp; quiescence fallback</strong>: output is capped at <strong>200KB</strong> (<code>truncated: true</code> + stderr notice). If a hooked terminal never emits its completion event, AShell falls back to output quietness (<code>quiesced</code>) and warns on stderr that the command may still be running.</li>
+                  </ul>
+                </div>
+              </div>
+              <p><a class="cmd-ref-link" href="cli-reference.html#cmd-terminal-exec" data-doc-link="cli-reference.html#cmd-terminal-exec">Full reference for terminal-exec →</a> <a class="cmd-ref-link" href="cli-reference.html#cmd-terminal-sessions" data-doc-link="cli-reference.html#cmd-terminal-sessions">terminal-sessions →</a></p>
+            </div>
+          </section>
+
+          <!-- ======= 后台长任务（dev） ======= -->
+          <section class="cli-section" id="job-start" data-only-version="dev">
+<div class="lang-zh">
+<h2 class="cli-h2 cli-h2--mono">job-start <span class="badge badge--dev">下一版本 · 后台长任务</span></h2>
+              <p><code>exec</code> 和 <code>terminal-exec</code> 的等待上限是 <strong>120 秒</strong>。编译大型项目、全量备份、批量数据处理这类动辄几分钟到几十分钟的任务，不该靠反复调大超时硬等——用 <code>job-start</code> 让命令在远端脱离会话后台运行。</p>
+              <div class="callout callout--tip">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/></svg>
+                <div class="callout__body"><strong class="callout__title">核心心智模型：状态在远端文件里，不在 AShell 服务端内存里</strong><p><code>job-start</code> 用 <code>nohup</code> 包装启动命令，把标准输出/错误写入远端日志文件，结束时把退出码写入退出码文件，并记录 wrapper shell 的 pid（默认目录 <code>~/.ashell-jobs</code>）。AShell 重启甚至关闭都不影响远端任务；但也意味着<strong>没有任何后台索引替你记任务</strong>——请保存好返回的 <code>job_id</code>，并在每次查询时带上<strong>同一台主机与同一个 workdir</strong>。</p></div>
+              </div>
+              <div class="code-block" data-lang="bash" data-title="full lifecycle">
+                <pre><code># 1) 启动任务（把返回的 job_id 记下来）
+ashell-cli --json job-start prod-web --workdir ~/build-jobs -- './scripts/build-and-package.sh'
+# 输出里记录 "job_id"，下面统一用 JID 变量代指
+JID="这里换成真实 job_id"
+
+# 2) 轮询状态与日志尾部
+ashell-cli job-status prod-web "$JID" --workdir ~/build-jobs
+ashell-cli job-logs prod-web "$JID" --workdir ~/build-jobs --bytes 50000
+
+# 3) 查看这个 workdir 下所有任务
+ashell-cli jobs prod-web --workdir ~/build-jobs</code></pre>
+              </div>
+</div>
+
+<div class="lang-en" hidden>
+<h2 class="cli-h2 cli-h2--mono">job-start <span class="badge badge--dev">Next release · Background jobs</span></h2>
+              <p><code>exec</code> and <code>terminal-exec</code> cap waiting at <strong>120 seconds</strong>. For large builds, full backups, or batch jobs that take minutes to hours, don't stretch timeouts — use <code>job-start</code> to run detached on the remote host.</p>
+              <div class="callout callout--tip">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/></svg>
+                <div class="callout__body"><strong class="callout__title">Mental model: state lives in remote files, not AShell's memory</strong><p>job-start wraps the command with nohup, redirects stdout/stderr to a remote log, writes the exit code to an exit file on completion, and records the wrapper shell's pid (default workdir: <code>~/.ashell-jobs</code>). AShell restarts never interrupt it — but no background index tracks it for you. <strong>Save the returned job_id</strong> and always pass the <strong>same host and workdir</strong> on follow-up calls.</p></div>
+              </div>
+              <div class="code-block" data-lang="bash" data-title="full lifecycle">
+                <pre><code># 1) Start the job (save the returned job_id)
+ashell-cli --json job-start prod-web --workdir ~/build-jobs -- './scripts/build-and-package.sh'
+JID="paste-real-job_id-here"
+
+# 2) Poll status and tail logs
+ashell-cli job-status prod-web "$JID" --workdir ~/build-jobs
+ashell-cli job-logs prod-web "$JID" --workdir ~/build-jobs --bytes 50000
+
+# 3) List all jobs in this workdir
+ashell-cli jobs prod-web --workdir ~/build-jobs</code></pre>
+              </div>
+</div>
+
+<div class="sub-block" id="sub-job-start">
+  <div class="lang-zh">
+<h3 class="cli-h3 cli-h3--mono">job-start</h3>
+                <p>必填位置参数为 <code>&lt;HOST&gt;</code> 和 <code>--</code> 后的命令。可选 <code>--workdir &lt;DIR&gt;</code>（绝对路径或 <code>~/...</code>，缺省 <code>~/.ashell-jobs</code>）与 <code>--allow-dangerous</code>。<strong>没有 <code>--close</code>，也没有 <code>--timeout</code></strong>（任务本来就在后台跑）。危险命令护栏照常检查，<code>nohup</code>、<code>setsid</code> 或 <code>sh -c '...'</code> 包装都绕不过。</p>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-job-start" data-doc-link="cli-reference.html#cmd-job-start">job-start 参数参考 →</a></p>
+  </div>
+  <div class="lang-en" hidden>
+<h3 class="cli-h3 cli-h3--mono">job-start</h3>
+                <p>Takes <code>&lt;HOST&gt;</code> and the command after <code>--</code>. Options: <code>--workdir &lt;DIR&gt;</code> (absolute or <code>~/...</code>, default <code>~/.ashell-jobs</code>) and <code>--allow-dangerous</code>. <strong>No <code>--close</code> and no <code>--timeout</code></strong> (the job runs detached). Dangerous-command guardrails still apply, and wrapping in <code>nohup</code>, <code>setsid</code>, or <code>sh -c '...'</code> does not bypass them.</p>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-job-start" data-doc-link="cli-reference.html#cmd-job-start">job-start reference →</a></p>
+  </div>
+</div>
+
+<div class="sub-block" id="sub-jobs">
+  <div class="lang-zh">
+<h3 class="cli-h3 cli-h3--mono">jobs</h3>
+                <p>列出某台主机指定 workdir 下的任务（语法是 <code>ashell-cli jobs &lt;HOST&gt;</code>，<strong>不要给 <code>jobs</code> 传 job-id</strong>）。文本输出第二列是 <code>finished</code>（已有退出码文件）或 <code>running?</code>。看到 <code>running?</code> 别直接当成“活着”——pid 可能已死但没来得及写退出码，确认存活请用 <code>job-status</code>。</p>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-jobs" data-doc-link="cli-reference.html#cmd-jobs">jobs 参数参考 →</a></p>
+  </div>
+  <div class="lang-en" hidden>
+<h3 class="cli-h3 cli-h3--mono">jobs</h3>
+                <p>Lists jobs in a workdir on one host (syntax: <code>ashell-cli jobs &lt;HOST&gt;</code> — <strong>do not pass a job-id to <code>jobs</code></strong>). Text output's second column is <code>finished</code> (exit file present) or <code>running?</code>. Treat <code>running?</code> as "no exit file yet", not "definitely alive" — confirm with <code>job-status</code>.</p>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-jobs" data-doc-link="cli-reference.html#cmd-jobs">jobs reference →</a></p>
+  </div>
+</div>
+
+<div class="sub-block" id="sub-job-status">
+  <div class="lang-zh">
+<h3 class="cli-h3 cli-h3--mono">job-status</h3>
+                <p>返回三种状态之一：<code>running</code>（pid 存活）、<code>done</code>（有退出码文件，文本打印 <code>done (exit N)</code>）或 <code>gone</code>（pid 不存在且没有退出码文件，常见于被 <code>SIGKILL</code> 或主机重启）。</p>
+                <div class="callout callout--warn">
+                  <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                  <div class="callout__body"><strong class="callout__title">job-status 的进程退出码 ≠ 远端任务退出码</strong><p>只要查询动作本身成功，<code>ashell-cli job-status</code> 的进程退出码就是 <code>0</code>——哪怕远端任务是以退出码 1 失败的！判断任务成败请读文本里的 <code>exit N</code> 或 JSON 里的 <code>exit_code</code> 字段。</p></div>
+                </div>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-job-status" data-doc-link="cli-reference.html#cmd-job-status">job-status 参数参考 →</a></p>
+  </div>
+  <div class="lang-en" hidden>
+<h3 class="cli-h3 cli-h3--mono">job-status</h3>
+                <p>Reports <code>running</code> (pid alive), <code>done</code> (exit file exists, printed as <code>done (exit N)</code>), or <code>gone</code> (no pid and no exit file, typical after SIGKILL or host reboot).</p>
+                <div class="callout callout--warn">
+                  <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                  <div class="callout__body"><strong class="callout__title">job-status's own exit code ≠ the job's exit code</strong><p>Whenever the status lookup succeeds, <code>ashell-cli job-status</code> itself exits <code>0</code> — even if the remote job failed with exit code 1! Read success/failure from <code>exit N</code> in text output or <code>exit_code</code> in JSON.</p></div>
+                </div>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-job-status" data-doc-link="cli-reference.html#cmd-job-status">job-status reference →</a></p>
+  </div>
+</div>
+
+<div class="sub-block" id="sub-job-logs">
+  <div class="lang-zh">
+<h3 class="cli-h3 cli-h3--mono">job-logs</h3>
+                <p>用 <code>--bytes &lt;N&gt;</code> 指定读取末尾多少字节（默认 <code>200000</code>，范围 1–1,000,000）。它每次都从末尾重新取 N 字节、<strong>没有增量游标</strong>；高频轮询大日志时相邻两次结果会重叠，需要自己按内容去重，而不是拼接后直接当成完整新日志。</p>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-job-logs" data-doc-link="cli-reference.html#cmd-job-logs">job-logs 参数参考 →</a></p>
+  </div>
+  <div class="lang-en" hidden>
+<h3 class="cli-h3 cli-h3--mono">job-logs</h3>
+                <p>Reads the last N bytes via <code>--bytes &lt;N&gt;</code> (default <code>200000</code>, range 1–1,000,000). Each call re-reads from the end of the file — <strong>there is no incremental offset</strong>. Adjacent polls on a fast-growing log will overlap; deduplicate by content rather than concatenating blindly.</p>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-job-logs" data-doc-link="cli-reference.html#cmd-job-logs">job-logs reference →</a></p>
+  </div>
+</div>
+
+<div class="sub-block" id="sub-job-kill">
+  <div class="lang-zh">
+<h3 class="cli-h3 cli-h3--mono">job-kill</h3>
+                <p>向启动时记录的 wrapper shell pid 发送 <code>SIGKILL</code>。因为发的是 KILL，shell 不会执行 EXIT trap，退出码文件不会生成，状态变成 <code>gone</code>；而<strong>脚本 fork 出来的子进程大概率不会跟着死</strong>（例如脚本里 <code>python train.py</code> 的 python 进程）。另外对已结束任务调用它也可能打印 terminated。</p>
+                <p>正确收尾姿势：<code>job-kill</code> 后先用 <code>job-status</code> 看状态，再用 <code>exec ... -- 'ps -ef | grep ...'</code> 确认业务进程确实停掉。远端 workdir 里的日志/pid/退出码文件<strong>不会自动清理</strong>，如需清理请征得用户同意后显式删除。</p>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-job-kill" data-doc-link="cli-reference.html#cmd-job-kill">job-kill 参数参考 →</a></p>
+  </div>
+  <div class="lang-en" hidden>
+<h3 class="cli-h3 cli-h3--mono">job-kill</h3>
+                <p>Sends <code>SIGKILL</code> to the recorded wrapper shell pid. KILL bypasses EXIT traps (no exit-code file; state becomes <code>gone</code>), and <strong>child processes spawned by the script often survive</strong>. Calling it on an already-finished job can also report success.</p>
+                <p>Always follow up with <code>job-status</code> and a read-only <code>exec ... -- 'ps -ef | grep ...'</code> to verify real processes are gone. Remote workdir files are <strong>never cleaned up automatically</strong>; remove them explicitly only with user approval.</p>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-job-kill" data-doc-link="cli-reference.html#cmd-job-kill">job-kill reference →</a></p>
+  </div>
+</div>
+</section>
+
+          <!-- ======= SFTP 传输（dev） ======= -->
+          <section class="cli-section" id="sftp-put" data-only-version="dev">
+<div class="lang-zh">
+<h2 class="cli-h2 cli-h2--mono">SFTP 文件传输 <span class="badge badge--dev">下一版本 · sftp-*</span></h2>
+              <p>文件传输对应三个子命令：<code>sftp-ls</code>（列目录）、<code>sftp-put</code>（上传）、<code>sftp-get</code>（下载）。它们复用与 <code>exec</code> 相同的按主机 SSH 会话，多次传文件不用反复握手。</p>
+              <div class="callout callout--warn">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <div class="callout__body">
+                  <strong class="callout__title">权限上有个容易忽略的“双重门槛”</strong>
+                  <p>Agent 令牌需要 <code>sftp</code> 能力位（「允许文件传输」），同时 CLI/MCP 的 SFTP 实现会先通过建会话接口拿 <code>sid</code>，而建会话要求 <code>exec</code> 能力位——所以<strong>只开 <code>sftp</code>、不开 <code>exec</code> 的令牌会在调用时报 403</strong>。给文件传输 Agent 授权时请同时勾选两者（全局令牌不受能力位限制）。目标主机须在令牌范围内且 SSH 主机密钥已信任。</p>
+                </div>
+              </div>
+
+              <h3 class="cli-h3">分清“哪台机器”：CLI 所在机器 vs AShell 所在机器</h3>
+              <p>当 Agent 在 A 电脑上运行、AShell 服务跑在 B 电脑上、目标 SSH 主机是 C 时，文件起点和终点是哪台机器取决于有没有加 <code>--from-local</code> / <code>--to-local</code>：</p>
+              <div class="table-wrap">
+                <table class="docs-table">
+                  <thead><tr><th>命令形态</th><th>读哪台机器？</th><th>写到哪台机器？</th><th>典型场景</th></tr></thead>
+                  <tbody>
+                    <tr><td><code>sftp-put &lt;h&gt; ./a.conf /etc/a.conf</code></td><td><strong>CLI 所在机器</strong>（multipart 流式上传）</td><td>远端主机（绝对路径）</td><td>本地改好配置，推到服务器</td></tr>
+                    <tr><td><code>sftp-put &lt;h&gt; /srv/bak.tgz /tmp/bak.tgz --from-local</code></td><td><strong>AShell 服务端机器</strong>（服务端读本地文件）</td><td>远端主机（绝对路径）</td><td>备份已在 AShell 服务器磁盘上</td></tr>
+                    <tr><td><code>sftp-get &lt;h&gt; /var/log/app.log [--out ./x.log]</code></td><td>远端主机（绝对路径）</td><td><strong>CLI 所在机器</strong>（默认当前目录/文件名）</td><td>把服务器日志拉回本地分析</td></tr>
+                    <tr><td><code>sftp-get &lt;h&gt; /var/log/app.log --to-local /tmp</code></td><td>远端主机（绝对路径）</td><td><strong>AShell 服务端机器</strong>的指定目录</td><td>落盘给 AShell 宿主机上的其他程序用</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="callout callout--danger">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                <div class="callout__body"><strong class="callout__title">安全边界提示</strong><p><code>--from-local</code> / <code>--to-local</code> 读写的是<strong>运行 AShell 那台机器</strong>上进程用户可访问的文件（不限于某几个白名单目录）。把 <code>sftp</code> 能力位授给一个不可信 Agent，等于让它能读取/写入 AShell 宿主机磁盘文件。<code>--from-local</code> 的本地源参数也必须写绝对路径。</p></div>
+              </div>
+</div>
+
+<div class="lang-en" hidden>
+<h2 class="cli-h2 cli-h2--mono">SFTP transfer <span class="badge badge--dev">Next release · sftp-*</span></h2>
+              <p>Three subcommands handle files: <code>sftp-ls</code> (list), <code>sftp-put</code> (upload), and <code>sftp-get</code> (download). They reuse the same per-host SSH sessions as <code>exec</code>, avoiding a new handshake per file.</p>
+              <div class="callout callout--warn">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <div class="callout__body">
+                  <strong class="callout__title">Two permission gates: you need both sftp and exec</strong>
+                  <p>Agent tokens need the <code>sftp</code> capability, and both CLI and MCP SFTP flows also open a session through the session API, which requires <code>exec</code>. A token with <code>sftp</code> but without <code>exec</code> fails with HTTP 403. Grant <strong>both</strong> to file-transfer agents (global tokens are exempt from capability bits). The host must be in scope with a trusted host key.</p>
+                </div>
+              </div>
+
+              <h3 class="cli-h3">Which machine? CLI machine vs AShell server machine</h3>
+              <p>Suppose the agent runs on machine A, AShell runs on machine B, and the SSH target is machine C. Start and destination machines depend on <code>--from-local</code> / <code>--to-local</code>:</p>
+              <div class="table-wrap">
+                <table class="docs-table">
+                  <thead><tr><th>Invocation</th><th>Reads from</th><th>Writes to</th><th>Typical use case</th></tr></thead>
+                  <tbody>
+                    <tr><td><code>sftp-put &lt;h&gt; ./a.conf /etc/a.conf</code></td><td><strong>CLI machine</strong> (streaming multipart)</td><td>Remote host (absolute path)</td><td>Push a locally edited config to a server</td></tr>
+                    <tr><td><code>sftp-put &lt;h&gt; /srv/bak.tgz /tmp/bak.tgz --from-local</code></td><td><strong>AShell server machine</strong></td><td>Remote host (absolute path)</td><td>Push a backup already on the AShell host's disk</td></tr>
+                    <tr><td><code>sftp-get &lt;h&gt; /var/log/app.log [--out ./x.log]</code></td><td>Remote host (absolute path)</td><td><strong>CLI machine</strong> (cwd/filename by default)</td><td>Pull server logs back to analyze locally</td></tr>
+                    <tr><td><code>sftp-get &lt;h&gt; /var/log/app.log --to-local /tmp</code></td><td>Remote host (absolute path)</td><td><strong>AShell server machine</strong> directory</td><td>Land files for other programs on the AShell host</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="callout callout--danger">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                <div class="callout__body"><strong class="callout__title">Security boundary</strong><p><code>--from-local</code> / <code>--to-local</code> access files on the machine running AShell under the service process's OS user, not restricted to a small whitelist of folders. Granting <code>sftp</code> to an untrusted agent exposes that machine's filesystem to it. With <code>--from-local</code>, <code>&lt;LOCAL&gt;</code> must also be an absolute path.</p></div>
+              </div>
+</div>
+
+<div class="sub-block" id="sub-sftp-ls">
+  <div class="lang-zh">
+<h3 class="cli-h3 cli-h3--mono">sftp-ls</h3>
+                <p><code>ashell-cli sftp-ls &lt;HOST&gt; [PATH]</code>：路径省略时列登录家目录；传入时须为远端绝对路径。支持 <code>--close</code> 用完即断。</p>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-sftp-ls" data-doc-link="cli-reference.html#cmd-sftp-ls">sftp-ls 参数参考 →</a></p>
+  </div>
+  <div class="lang-en" hidden>
+<h3 class="cli-h3 cli-h3--mono">sftp-ls</h3>
+                <p><code>ashell-cli sftp-ls &lt;HOST&gt; [PATH]</code>: lists the login home directory when PATH is omitted; provided paths must be absolute remote paths. Supports <code>--close</code>.</p>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-sftp-ls" data-doc-link="cli-reference.html#cmd-sftp-ls">sftp-ls reference →</a></p>
+  </div>
+</div>
+
+<div class="sub-block" id="sub-sftp-put">
+  <div class="lang-zh">
+<h3 class="cli-h3 cli-h3--mono">sftp-put</h3>
+                <p><code>ashell-cli sftp-put &lt;HOST&gt; &lt;LOCAL&gt; &lt;REMOTE&gt;</code>：远端目标已存在时默认拒绝（HTTP 409），确认允许覆盖后加 <code>--force</code>。支持 <code>--from-local</code>、<code>--close</code>。</p>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-sftp-put" data-doc-link="cli-reference.html#cmd-sftp-put">sftp-put 参数参考 →</a></p>
+  </div>
+  <div class="lang-en" hidden>
+<h3 class="cli-h3 cli-h3--mono">sftp-put</h3>
+                <p><code>ashell-cli sftp-put &lt;HOST&gt; &lt;LOCAL&gt; &lt;REMOTE&gt;</code>: refuses existing remote targets by default (HTTP 409); pass <code>--force</code> after confirming overwrite. Supports <code>--from-local</code> and <code>--close</code>.</p>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-sftp-put" data-doc-link="cli-reference.html#cmd-sftp-put">sftp-put reference →</a></p>
+  </div>
+</div>
+
+<div class="sub-block" id="sub-sftp-get">
+  <div class="lang-zh">
+<h3 class="cli-h3 cli-h3--mono">sftp-get</h3>
+                <p><code>ashell-cli sftp-get &lt;HOST&gt; &lt;REMOTE&gt; [--out FILE | --to-local DIR] [--force]</code>：<code>--out</code> 与 <code>--to-local</code> 互斥；不传二者则把远端文件名写到 CLI 当前目录。</p>
+                <ul>
+                  <li><strong>原子写入，不留半截文件</strong>：流式下载先写目标同目录、以 <code>.part-&lt;pid&gt;</code> 结尾的临时文件，全部写完 flush 后再 rename 成正式文件名；中途报错会尽力删掉临时文件。覆盖旧文件时，新文件写完整之前旧文件保持原样。</li>
+                  <li><strong>默认拒绝覆盖</strong>：本地目标已存在时，流式下载在本地检查并报错退出 1（不会启动无效覆盖）；<code>--to-local</code> 由服务端拒绝（409）。都只有 <code>--force</code> 才覆盖。</li>
+                  <li><strong>没有 180s 总超时</strong>：CLI 为文件传输单独建了 HTTP client（只设 30s 连接超时、禁用空闲连接复用），大文件在慢链路上可以传很久而不会被 exec 超时掐断。</li>
+                </ul>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-sftp-get" data-doc-link="cli-reference.html#cmd-sftp-get">sftp-get 参数参考 →</a></p>
+  </div>
+  <div class="lang-en" hidden>
+<h3 class="cli-h3 cli-h3--mono">sftp-get</h3>
+                <p><code>ashell-cli sftp-get &lt;HOST&gt; &lt;REMOTE&gt; [--out FILE | --to-local DIR] [--force]</code>: <code>--out</code> and <code>--to-local</code> conflict; omitting both writes the remote basename into the current working directory.</p>
+                <ul>
+                  <li><strong>Atomic writes, no partial target files</strong>: streaming downloads write to a sibling temp file ending in <code>.part-&lt;pid&gt;</code>, flush it, then rename it onto the target. Failures attempt cleanup; existing files stay intact until the replacement is complete.</li>
+                  <li><strong>No overwrite by default</strong>: local targets fail locally with exit 1 before transferring; <code>--to-local</code> targets are refused by the server (HTTP 409). Only <code>--force</code> overwrites.</li>
+                  <li><strong>No 180s total transfer timeout</strong>: transfers use a dedicated HTTP client (30s connect timeout, no idle pooling), so large transfers on slow links aren't cut off by exec timeouts.</li>
+                </ul>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-sftp-get" data-doc-link="cli-reference.html#cmd-sftp-get">sftp-get reference →</a></p>
+  </div>
+</div>
+</section>
+
+          <!-- ======= 主机库管理（dev） ======= -->
+          <section class="cli-section" id="add-host" data-only-version="dev">
+<div class="lang-zh">
+<h2 class="cli-h2 cli-h2--mono">主机库管理 <span class="badge badge--dev">下一版本 · host_write / host_delete</span></h2>
+              <p>这组命令让 Agent 在明确授权的前提下维护 AShell 的主机清单，适合“给我新上架的一批机器登记进主机库”之类的场景。默认对 Agent 令牌<strong>全部关闭</strong>，需在「设置 → Agent 集成」分别开启两个独立能力位：</p>
+              <ul>
+                <li><code>host_write</code>：允许 <code>add-host</code> 与 <code>update-host</code>（添加 / 修改）。</li>
+                <li><code>host_delete</code>：允许 <code>delete-host</code> 与 <code>restore-host</code>（删除 / 恢复，共用同一个开关）。</li>
+                <li>全局访问令牌不受能力位限制，但仍遵守目录存在性、跳板机引用、数据类型等校验。所有写操作记审计。</li>
+              </ul>
+              <div class="callout callout--info">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                <div class="callout__body"><strong class="callout__title">Agent 令牌的目录范围规则</strong><p>Agent 令牌只能在令牌授权的目录内添加/移动主机，新跳板机的 ID 也必须在范围内。<strong>根目录 <code>gid=0</code> 对 Agent 令牌恒不可写</strong>（只有全局令牌能往根目录写）。先用 <code>ashell-cli groups</code> 查可用 <code>gid</code>，不要拿根目录硬试。</p></div>
+              </div>
+</div>
+
+<div class="lang-en" hidden>
+<h2 class="cli-h2 cli-h2--mono">Host inventory <span class="badge badge--dev">Next release · host_write / host_delete</span></h2>
+              <p>Manage AShell's host inventory from an agent within explicit permissions. Both capabilities are <strong>off by default</strong> for Agent tokens and enabled separately in Settings → Agent Integration:</p>
+              <ul>
+                <li><code>host_write</code>: allows <code>add-host</code> and <code>update-host</code>.</li>
+                <li><code>host_delete</code>: allows both <code>delete-host</code> and <code>restore-host</code>.</li>
+                <li>Global access tokens bypass capability bits, but data/state rules (folder existence, jump-host references, SSH-only) still apply. Every write is audited.</li>
+              </ul>
+              <div class="callout callout--info">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                <div class="callout__body"><strong class="callout__title">Folder scope rules for Agent tokens</strong><p>Agent tokens may only create or move hosts into granted folders, and jump-host IDs must also be in scope. <strong>Root folder <code>gid=0</code> is never writable by an Agent token</strong> (global tokens only). Run <code>ashell-cli groups</code> to find valid folder IDs first.</p></div>
+              </div>
+</div>
+
+<div class="sub-block" id="sub-add-host">
+  <div class="lang-zh">
+<h3 class="cli-h3 cli-h3--mono">add-host</h3>
+                <p>只创建 <strong>SSH</strong> 主机。必填 <code>--name</code>、<code>--addr</code>、<code>--user</code>（别名 <code>--username</code>）；<code>--port</code> 默认 22，<code>--gid</code> 默认 0。可选 <code>--password</code> / <code>--password-stdin</code>（互斥）、<code>--private-key-path</code>、<code>--desc</code>、<code>--jump-host-id</code>。</p>
+                <div class="code-block" data-lang="bash" data-title="add-host safely">
+                  <pre><code># 推荐：密码从环境变量经管道进 stdin，不进命令行与 shell 历史
+printf '%s\n' "$SSH_PASSWORD" | ashell-cli add-host \
+  --name db-replica-1 --addr 10.0.1.20 --user ops --gid 5 --password-stdin
+
+# 私钥方式：路径是 AShell 服务端机器上的路径
+ashell-cli add-host --name bastion --addr bastion.example.com --user ec2-user --gid 5 \
+  --private-key-path /home/ashell/.ssh/bastion_ed25519</code></pre>
+                </div>
+                <ul>
+                  <li>密码在服务端加密落盘，响应不会回显——也不要在回复里把密码复述给用户。</li>
+                  <li><code>--password-stdin</code> 只剥末尾换行，<strong>保留首尾空格</strong>；读到 EOF 或空字符串时报 <code>--password-stdin received empty input</code> 并退出 1。</li>
+                  <li><code>--private-key-path</code> 是服务端机器上的文件路径，由服务端在连接时读取，不是把你本地的私钥内容上传过去。</li>
+                  <li>新建主机的主机密钥不会自动信任：紧接着第一次 <code>exec</code> 若报 409 <code>hostkey_verify</code>，让用户在 AShell（或 Web 界面）里连一次并确认指纹。</li>
+                </ul>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-add-host" data-doc-link="cli-reference.html#cmd-add-host">add-host 参数参考 →</a></p>
+  </div>
+  <div class="lang-en" hidden>
+<h3 class="cli-h3 cli-h3--mono">add-host</h3>
+                <p>Creates <strong>SSH</strong> hosts only. Required flags: <code>--name</code>, <code>--addr</code>, <code>--user</code> (alias <code>--username</code>). Defaults: <code>--port 22</code>, <code>--gid 0</code>. Optional: <code>--password</code> / <code>--password-stdin</code> (mutually exclusive), <code>--private-key-path</code>, <code>--desc</code>, <code>--jump-host-id</code>.</p>
+                <div class="code-block" data-lang="bash" data-title="add-host safely">
+                  <pre><code># Preferred: pipe password from an env var into stdin, never on argv
+printf '%s\n' "$SSH_PASSWORD" | ashell-cli add-host \
+  --name db-replica-1 --addr 10.0.1.20 --user ops --gid 5 --password-stdin
+
+# Key-based: path is on the machine running AShell
+ashell-cli add-host --name bastion --addr bastion.example.com --user ec2-user --gid 5 \
+  --private-key-path /home/ashell/.ssh/bastion_ed25519</code></pre>
+                </div>
+                <ul>
+                  <li>Passwords are encrypted at rest and never echoed by the API — don't echo them back to the user either.</li>
+                  <li><code>--password-stdin</code> strips only trailing CR/LF and <strong>preserves leading/trailing spaces</strong>; EOF or an empty string fails with <code>--password-stdin received empty input</code> (exit 1).</li>
+                  <li><code>--private-key-path</code> points to a file on the AShell server machine, read by the server at connect time — it does not upload local key bytes.</li>
+                  <li>New host keys are not auto-trusted: if the first <code>exec</code> returns 409 <code>hostkey_verify</code>, have the user connect once in the AShell (or Web) UI to confirm the fingerprint.</li>
+                </ul>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-add-host" data-doc-link="cli-reference.html#cmd-add-host">add-host reference →</a></p>
+  </div>
+</div>
+
+<div class="sub-block" id="sub-update-host">
+  <div class="lang-zh">
+<h3 class="cli-h3 cli-h3--mono">update-host</h3>
+                <p><code>ashell-cli update-host &lt;HOST&gt; [选项]</code>：<strong>只改你传了的字段，其余字段原样保留</strong>。CLI 内部通过“只组装非空字段的 JSON”实现这一点（服务端部分字段缺省即清空，所以 CLI 特意不发送未传字段）。</p>
+                <ul>
+                  <li>只能修改 SSH 主机；至少传一个修改项，否则本地报错 <code>update-host needs at least one field to change</code>（退出码 1）。</li>
+                  <li>清空操作必须显式用清除开关：清除密码 <code>--clear-password</code>，清除跳板机 <code>--no-jump-host</code>，清空备注可传 <code>--desc ''</code>。</li>
+                  <li>互斥关系：密码三选一（<code>--password</code> / <code>--password-stdin</code> / <code>--clear-password</code>）；跳板机二选一（<code>--jump-host-id</code> / <code>--no-jump-host</code>）。</li>
+                </ul>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-update-host" data-doc-link="cli-reference.html#cmd-update-host">update-host 参数参考 →</a></p>
+  </div>
+  <div class="lang-en" hidden>
+<h3 class="cli-h3 cli-h3--mono">update-host</h3>
+                <p><code>ashell-cli update-host &lt;HOST&gt; [OPTIONS]</code>: <strong>changes only the fields you pass</strong> and leaves everything else untouched (the CLI omits unset keys from the JSON body because some server fields clear on omission).</p>
+                <ul>
+                  <li>SSH hosts only. At least one field is required, otherwise CLI exits 1 with <code>update-host needs at least one field to change</code>.</li>
+                  <li>Explicit clear flags: <code>--clear-password</code> removes password, <code>--no-jump-host</code> removes jump host, and <code>--desc ''</code> clears the note.</li>
+                  <li>Mutual exclusions: pick one of <code>--password</code> / <code>--password-stdin</code> / <code>--clear-password</code>; pick one of <code>--jump-host-id</code> / <code>--no-jump-host</code>.</li>
+                </ul>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-update-host" data-doc-link="cli-reference.html#cmd-update-host">update-host reference →</a></p>
+  </div>
+</div>
+
+<div class="sub-block" id="sub-delete-host">
+  <div class="lang-zh">
+<h3 class="cli-h3 cli-h3--mono">delete-host</h3>
+                <p><strong>软删除</strong>而非物理抹除：凭证保留、可恢复。不加 <code>--yes</code> 时不调用删除接口，而是把目标主机回显出来（即使加了 <code>--json</code> 也会把目标 JSON 输出到 stdout），同时以退出码 <code>2</code> 结束——脚本可安全利用这一点做二次确认。</p>
+                <div class="callout callout--warn">
+                  <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                  <div class="callout__body"><strong class="callout__title">删除前把 id 记下来</strong><p>软删后的主机不再出现在 <code>hosts</code> 或 <code>list_hosts</code> 中，而恢复接口又只收数值 id。删除前先 <code>ashell-cli --json delete-host &lt;target&gt;</code> 拿到完整目标 JSON（含 <code>id</code>）给用户核对，确认后再加 <code>--yes</code>。若它正被别的主机当作跳板机引用，服务端会拒绝（HTTP 400）。</p></div>
+                </div>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-delete-host" data-doc-link="cli-reference.html#cmd-delete-host">delete-host 参数参考 →</a></p>
+  </div>
+  <div class="lang-en" hidden>
+<h3 class="cli-h3 cli-h3--mono">delete-host</h3>
+                <p>Performs a <strong>soft delete</strong> (credentials kept, restorable). Without <code>--yes</code> it never calls the delete endpoint: it echoes the target host (even as JSON on stdout when <code>--json</code> is passed) and exits with code <code>2</code> — ideal as a safe dry run in scripts.</p>
+                <div class="callout callout--warn">
+                  <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                  <div class="callout__body"><strong class="callout__title">Write down the id before deleting</strong><p>Soft-deleted hosts disappear from <code>hosts</code> / <code>list_hosts</code>, while restore only accepts a numeric id. Run <code>ashell-cli --json delete-host &lt;target&gt;</code> first to capture the target JSON (including <code>id</code>) and confirm with the user before adding <code>--yes</code>. Deletion is refused (HTTP 400) while another host references this one as its jump host.</p></div>
+                </div>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-delete-host" data-doc-link="cli-reference.html#cmd-delete-host">delete-host reference →</a></p>
+  </div>
+</div>
+
+<div class="sub-block" id="sub-restore-host">
+  <div class="lang-zh">
+<h3 class="cli-h3 cli-h3--mono">restore-host</h3>
+                <p>语法 <code>ashell-cli restore-host &lt;ID&gt;</code>，参数在 clap 层就是 <code>i64</code>——传主机名会直接报参数解析失败（退出码 2），不会先帮你按名称查。</p>
+                <p>两种常见 409 恢复失败：① 该主机所属的目录已被删除——<code>restore-host</code> 本身没有 <code>--gid</code> 参数，不能顺便改目录，需先恢复目录存在（或由用户在桌面 / Web 界面处理）；② 它的跳板机仍处于软删状态——先 <code>restore-host</code> 恢复跳板机，再恢复这台主机。</p>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-restore-host" data-doc-link="cli-reference.html#cmd-restore-host">restore-host 参数参考 →</a></p>
+  </div>
+  <div class="lang-en" hidden>
+<h3 class="cli-h3 cli-h3--mono">restore-host</h3>
+                <p>Syntax: <code>ashell-cli restore-host &lt;ID&gt;</code>. The argument is parsed as <code>i64</code> by clap — passing a host name fails argument parsing (exit 2) without name lookup.</p>
+                <p>Two common HTTP 409 causes: ① its folder was deleted (restore-host has no --gid flag, so restore the folder first or ask the user to move/restore it in the UI); ② its jump host is still soft-deleted (restore the jump host first, then this host).</p>
+                <p><a class="cmd-ref-link" href="cli-reference.html#cmd-restore-host" data-doc-link="cli-reference.html#cmd-restore-host">restore-host reference →</a></p>
+  </div>
+</div>
+</section>
+
+          <!-- ======= hosts 与发现类命令 ======= -->
+          <section class="cli-section" id="hosts">
+            <div class="lang-zh">
+              <h2 class="cli-h2">主机、目录与会话查询（<code>hosts</code> 等）</h2>
+              <p>在执行命令之前先探明“我是谁、能碰谁、现在有哪些连接”，能减少 80% 的 403/404 来回试错。这组查询命令都没有子命令专属选项，只有 <code>--json</code> 等全局参数可用。</p>
+              <div class="table-wrap">
+                <table class="docs-table">
+                  <thead><tr><th>命令</th><th>返回内容与适用场景</th><th>版本</th></tr></thead>
+                  <tbody>
+                    <tr><td><code>hosts</code></td><td>可见主机列表：ID、名称、地址、端口、协议、目录名，<code>--json</code> 含 <code>gid</code> / <code>desc</code> / <code>jump_host_id</code>。空列表时提示 <code>(no hosts in this token's scope)</code>。</td><td>全部版本</td></tr>
+                    <tr><td><code>groups</code></td><td>授权目录（文件夹）列表，返回 <code>id</code> / <code>parent_id</code> / <code>name</code> / <code>level</code>，专门用来找 <code>--gid</code>。</td><td><span class="badge badge--dev">下一版本</span></td></tr>
+                    <tr><td><code>whoami</code></td><td>当前凭据详情：名称、前缀、能力位、授权目录与主机、危险命令/终端开关、过期时间。<code>--json</code> 返回完整结构（全局令牌文本模式只打一行汇总，想看细节请加 <code>--json</code>）。</td><td><span class="badge badge--dev">下一版本</span></td></tr>
+                    <tr><td><code>sessions</code></td><td>本令牌名下的 agent 会话（<code>sid</code>、<code>host_name</code>、<code>idle_secs</code>）。不含用户在 UI 里打开的终端。</td><td>全部版本</td></tr>
+                    <tr><td><code>disconnect &lt;SID&gt;</code></td><td>断开本令牌的 agent 会话。默认打印 <code>disconnected &lt;sid&gt;</code>，<code>--json</code> 打印 <code>{"disconnected":"..."}</code>。</td><td>全部版本</td></tr>
+                    <tr><td><code>terminal-sessions</code></td><td>用户已打开且本令牌可复用的终端会话（<code>sid</code>、<code>kind</code>、<code>host_name</code>、<code>completion</code>）。</td><td>全部版本（受权限开关约束）</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <h3 class="cli-h3">主机参数的解析规则（哪些命令吃 id / 名称？）</h3>
+              <ul>
+                <li><code>exec</code>、<code>update-host</code>、<code>delete-host</code>、<code>sftp-*</code>、<code>job-*</code>、MCP 的 <code>host</code> 参数：接受<strong>数值 ID 或精确名称</strong>。注意<strong>纯数字字符串会被优先当成 ID</strong>；名称精确匹配到多条时直接报错拒绝乱选。</li>
+                <li><code>restore-host</code> / MCP <code>restore_host.id</code>：只接受<strong>数值 ID</strong>。</li>
+                <li><code>terminal-exec</code> / <code>disconnect</code>：参数是 <strong>sid 字符串</strong>。两者的 sid 命名空间不同，混用会报 404（找不到会话）。</li>
+              </ul>
+              <p><a class="cmd-ref-link" href="cli-reference.html#cmd-hosts" data-doc-link="cli-reference.html#cmd-hosts">hosts →</a> <a class="cmd-ref-link" href="cli-reference.html#cmd-sessions" data-doc-link="cli-reference.html#cmd-sessions">sessions →</a> <a class="cmd-ref-link" href="cli-reference.html#cmd-disconnect" data-doc-link="cli-reference.html#cmd-disconnect">disconnect →</a> <a class="cmd-ref-link" href="cli-reference.html#cmd-whoami" data-doc-link="cli-reference.html#cmd-whoami" data-only-version="dev">whoami →</a></p>
+            </div>
+
+            <div class="lang-en" hidden>
+              <h2 class="cli-h2">Discovery &amp; session lookup (<code>hosts</code> &amp; friends)</h2>
+              <p>Checking "who am I, which hosts can I touch, and which sessions exist" before running commands eliminates most 403/404 round-trips. These query commands have no subcommand-specific options — only globals like <code>--json</code>.</p>
+              <div class="table-wrap">
+                <table class="docs-table">
+                  <thead><tr><th>Command</th><th>What it returns &amp; when to use it</th><th>Availability</th></tr></thead>
+                  <tbody>
+                    <tr><td><code>hosts</code></td><td>Visible hosts: ID, name, address, port, protocol, folder name; <code>--json</code> includes <code>gid</code> / <code>desc</code> / <code>jump_host_id</code>. Empty result prints <code>(no hosts in this token's scope)</code>.</td><td>All versions</td></tr>
+                    <tr><td><code>groups</code></td><td>Granted folders with <code>id</code> / <code>parent_id</code> / <code>name</code> / <code>level</code> — use this to find <code>--gid</code>.</td><td><span class="badge badge--dev">Next release</span></td></tr>
+                    <tr><td><code>whoami</code></td><td>Current credential details: name, prefix, capabilities, folders, hosts, danger/terminal switches, expiry. Use <code>--json</code> for full structure (text mode prints a single summary line for global tokens).</td><td><span class="badge badge--dev">Next release</span></td></tr>
+                    <tr><td><code>sessions</code></td><td>Agent sessions owned by this token (<code>sid</code>, <code>host_name</code>, <code>idle_secs</code>). Excludes user UI terminals.</td><td>All versions</td></tr>
+                    <tr><td><code>disconnect &lt;SID&gt;</code></td><td>Closes an agent session. Prints <code>disconnected &lt;sid&gt;</code>, or <code>{"disconnected":"..."}</code> with <code>--json</code>.</td><td>All versions</td></tr>
+                    <tr><td><code>terminal-sessions</code></td><td>User terminals open in AShell that this token may reuse (<code>sid</code>, <code>kind</code>, <code>host_name</code>, <code>completion</code>).</td><td>All versions (permission-gated)</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <h3 class="cli-h3">How target arguments are resolved</h3>
+              <ul>
+                <li><code>exec</code>, <code>update-host</code>, <code>delete-host</code>, <code>sftp-*</code>, <code>job-*</code>, and MCP <code>host</code>: accept a <strong>numeric ID or exact name</strong>. <strong>Purely numeric strings are matched as IDs</strong>; multiple exact-name matches fail instead of picking arbitrarily.</li>
+                <li><code>restore-host</code> / MCP <code>restore_host.id</code>: accepts a <strong>numeric ID only</strong>.</li>
+                <li><code>terminal-exec</code> / <code>disconnect</code>: take a <strong>sid string</strong>. Agent session sids and terminal sids belong to different namespaces — mixing them yields HTTP 404.</li>
+              </ul>
+              <p><a class="cmd-ref-link" href="cli-reference.html#cmd-hosts" data-doc-link="cli-reference.html#cmd-hosts">hosts →</a> <a class="cmd-ref-link" href="cli-reference.html#cmd-sessions" data-doc-link="cli-reference.html#cmd-sessions">sessions →</a> <a class="cmd-ref-link" href="cli-reference.html#cmd-disconnect" data-doc-link="cli-reference.html#cmd-disconnect">disconnect →</a> <a class="cmd-ref-link" href="cli-reference.html#cmd-whoami" data-doc-link="cli-reference.html#cmd-whoami" data-only-version="dev">whoami →</a></p>
+            </div>
+          </section>
+
+          <!-- ======= audit ======= -->
+          <section class="cli-section" id="audit">
+            <div class="lang-zh">
+              <h2 class="cli-h2 cli-h2--mono">audit</h2>
+              <p><code>audit</code> 读取的是<strong>主人视角</strong>的全局审计数据，因此<strong>只允许全局访问令牌</strong>调用。Agent 令牌即使合法也会被拒（CLI 在收到 unauthorized 时还会额外打印提示，告诉你改用 <code>--global-token</code>）。</p>
+              <div class="code-block" data-lang="bash" data-title="audit examples">
+                <pre><code># 最近 50 条（默认）
+ashell-cli --global-token "$ASHELL_GLOBAL_TOKEN" audit
+
+# 只看某台主机 / 某个 Agent 令牌，调整条数（1-1000）
+ashell-cli --global-token "$GT" audit --host-id 12 --limit 200
+ashell-cli --global-token "$GT" audit --token-id 7
+
+# 持续跟随（类似 tail -f，每 2 秒轮询一次，Ctrl-C 退出）
+ashell-cli --global-token "$GT" audit --host-id 12 -f</code></pre>
+              </div>
+              <ul>
+                <li><strong>存储与保留</strong>：服务端审计表最多保留 <strong>10,000 条</strong>，同时把记录追加到数据目录的 <code>agent-audit.jsonl</code>（默认 <code>~/.ashell/agent-audit.jsonl</code>），方便用 <code>tail -f</code>、Fluent Bit、Vector 等外部工具持续采集。</li>
+                <li><strong>比 CLI 更适合人看的入口</strong>：AShell 界面「Agent 集成 → 操作审计」支持按条件筛选和导出 CSV；CLI <code>audit</code> 更适合脚本拉取和快速跟随。</li>
+                <li><strong>令牌过滤值的含义</strong>：<code>--token-id</code> 要传的是令牌记录的数值数据库 ID（<code>agent_tokens.id</code>），不是 <code>ash_...</code> 字符串本身。</li>
+              </ul>
+              <div class="callout callout--warn">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <div class="callout__body"><strong class="callout__title">--json 与 -f 同用不会进入持续跟随循环</strong><p>源码里 <code>opts.json</code> 分支在打印当前这一批数据后直接 <code>return Ok(0)</code>。所以 <code>audit --json -f</code> 只输出当前查询结果然后立即退出（退出码 0），不会像文本模式那样每 2 秒轮询。需要机器可读流式采集时，请直接消费 <code>agent-audit.jsonl</code> 文件，或在你的程序里自行循环调用不带 <code>-f</code> 的 <code>--json audit</code> 并按记录时间去重。</p></div>
+              </div>
+              <p><a class="cmd-ref-link" href="cli-reference.html#cmd-audit" data-doc-link="cli-reference.html#cmd-audit">查看 audit 完整参数参考 →</a></p>
+            </div>
+
+            <div class="lang-en" hidden>
+              <h2 class="cli-h2 cli-h2--mono">audit</h2>
+              <p><code>audit</code> reads <strong>owner-level</strong> audit data, so it requires a <strong>global access token</strong>. Agent tokens are refused (and CLI adds an explicit hint to switch to <code>--global-token</code> when the server reports unauthorized).</p>
+              <div class="code-block" data-lang="bash" data-title="audit examples">
+                <pre><code># Latest 50 entries (default)
+ashell-cli --global-token "$ASHELL_GLOBAL_TOKEN" audit
+
+# Filter by host or token; adjust page size (1-1000)
+ashell-cli --global-token "$GT" audit --host-id 12 --limit 200
+ashell-cli --global-token "$GT" audit --token-id 7
+
+# Follow (tail -f style, polls every 2 seconds, stop with Ctrl-C)
+ashell-cli --global-token "$GT" audit --host-id 12 -f</code></pre>
+              </div>
+              <ul>
+                <li><strong>Retention &amp; mirroring</strong>: the audit table keeps up to <strong>10,000 rows</strong> and also appends entries to <code>agent-audit.jsonl</code> in the data directory (default <code>~/.ashell/agent-audit.jsonl</code>) — ready for <code>tail -f</code> or log shippers.</li>
+                <li><strong>Human-friendly alternative</strong>: the AShell UI's Agent Integration → Audit view supports filtering and CSV export. Use CLI <code>audit</code> for scripts and quick terminal follow.</li>
+                <li><strong>What --token-id expects</strong>: the numeric database ID of the token (<code>agent_tokens.id</code>), not the <code>ash_...</code> secret string.</li>
+              </ul>
+              <div class="callout callout--warn">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <div class="callout__body"><strong class="callout__title">--json with -f does not enter the follow loop</strong><p>In source, the <code>opts.json</code> branch prints the current batch and immediately <code>return Ok(0)</code>. So <code>audit --json -f</code> emits one batch and exits 0 instead of polling every 2 seconds. For machine-readable streaming, tail <code>agent-audit.jsonl</code> or run your own polling loop around <code>--json audit</code> (without <code>-f</code>) and deduplicate by timestamp.</p></div>
+              </div>
+              <p><a class="cmd-ref-link" href="cli-reference.html#cmd-audit" data-doc-link="cli-reference.html#cmd-audit">Full reference for audit →</a></p>
+            </div>
+          </section>
+
+          <!-- ======= completions ======= -->
+          <section class="cli-section" id="completions">
+            <div class="lang-zh">
+              <h2 class="cli-h2 cli-h2--mono">completions</h2>
+              <p><code>ashell-cli completions &lt;shell&gt;</code> 生成指定 shell 的补全脚本。<code>&lt;shell&gt;</code> 是位置参数，可选值固定五种：<code>bash</code>、<code>zsh</code>、<code>fish</code>、<code>powershell</code>、<code>elvish</code>。</p>
+              <p><strong>纯本地行为</strong>：它在 <code>main()</code> 里、令牌解析和异步运行时创建之前就处理完退出——因此不需要设置任何令牌，也不需要 AShell 服务正在运行，离线环境同样能生成。</p>
+              <div class="code-block" data-lang="bash" data-title="bash · zsh · fish">
+                <pre><code># bash：写入 bash-completion 用户目录
+mkdir -p ~/.local/share/bash-completion/completions
+ashell-cli completions bash &gt; ~/.local/share/bash-completion/completions/ashell-cli
+
+# zsh：写入 ~/.zfunc/_ashell-cli
+# 确保 ~/.zshrc 里有：fpath=(~/.zfunc $fpath) 以及 autoload -Uz compinit &amp;&amp; compinit
+mkdir -p ~/.zfunc
+ashell-cli completions zsh &gt; ~/.zfunc/_ashell-cli
+
+# fish
+mkdir -p ~/.config/fish/completions
+ashell-cli completions fish &gt; ~/.config/fish/completions/ashell-cli.fish</code></pre>
+              </div>
+              <div class="code-block" data-lang="text" data-title="PowerShell / elvish" data-title-zh="PowerShell / elvish">
+                <pre><code># Windows PowerShell：追加到当前用户 profile（README 推荐方式）
+ashell-cli completions powershell &gt;&gt; $PROFILE
+
+# PowerShell 仅在当前会话临时启用（不落盘）：
+Invoke-Expression (ashell-cli completions powershell | Out-String)
+
+# bash / zsh 仅在当前会话临时启用：
+source &lt;(ashell-cli completions zsh)
+
+# elvish 输出完整脚本到标准输出，可按你的 elvish 配置方式加载：
+ashell-cli completions elvish</code></pre>
+              </div>
+              <ul>
+                <li><strong>升级后重新生成</strong>：补全脚本在生成时固化了当时的子命令与选项列表。升级 CLI 后重新执行一次上面的重定向命令，新的选项（例如新版本加的子命令）才会出现在 Tab 补全里。</li>
+                <li><strong>自定义选项与别名也会补全</strong>：脚本由 clap_complete 根据当前二进制的 <code>Cli</code> 定义生成，所以 <code>--username</code> 等别名也在其中。</li>
+              </ul>
+              <p><a class="cmd-ref-link" href="cli-reference.html#cmd-completions" data-doc-link="cli-reference.html#cmd-completions">查看 completions 完整参数参考 →</a></p>
+            </div>
+
+            <div class="lang-en" hidden>
+              <h2 class="cli-h2 cli-h2--mono">completions</h2>
+              <p><code>ashell-cli completions &lt;shell&gt;</code> emits a completion script for a given shell. <code>&lt;shell&gt;</code> is a positional argument with exactly five accepted values: <code>bash</code>, <code>zsh</code>, <code>fish</code>, <code>powershell</code>, and <code>elvish</code>.</p>
+              <p><strong>Purely local</strong>: handled at the very top of <code>main()</code>, before credential resolution or creating the async runtime. It needs no token and no running AShell service, and works offline.</p>
+              <div class="code-block" data-lang="bash" data-title="bash · zsh · fish">
+                <pre><code># bash: user bash-completion directory
+mkdir -p ~/.local/share/bash-completion/completions
+ashell-cli completions bash &gt; ~/.local/share/bash-completion/completions/ashell-cli
+
+# zsh: ~/.zfunc/_ashell-cli
+# Ensure ~/.zshrc has: fpath=(~/.zfunc $fpath) and autoload -Uz compinit &amp;&amp; compinit
+mkdir -p ~/.zfunc
+ashell-cli completions zsh &gt; ~/.zfunc/_ashell-cli
+
+# fish
+mkdir -p ~/.config/fish/completions
+ashell-cli completions fish &gt; ~/.config/fish/completions/ashell-cli.fish</code></pre>
+              </div>
+              <div class="code-block" data-lang="text" data-title="PowerShell / elvish">
+                <pre><code># Windows PowerShell: append to current-user profile (README's method)
+ashell-cli completions powershell &gt;&gt; $PROFILE
+
+# PowerShell: current session only (nothing written to disk)
+Invoke-Expression (ashell-cli completions powershell | Out-String)
+
+# bash / zsh: current session only
+source &lt;(ashell-cli completions zsh)
+
+# elvish: full script to stdout; load per your elvish config setup
+ashell-cli completions elvish</code></pre>
+              </div>
+              <ul>
+                <li><strong>Regenerate after upgrading</strong>: completion scripts bake in the command tree of the binary that produced them. Re-run the redirection commands after upgrading so new subcommands and flags appear on Tab.</li>
+                <li><strong>Aliases included</strong>: generated by clap_complete from the live <code>Cli</code> definition, so aliases like <code>--username</code> complete too.</li>
+              </ul>
+              <p><a class="cmd-ref-link" href="cli-reference.html#cmd-completions" data-doc-link="cli-reference.html#cmd-completions">Full reference for completions →</a></p>
+            </div>
+          </section>
+
+          <!-- ======= mcp ======= -->
+          <section class="cli-section" id="mcp">
+            <div class="lang-zh">
+              <h2 class="cli-h2 cli-h2--mono">mcp</h2>
+              <p><code>ashell-cli mcp</code> 让 AShell 直接变成 MCP 工具服务器：客户端通过标准输入输出（stdio）与 CLI 子进程通信，CLI 再把工具调用转成对 AShell 授权接口的 HTTP 请求。它不会监听额外网络端口。</p>
+
+              <h3 class="cli-h3">协议兼容性：先看你用的是哪个版本（至关重要）</h3>
+              <div class="table-wrap">
+                <table class="docs-table">
+                  <thead><tr><th>能力</th><th>v0.12.1 正式版（当前 Release）</th><th>开发版 dev（下一版本）</th></tr></thead>
+                  <tbody>
+                    <tr><td>MCP 工具数量</td><td><strong>7 个</strong></td><td><strong>21 个</strong>（含主机写、目录、权限自查、SFTP、后台任务）</td></tr>
+                    <tr><td>2026-07-28 无状态协议（<code>server/discover</code>、带 <code>_meta</code> 请求）</td><td>✅ 原生支持（也是唯一原生模式）</td><td>✅ 支持</td></tr>
+                    <tr><td>传统握手协议（<code>initialize</code> / <code>ping</code> / <code>notifications/initialized</code>，2024-11-05 ~ 2025-11-25）</td><td>❌ <strong>不支持</strong>，旧式握手请求会收到 <code>-32601</code></td><td>✅ <strong>内置兼容层</strong>，自动把无 <code>_meta</code> 请求映射到无状态内核</td></tr>
+                    <tr><td>Claude Code / Cursor 默认配置（不带 <code>protocolVersion</code>）</td><td>❌ <strong>连不上</strong>（它们默认走 initialize 握手）</td><td>✅ 直接可用</td></tr>
+                    <tr><td>ZCode（<code>protocolVersion</code> 可配 <code>legacy</code> / <code>auto</code> / <code>2026-07-28</code>）</td><td>需显式写 <code>"protocolVersion": "2026-07-28"</code></td><td>三种写法都可连通；锁无状态写 <code>2026-07-28</code></td></tr>
+                    <tr><td><code>tools/list</code> 按令牌能力位预过滤</td><td>❌ 固定返回全部 7 个（越权调用时才报 403）</td><td>✅ 按 <code>whoami</code> 能力位过滤（查询失败时回退全量）</td></tr>
+                    <tr><td>拼错参数名 / 多传未知参数</td><td>⚠️ 静默忽略，退回默认值</td><td>✅ 严格报错（<code>deny_unknown_fields</code>）</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div data-only-version="stable">
+                <h3 class="cli-h3">v0.12.1 稳定版：客户端配置示例</h3>
+                <p>在 v0.12.1 下，必须使用支持 2026-07-28 协议并能指定协议版本的客户端。<strong>ZCode 配置方法</strong>：编辑用户级配置 <code>~/.zcode/cli/config.json</code>，在其 MCP 服务器配置中加入 <code>ashell</code> 条目（下面是 <code>mcpServers</code> 包裹的完整片段）：</p>
+                <div class="code-block" data-lang="json" data-title="~/.zcode/cli/config.json (v0.12.1)">
+                  <pre><code>{
+  "mcpServers": {
+    "ashell": {
+      "command": "/替换为/ashell-cli/的绝对路径",
+      "args": ["mcp"],
+      "protocolVersion": "2026-07-28",
+      "env": {
+        "ASHELL_SERVER": "http://127.0.0.1:8090",
+        "ASHELL_TOKEN": "ash_..."
+      }
+    }
+  }
+}</code></pre>
+                </div>
+                <ul>
+                  <li><strong>必须用绝对路径</strong>：把 <code>command</code> 里的占位符换成 <code>~/.ashell/bin/ashell-cli</code> 展开后的完整路径（终端里运行 <code>command -v ashell-cli</code> 可查）。GUI 拉起的 MCP 客户端通常不会加载你的 <code>.zshrc</code>，写裸 <code>ashell-cli</code> 很容易报找不到命令。</li>
+                  <li>如果连接报 <code>-32601</code>（Method not found），九成是客户端还在发 <code>initialize</code> 握手——检查客户端是否真的在请求里携带了 <code>2026-07-28</code> 的协议标记。若你的主力客户端是默认 legacy 模式的 Claude Code / Cursor，建议改用 <code>dev</code> 构建（见下方开发版说明）。</li>
+                  <li>v0.12.1 的 <code>exec</code> 工具只认 <code>sid</code>，模型需要先调 <code>connect</code> 拿 sid 再 <code>exec</code>；如果模型一上来就传 <code>host</code> 给 <code>exec</code>，因为未知字段被忽略，它会收到缺少 <code>sid</code> 的参数错误。遇到这种反复试错的客户端，也建议升级到 dev 构建。</li>
+                </ul>
+              </div>
+
+              <div data-only-version="dev">
+                <h3 class="cli-h3">开发版 dev：客户端配置示例</h3>
+                <p>开发版内置了传统握手兼容层，<strong>Claude Code、Cursor 等默认客户端无需任何额外字段</strong>即可连接：</p>
+                <div class="code-block" data-lang="json" data-title="Claude Code / Cursor / 通用 mcpServers (dev)">
+                  <pre><code>{
+  "mcpServers": {
+    "ashell": {
+      "command": "/替换为/ashell-cli/的绝对路径",
+      "args": ["mcp"],
+      "env": {
+        "ASHELL_SERVER": "http://127.0.0.1:8090",
+        "ASHELL_TOKEN": "ash_..."
+      }
+    }
+  }
+}</code></pre>
+                </div>
+                <p>使用 Claude Code 的用户也可以在终端里一条命令注册（同样只对包含双协议兼容的构建开箱即用）：</p>
+                <div class="code-block" data-lang="bash" data-title="claude mcp add (dev)">
+                  <pre><code>claude mcp add --transport stdio ashell \
+  --env ASHELL_SERVER=http://127.0.0.1:8090 \
+  --env ASHELL_TOKEN=ash_... \
+  -- /替换为/ashell-cli/的绝对路径 mcp</code></pre>
+                </div>
+                <p>在 <strong>ZCode</strong>（<code>~/.zcode/cli/config.json</code>）里，默认 <code>legacy</code> 或 <code>auto</code> 会通过握手兼容层正常工作；如果你想显式锁定 2026-07-28 无状态协议，在服务器条目里加一行 <code>"protocolVersion": "2026-07-28"</code> 即可（参考下方完整片段）：</p>
+                <div class="code-block" data-lang="json" data-title="ZCode lock 2026-07-28 (dev)">
+                  <pre><code>{
+  "mcpServers": {
+    "ashell": {
+      "command": "/替换为/ashell-cli/的绝对路径",
+      "args": ["mcp"],
+      "protocolVersion": "2026-07-28",
+      "env": {
+        "ASHELL_SERVER": "http://127.0.0.1:8090",
+        "ASHELL_GLOBAL_TOKEN": "…"
+      }
+    }
+  }
+}</code></pre>
+                </div>
+                <p>上面用的是全局访问令牌（<code>ASHELL_GLOBAL_TOKEN</code>）。日常推荐换成权限收敛的 Agent 令牌（<code>ASHELL_TOKEN</code>），并在 <code>env</code> 中<strong>只配置二者之一</strong>。</p>
+              </div>
+
+              <h3 class="cli-h3">MCP 工具一览与调用约定</h3>
+              <div class="table-wrap">
+                <table class="docs-table">
+                  <thead><tr><th>分组</th><th>MCP 工具名</th><th>可用版本</th></tr></thead>
+                  <tbody>
+                    <tr><td>基础主机与会话（7 个）</td><td><code>list_hosts</code> · <code>connect</code> · <code>exec</code> · <code>disconnect</code> · <code>list_sessions</code> · <code>list_terminal_sessions</code> · <code>terminal_exec</code></td><td>v0.12.1 + dev（参数 schema 有差异）</td></tr>
+                    <tr><td>主机库与自查（6 个）</td><td><code>add_host</code> · <code>update_host</code> · <code>delete_host</code> · <code>restore_host</code> · <code>list_groups</code> · <code>whoami</code></td><td><span class="badge badge--dev">下一版本</span></td></tr>
+                    <tr><td>文件传输（3 个）</td><td><code>sftp_list</code> · <code>sftp_download</code> · <code>sftp_upload</code></td><td><span class="badge badge--dev">下一版本</span></td></tr>
+                    <tr><td>后台任务（5 个）</td><td><code>job_start</code> · <code>list_jobs</code> · <code>job_status</code> · <code>job_logs</code> · <code>job_kill</code></td><td><span class="badge badge--dev">下一版本</span></td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p>每个工具的精确入参类型、必填项、默认值、别名与对应 CLI 子命令，请查阅<a class="cmd-ref-link" href="cli-reference.html#mcp-tools" data-doc-link="cli-reference.html#mcp-tools">命令参考 → MCP 工具参考</a>（会跟随你当前的版本开关）。使用 MCP 时牢记下面几点与 CLI 的差异：</p>
+              <ul>
+                <li><strong>返回给模型的是文本内容（Content Text），不是 CLI 的 stdout</strong>：例如开发版 <code>exec</code> 工具把结果格式化为首行 <code>exit_code: 0</code>、正文 stdout、末尾 <code>--- stderr ---</code> 的文本块，<strong>不会把 <code>sid</code> 放进文本里</strong>；<code>disconnect</code> 返回 <code>disconnected &lt;sid&gt;</code>。业务失败（如 403、主机不可达）返回 <code>isError: true</code> 的工具结果而非协议崩溃，模型能读到原因并自我纠正。</li>
+                <li><strong>删除与覆盖的显式确认参数</strong>：CLI 用 <code>--yes</code> / <code>--force</code>，MCP 对应 <code>confirm: true</code>（<code>delete_host</code>）和 <code>force: true</code>（<code>sftp_upload</code>）。同样必须先问用户。</li>
+                <li><strong>MCP 文件工具只处理文本</strong>：<code>sftp_download</code> 把字节按 UTF-8 有损解码，最多读 <code>max_bytes</code>（默认 200KB，上限 1MB）即停，不整文件读进内存；<code>sftp_upload</code> 写 UTF-8 文本。二进制、压缩包、大文件请让 Agent 走 Bash 调 <code>ashell-cli sftp-get</code> / <code>sftp-put</code>，或在 CLI 模式使用。</li>
+                <li><strong>stdout 神圣不可侵犯</strong>：MCP stdio 进程的任何调试输出都只能写 stderr；不要在 MCP 包装脚本里往 stdout 打印横幅或日志。</li>
+              </ul>
+            </div>
+
+            <div class="lang-en" hidden>
+              <h2 class="cli-h2 cli-h2--mono">mcp</h2>
+              <p><code>ashell-cli mcp</code> turns AShell into an MCP tool server: the client talks JSON-RPC over stdin/stdout to a child process, and that process translates tool calls into HTTP requests against the AShell Agent API. It opens no extra listening port.</p>
+
+              <h3 class="cli-h3">Protocol compatibility: check your version first (critical)</h3>
+              <div class="table-wrap">
+                <table class="docs-table">
+                  <thead><tr><th>Capability</th><th>Stable v0.12.1 (current release)</th><th>Dev branch (next release)</th></tr></thead>
+                  <tbody>
+                    <tr><td>MCP tool count</td><td><strong>7 tools</strong></td><td><strong>21 tools</strong> (adds host writes, folders, whoami, SFTP, background jobs)</td></tr>
+                    <tr><td>2026-07-28 stateless protocol (<code>server/discover</code>, requests with <code>_meta</code>)</td><td>✅ Native (and the only native mode)</td><td>✅ Supported</td></tr>
+                    <tr><td>Legacy handshake (<code>initialize</code> / <code>ping</code> / <code>notifications/initialized</code>, 2024-11-05 – 2025-11-25)</td><td>❌ <strong>Not supported</strong> — legacy handshake requests get <code>-32601</code></td><td>✅ <strong>Built-in compatibility layer</strong> mapping requests without <code>_meta</code> onto the stateless core</td></tr>
+                    <tr><td>Default Claude Code / Cursor config (no <code>protocolVersion</code>)</td><td>❌ <strong>Will not connect</strong> (they default to initialize handshakes)</td><td>✅ Works out of the box</td></tr>
+                    <tr><td>ZCode (<code>protocolVersion</code>: <code>legacy</code> / <code>auto</code> / <code>2026-07-28</code>)</td><td>Must explicitly set <code>"protocolVersion": "2026-07-28"</code></td><td>All three work; set <code>2026-07-28</code> to pin stateless</td></tr>
+                    <tr><td><code>tools/list</code> pre-filtered by capabilities</td><td>❌ Always returns all 7 (403 only at call time)</td><td>✅ Filtered via <code>whoami</code> (falls back to full list on lookup failure)</td></tr>
+                    <tr><td>Misspelled / unknown parameters</td><td>⚠️ Silently ignored (falls back to defaults)</td><td>✅ Rejected strictly (<code>deny_unknown_fields</code>)</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div data-only-version="stable">
+                <h3 class="cli-h3">Stable v0.12.1: client configuration</h3>
+                <p>On v0.12.1 you need a client that supports 2026-07-28 and lets you pin the protocol version. <strong>For ZCode</strong>, edit user config <code>~/.zcode/cli/config.json</code> and add an <code>ashell</code> server entry (shown here inside an <code>mcpServers</code> block):</p>
+                <div class="code-block" data-lang="json" data-title="~/.zcode/cli/config.json (v0.12.1)">
+                  <pre><code>{
+  "mcpServers": {
+    "ashell": {
+      "command": "/absolute/path/to/ashell-cli",
+      "args": ["mcp"],
+      "protocolVersion": "2026-07-28",
+      "env": {
+        "ASHELL_SERVER": "http://127.0.0.1:8090",
+        "ASHELL_TOKEN": "ash_..."
+      }
+    }
+  }
+}</code></pre>
+                </div>
+                <ul>
+                  <li><strong>Use an absolute command path</strong>: replace the placeholder with the expanded path of <code>~/.ashell/bin/ashell-cli</code> (run <code>command -v ashell-cli</code> in a shell to find it). MCP clients launched from a GUI typically don't source <code>.zshrc</code>, so bare <code>ashell-cli</code> often fails with "command not found".</li>
+                  <li>If you see <code>-32601</code> (Method not found), the client is almost certainly still sending <code>initialize</code>. Verify it actually sends the <code>2026-07-28</code> protocol marker. If your primary client is legacy-default Claude Code or Cursor, use a <code>dev</code> build (see below) instead.</li>
+                  <li>On v0.12.1, <code>exec</code> requires <code>sid</code> — the model must call <code>connect</code> first. If a model keeps passing <code>host</code> to <code>exec</code>, <code>host</code> is ignored as an unknown field and calls fail on missing <code>sid</code>. Again, a dev build removes this friction.</li>
+                </ul>
+              </div>
+
+              <div data-only-version="dev">
+                <h3 class="cli-h3">Dev branch: client configuration</h3>
+                <p>Dev builds include a legacy handshake compatibility layer, so <strong>default Claude Code, Cursor, and similar clients work without any extra fields</strong>:</p>
+                <div class="code-block" data-lang="json" data-title="Claude Code / Cursor / generic mcpServers (dev)">
+                  <pre><code>{
+  "mcpServers": {
+    "ashell": {
+      "command": "/absolute/path/to/ashell-cli",
+      "args": ["mcp"],
+      "env": {
+        "ASHELL_SERVER": "http://127.0.0.1:8090",
+        "ASHELL_TOKEN": "ash_..."
+      }
+    }
+  }
+}</code></pre>
+                </div>
+                <p>For Claude Code you can also register from the terminal (works out of the box only on builds with dual-protocol support):</p>
+                <div class="code-block" data-lang="bash" data-title="claude mcp add (dev)">
+                  <pre><code>claude mcp add --transport stdio ashell \
+  --env ASHELL_SERVER=http://127.0.0.1:8090 \
+  --env ASHELL_TOKEN=ash_... \
+  -- /absolute/path/to/ashell-cli mcp</code></pre>
+                </div>
+                <p>In <strong>ZCode</strong> (<code>~/.zcode/cli/config.json</code>), default <code>legacy</code> or <code>auto</code> connects through the handshake compatibility layer. To lock stateless 2026-07-28 explicitly, add <code>"protocolVersion": "2026-07-28"</code> to the server entry:</p>
+                <div class="code-block" data-lang="json" data-title="ZCode lock 2026-07-28 (dev)">
+                  <pre><code>{
+  "mcpServers": {
+    "ashell": {
+      "command": "/absolute/path/to/ashell-cli",
+      "args": ["mcp"],
+      "protocolVersion": "2026-07-28",
+      "env": {
+        "ASHELL_SERVER": "http://127.0.0.1:8090",
+        "ASHELL_GLOBAL_TOKEN": "…"
+      }
+    }
+  }
+}</code></pre>
+                </div>
+                <p>The last snippet uses a global access token (<code>ASHELL_GLOBAL_TOKEN</code>). For everyday use prefer a scoped Agent token (<code>ASHELL_TOKEN</code>), and configure <strong>only one of the two</strong> in <code>env</code>.</p>
+              </div>
+
+              <h3 class="cli-h3">Tool catalog &amp; calling conventions</h3>
+              <div class="table-wrap">
+                <table class="docs-table">
+                  <thead><tr><th>Group</th><th>MCP tool names</th><th>Availability</th></tr></thead>
+                  <tbody>
+                    <tr><td>Core hosts &amp; sessions (7)</td><td><code>list_hosts</code> · <code>connect</code> · <code>exec</code> · <code>disconnect</code> · <code>list_sessions</code> · <code>list_terminal_sessions</code> · <code>terminal_exec</code></td><td>v0.12.1 + dev (schemas differ)</td></tr>
+                    <tr><td>Inventory &amp; self-check (6)</td><td><code>add_host</code> · <code>update_host</code> · <code>delete_host</code> · <code>restore_host</code> · <code>list_groups</code> · <code>whoami</code></td><td><span class="badge badge--dev">Next release</span></td></tr>
+                    <tr><td>File transfer (3)</td><td><code>sftp_list</code> · <code>sftp_download</code> · <code>sftp_upload</code></td><td><span class="badge badge--dev">Next release</span></td></tr>
+                    <tr><td>Background jobs (5)</td><td><code>job_start</code> · <code>list_jobs</code> · <code>job_status</code> · <code>job_logs</code> · <code>job_kill</code></td><td><span class="badge badge--dev">Next release</span></td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p>For exact parameter types, required flags, defaults, aliases, and CLI equivalents of every tool, see <a class="cmd-ref-link" href="cli-reference.html#mcp-tools" data-doc-link="cli-reference.html#mcp-tools">Command Reference → MCP Tools</a> (follows your version switch). Keep these differences from the CLI in mind:</p>
+              <ul>
+                <li><strong>Tools return text content, not raw CLI stdout</strong>: dev's <code>exec</code> formats a leading <code>exit_code: 0</code> line, stdout, and an optional <code>--- stderr ---</code> block — <strong>it does not include sid in the text</strong>; <code>disconnect</code> returns <code>disconnected &lt;sid&gt;</code>. Operational failures (403, host unreachable) come back as tool results with <code>isError: true</code> so the model can read the reason and adapt.</li>
+                <li><strong>Confirmation parameters for destructive/overwrite actions</strong>: CLI's <code>--yes</code> and <code>--force</code> correspond to <code>confirm: true</code> (<code>delete_host</code>) and <code>force: true</code> (<code>sftp_upload</code>). Ask the user first all the same.</li>
+                <li><strong>MCP file tools are text-only</strong>: <code>sftp_download</code> decodes bytes as lossy UTF-8 and streams at most <code>max_bytes</code> (default 200KB, max 1MB); <code>sftp_upload</code> writes UTF-8 text. For binary files, archives, or large transfers, have the agent invoke <code>ashell-cli sftp-get</code> / <code>sftp-put</code> via its shell tool instead.</li>
+                <li><strong>stdout belongs to MCP</strong>: never print banners or debug logs to stdout in wrapper scripts around <code>ashell-cli mcp</code> — protocol framing uses stdout, logs go to stderr.</li>
+              </ul>
+            </div>
+          </section>
+
+          <!-- ======= serve ======= -->
+          <section class="cli-section" id="serve">
+            <div class="lang-zh">
+              <h2 class="cli-h2 cli-h2--mono">serve</h2>
+              <p><code>ashell-cli serve</code> 把 AShell 后端能力以 headless 服务形态跑起来——和独立二进制 <code>ashell-server</code> 复用完全相同的 <code>ServeArgs</code> 与启动函数，适合 Linux 服务器、CI 沙箱、容器以及不想开桌面的运维机。</p>
+              <div class="code-block" data-lang="bash" data-title="serve quickstart">
+                <pre><code># 1) 在本机 127.0.0.1:8090 启动（无头环境建议加 --force-key-file）
+ashell-cli serve --port 8090 --force-key-file
+
+# 另开一个终端：读取持久化令牌并配置客户端
+export ASHELL_SERVER=http://127.0.0.1:8090
+export ASHELL_GLOBAL_TOKEN=$(cat ~/.ashell/web-token)
+ashell-cli hosts</code></pre>
+              </div>
+              <h3 class="cli-h3">监听地址、令牌与密钥存储规则</h3>
+              <ul>
+                <li><strong>监听地址优先级</strong>：<code>--bind</code>（或环境变量 <code>ASHELL_BIND</code>） &gt; <code>--host</code> + <code>--port</code>。默认是 <code>127.0.0.1:8090</code>（只监听回环，外部访问不到，最安全）。</li>
+                <li><strong>服务端令牌解析</strong>：<code>--web-token</code> &gt; <code>ASHELL_WEB_TOKEN</code> &gt; <code>~/.ashell/web-token</code>。首次启动如果文件不存在/为空，自动生成 64 位十六进制随机令牌写入文件（Unix <code>0600</code> 权限），重启后不变。</li>
+                <li><strong>令牌不会打印到屏幕上</strong>：尽管部分旧注释写着“生成并打印”，当前代码只往日志写一条“generated access token, saved to …”路径信息，不落明文。请用 <code>cat ~/.ashell/web-token</code> 查看。</li>
+                <li><strong><code>--token</code> 与 <code>--web-token</code> 千万别混</strong>：在 <code>ashell-cli serve</code> 上，<code>--token</code>（无论在子命令前还是后）都是顶层的“客户端 Agent 令牌”参数，会被服务端忽略——dev 会打印 stderr 警告，v0.12.1 静默忽略。只有独立的 <code>ashell-server</code> 二进制才额外支持 <code>--token</code> 作为 <code>--web-token</code> 的别名。</li>
+                <li><strong>密钥存储</strong>：默认优先用操作系统钥匙串；无头 Linux、容器、最小化系统里没有可用钥匙串时，加 <code>--force-key-file</code> 强制使用 <code>~/.ashell/secret.key</code>。</li>
+                <li><strong>日志</strong>：服务运行日志走 <code>tracing</code> / <code>env_logger</code>，读环境变量 <code>RUST_LOG</code>（默认 <code>info</code>），输出不带 ANSI 颜色码，适合直接重定向到 systemd journal 或日志文件。</li>
+              </ul>
+
+              <div class="callout callout--danger">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                <div class="callout__body">
+                  <strong class="callout__title">不要与桌面端共用同一个数据目录同时运行</strong>
+                  <p><code>serve</code> 默认读写 <code>~/.ashell/</code>（同一套 SQLite 数据库、加密密钥、主机库）。和桌面应用同时跑同一个数据目录会造成 SQLite 争用。如果确实需要桌面端与 headless 服务并存（例如 macOS/Linux），给 headless 进程指定一个独立的 HOME：</p>
+                  <p><code>HOME=$HOME/.ashell-headless ashell-cli serve --port 8091 --force-key-file</code><br>此时它的数据目录变为 <code>~/.ashell-headless/.ashell/</code>，令牌在 <code>~/.ashell-headless/.ashell/web-token</code>，客户端用 <code>--server http://127.0.0.1:8091</code> 连接。注意这是一个全新数据库（主机库也是空的，除非你从旧库导入或用 <code>add-host</code> 添加）。</p>
+                </div>
+              </div>
+
+              <h3 class="cli-h3">托管 Web 界面与信任主机密钥（--dist）</h3>
+              <p>加 <code>--dist /path/to/dist</code> 后，<code>serve</code> 除了提供 API 还会托管 AShell Web 前端静态资源，浏览器访问 <code>http://&lt;监听地址&gt;/</code> 就是完整 Web 版界面（同源 API，无需跨域配置）。</p>
+              <p>这在纯 headless 场景特别有用：因为 Agent 侧不会自动信任新主机密钥，纯 CLI 遇到未信任主机会一直 409，而浏览器打开这个 Web 界面就能像桌面端一样管理主机、确认 SSH 指纹、查看操作审计。另外，如果你复用了桌面端已有的 <code>~/.ashell</code> 数据库（未同时运行桌面端），之前在桌面里信任过的主机密钥和创建过的 Agent 令牌会直接有效。</p>
+              <p>对外开放时注意：把监听改为 <code>0.0.0.0</code> 前务必确认设置了强 <code>--web-token</code>，并尽量放在带 HTTPS 的反向代理或内网/隧道之后——<code>serve</code> 生成的是长期持久化全局凭据，不要把它当一次性临时令牌发放。</p>
+              <p><a class="cmd-ref-link" href="cli-reference.html#cmd-serve" data-doc-link="cli-reference.html#cmd-serve">查看 serve 完整参数参考 →</a></p>
+            </div>
+
+            <div class="lang-en" hidden>
+              <h2 class="cli-h2 cli-h2--mono">serve</h2>
+              <p><code>ashell-cli serve</code> runs the AShell backend as a headless service — sharing the exact <code>ServeArgs</code> and startup function with the standalone <code>ashell-server</code> binary. Ideal for Linux servers, CI sandboxes, containers, and operators who don't want a desktop UI open.</p>
+              <div class="code-block" data-lang="bash" data-title="serve quickstart">
+                <pre><code># 1) Start on 127.0.0.1:8090 (add --force-key-file on headless systems)
+ashell-cli serve --port 8090 --force-key-file
+
+# In another terminal, read the persisted token and configure the client
+export ASHELL_SERVER=http://127.0.0.1:8090
+export ASHELL_GLOBAL_TOKEN=$(cat ~/.ashell/web-token)
+ashell-cli hosts</code></pre>
+              </div>
+              <h3 class="cli-h3">Listen address, tokens &amp; key storage</h3>
+              <ul>
+                <li><strong>Listen precedence</strong>: <code>--bind</code> (or <code>ASHELL_BIND</code>) &gt; <code>--host</code> + <code>--port</code>. Defaults to <code>127.0.0.1:8090</code> (loopback only — safest).</li>
+                <li><strong>Server token resolution</strong>: <code>--web-token</code> &gt; <code>ASHELL_WEB_TOKEN</code> &gt; <code>~/.ashell/web-token</code>. If the file doesn't exist or is empty, a 64-hex-char random token is generated and saved with Unix mode <code>0600</code>, unchanged across restarts.</li>
+                <li><strong>The token is not printed to stdout</strong>: despite older comments saying "generate and print", current code only logs the file path (<code>generated access token, saved to …</code>). Read it with <code>cat ~/.ashell/web-token</code>.</li>
+                <li><strong>Never confuse <code>--token</code> with <code>--web-token</code></strong>: on <code>ashell-cli serve</code>, <code>--token</code> (before or after the subcommand) is the top-level client Agent token flag and is ignored — dev prints a stderr warning, while v0.12.1 silently ignores it. Only the standalone <code>ashell-server</code> binary supports <code>--token</code> as an alias for <code>--web-token</code>.</li>
+                <li><strong>Master key storage</strong>: defaults to the OS keyring. On headless Linux, containers, or minimal systems without a keyring, pass <code>--force-key-file</code> to use <code>~/.ashell/secret.key</code>.</li>
+                <li><strong>Logging</strong>: server logs use <code>tracing</code> / <code>env_logger</code>, controlled by <code>RUST_LOG</code> (default <code>info</code>) with ANSI colors disabled — clean for journald or log files.</li>
+              </ul>
+
+              <div class="callout callout--danger">
+                <svg class="callout__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                <div class="callout__body">
+                  <strong class="callout__title">Never share one data directory with the desktop app concurrently</strong>
+                  <p><code>serve</code> defaults to <code>~/.ashell/</code> (same SQLite database, master key, and host inventory). Running it alongside the desktop app on the same directory causes SQLite contention. To run both on macOS/Linux, give the headless process its own HOME:</p>
+                  <p><code>HOME=$HOME/.ashell-headless ashell-cli serve --port 8091 --force-key-file</code><br>Its data dir becomes <code>~/.ashell-headless/.ashell/</code> and its token is at <code>~/.ashell-headless/.ashell/web-token</code>; point clients at it with <code>--server http://127.0.0.1:8091</code>. This is a fresh database with an empty host inventory unless you populate it (e.g. via <code>add-host</code>).</p>
+                </div>
+              </div>
+
+              <h3 class="cli-h3">Hosting the Web UI &amp; trusting host keys (--dist)</h3>
+              <p>With <code>--dist /path/to/dist</code>, <code>serve</code> also serves the AShell web frontend so opening <code>http://&lt;bind-address&gt;/</code> in a browser gives the full web UI on the same origin.</p>
+              <p>This matters on headless boxes because agents never auto-trust host keys: a pure CLI user hitting an untrusted host gets repeated 409s, whereas opening the Web UI lets a human manage hosts and confirm SSH fingerprints just like in desktop. Conversely, reusing an existing desktop <code>~/.ashell</code> database (with desktop closed) means already-trusted host keys and previously issued Agent tokens work immediately.</p>
+              <p>Before binding to <code>0.0.0.0</code>, set a strong <code>--web-token</code> and put it behind HTTPS, a reverse proxy, or a private tunnel. <code>serve</code>'s persisted token is a long-lived global credential — never treat it as a disposable temporary token.</p>
+              <p><a class="cmd-ref-link" href="cli-reference.html#cmd-serve" data-doc-link="cli-reference.html#cmd-serve">Full reference for serve →</a></p>
+            </div>
+          </section>
+
+          <!-- ======= 通用规则与帮助 ======= -->
+          <section class="cli-section" id="conventions">
+            <div class="lang-zh">
+              <h2 class="cli-h2">通用规则、帮助发现与输出约定</h2>
+
+              <h3 class="cli-h3">1. 哪些选项是“真全局”？</h3>
+              <p>只有 <code>--server</code>、<code>--token</code>、<code>--global-token</code>、<code>--json</code> 这 4 个参数声明了 <code>global = true</code>，可以写在子命令<strong>前面或后面</strong>。其余选项（<code>--timeout</code>、<code>--close</code>、<code>--fresh</code>、<code>--allow-dangerous</code>、<code>--workdir</code>、<code>--force</code> 等）都是<strong>子命令专属选项</strong>，必须写在子命令名之后。</p>
+              <div class="code-block" data-lang="bash" data-title="global vs local option placement">
+                <pre><code># ✅ 合法（--json 是全局，--timeout 是 exec 专属放在 exec 后）
+ashell-cli --json exec 12 --timeout 60 -- 'uptime'
+ashell-cli exec 12 --timeout 60 --json -- 'uptime'
+
+# ❌ 报错：--timeout 放在子命令前会被当成未知全局参数（clap 退出码 2）
+ashell-cli --timeout 60 exec 12 -- 'uptime'</code></pre>
+              </div>
+
+              <h3 class="cli-h3">2. <code>--</code> 与引号、转义的最佳实践</h3>
+              <p>Clap 把 <code>&lt;CMD&gt;...</code> 定义为“最后一个位置参数、至少 1 个字符串”，CLI 收到后用 <code>cmd.join(" ")</code> 拼成一条命令发给远端 shell。理解这两步就不会踩转义坑：</p>
+              <ul>
+                <li><strong>永远先写 <code>--</code> 再写命令</strong>：否则命令里的 <code>-n</code>、<code>-rf</code>、<code>-c</code> 会被 clap 当成 <code>ashell-cli</code> 的选项解析。</li>
+                <li><strong>把整条远端命令用一个外层单引号包住</strong>：外层 shell 会剥掉最外面这对单引号，把里面原封不动的一个参数交给 CLI，CLI 拼出来仍是一条完整命令，远端 shell 再正常解析里面的双引号、管道和变量。</li>
+                <li><strong>远端单引号本身怎么传？</strong>如果远端命令里非要用单引号，可以用经典的 Bash 三段拼接写法 <code>'...'\''...'</code>，或者远端优先改用双引号。例如：<code>ashell-cli exec 12 -- "grep -n 'error' /var/log/app.log"</code>（外层用双引号、内层用单引号，同样干净）。</li>
+                <li><strong>Windows PowerShell 调用方</strong>：单引号在 PowerShell 里同样是不展开变量的字面字符串；如果命令里含 <code>$HOME</code> 希望<strong>在远端展开</strong>，外层用单引号（不要用 PowerShell 双引号让本地先展开）。</li>
+              </ul>
+              <div class="code-block" data-lang="bash" data-title="quoting patterns">
+                <pre><code># 外层单引号、内层双引号（最推荐）
+ashell-cli exec 12 -- 'python3 -c "print(1+2)"'
+
+# 外层双引号、内层单引号（适合远端命令自带单引号，且不含 $ 变量或本地双引号已转义）
+ashell-cli exec 12 -- "grep -n 'error' /var/log/app.log"</code></pre>
+              </div>
+
+              <h3 class="cli-h3">3. 帮助与参数自查（类 vLLM 帮助心智）</h3>
+              <p><code>ashell-cli</code> 使用标准 clap v4 帮助系统（不支持 vLLM 的 <code>--help=all</code> 或命令行关键词搜索选项，但本站<a class="cmd-ref-link" href="cli-reference.html" data-doc-link="cli-reference.html">命令参考页</a>提供了按 <kbd>/</kbd> 键聚焦的即时关键词过滤）：</p>
+              <div class="code-block" data-lang="bash" data-title="help discovery">
+                <pre><code>ashell-cli --help                    # 顶层命令清单与 4 个全局参数
+ashell-cli help exec                 # 等价于 ashell-cli exec --help
+ashell-cli help serve                # 查看 serve 的全部 ServeArgs 参数
+ashell-cli --version                 # 打印 Cargo 包版本号（-V 也可）</code></pre>
+              </div>
+
+              <h3 class="cli-h3">4. <code>--json</code> 输出到底长什么样？</h3>
+              <div class="table-wrap">
+                <table class="docs-table">
+                  <thead><tr><th>子命令</th><th><code>--json</code> 输出内容</th></tr></thead>
+                  <tbody>
+                    <tr><td><code>exec</code></td><td>服务端执行结果对象，<strong>额外注入</strong> <code>sid</code>（会话 ID）、<code>reused</code>（是否复用了已有会话）、<code>kept_alive</code>（布尔，等于 <code>!close</code>）。</td></tr>
+                    <tr><td><code>disconnect</code></td><td>CLI 本地构造：<code>{"disconnected": "&lt;sid&gt;"}</code>。</td></tr>
+                    <tr><td><code>audit</code></td><td>服务端返回的审计数据；即使加了 <code>-f</code> 也只输出一次然后退出。</td></tr>
+                    <tr><td><code>delete-host</code> 未加 <code>--yes</code></td><td>虽然拒绝删除（退出码 2），仍会把待删目标的 JSON 打到 stdout（stderr 有拒绝提示）。写脚本时务必同时判断退出码！</td></tr>
+                    <tr><td>其余查询 / 传输 / 任务命令</td><td>直接打印后端响应的 <code>data</code> 字段（紧凑单行 JSON）。</td></tr>
+                    <tr><td><strong>任何失败 / HTTP 错误</strong></td><td><strong>不输出 JSON</strong>：stdout 无结果，stderr 输出纯文本 <code>ashell-cli: &lt;错误详情&gt;</code>，进程退出码 1（参数/凭据缺失类为 2）。</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <h3 class="cli-h3">5. 退出码速查表（以源码为准）</h3>
+              <div class="table-wrap">
+                <table class="docs-table">
+                  <thead><tr><th>退出码</th><th>触发条件</th><th>处理建议</th></tr></thead>
+                  <tbody>
+                    <tr><td><code>0</code></td><td>命令成功；<code>job-status</code> 成功查到状态；<code>terminal-exec</code> 未超时但拿不到退出码；<code>audit --json -f</code> 单批输出</td><td>结合 stderr 提示判断（特别是 terminal-exec 无完成信号时）</td></tr>
+                    <tr><td><code>1</code></td><td>运行时或 HTTP 请求错误（连接失败、401/403/409、文件已存在本地拒绝、stdin 密码为空、<code>update-host</code> 无修改字段、<code>exec</code> 无退出码且未超时、<code>serve</code> 启动失败）</td><td>读 stderr 中 <code>ashell-cli: ...</code> 的具体原因与 HTTP 状态码</td></tr>
+                    <tr><td><code>2</code></td><td>clap 参数解析/互斥错误；未找到任何凭据（<code>no token</code>）；<code>delete-host</code> 未加 <code>--yes</code> 拒绝执行</td><td>检查命令语法、互斥参数、补全凭据；删除场景 2 代表“待确认”</td></tr>
+                    <tr><td><code>124</code></td><td><code>exec</code> / <code>terminal-exec</code> 超时（<code>timed_out</code> 为真）且没有拿到退出码</td><td>远端命令可能还在跑！先只读检查状态，勿盲目重试</td></tr>
+                    <tr><td>其他整数（如 <code>0–255</code>）</td><td>拿到了远端真实退出码（<code>exit_status</code> / <code>exit_code</code> 为 <code>Some</code>）时<strong>优先原样返回它</strong>，高于 124 / 1 的兜底规则</td><td>与直接 SSH 执行命令的退出码语义一致</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="lang-en" hidden>
+              <h2 class="cli-h2">Conventions, help discovery &amp; output</h2>
+
+              <h3 class="cli-h3">1. Which options are truly global?</h3>
+              <p>Only <code>--server</code>, <code>--token</code>, <code>--global-token</code>, and <code>--json</code> have <code>global = true</code> and may appear <strong>before or after</strong> the subcommand name. Everything else (<code>--timeout</code>, <code>--close</code>, <code>--fresh</code>, <code>--allow-dangerous</code>, <code>--workdir</code>, <code>--force</code>, etc.) is <strong>subcommand-specific</strong> and must follow the subcommand.</p>
+              <div class="code-block" data-lang="bash" data-title="global vs local option placement">
+                <pre><code># ✅ Valid (--json is global; --timeout belongs to exec and follows exec)
+ashell-cli --json exec 12 --timeout 60 -- 'uptime'
+ashell-cli exec 12 --timeout 60 --json -- 'uptime'
+
+# ❌ Invalid: --timeout before the subcommand is an unknown global option (clap exits 2)
+ashell-cli --timeout 60 exec 12 -- 'uptime'</code></pre>
+              </div>
+
+              <h3 class="cli-h3">2. <code>--</code>, quoting, and escaping</h3>
+              <p>Clap defines <code>&lt;CMD&gt;...</code> as a trailing positional taking 1+ strings, and the CLI then joins them with <code>cmd.join(" ")</code>. Two simple habits avoid almost every escaping bug:</p>
+              <ul>
+                <li><strong>Always write <code>--</code> first</strong> so remote flags like <code>-n</code> or <code>-rf</code> aren't parsed as flags for <code>ashell-cli</code>.</li>
+                <li><strong>Wrap the whole remote command in one outer pair of single quotes</strong>: your local shell strips only that outer pair and hands the CLI one intact string; the remote shell then parses inner double quotes, pipes, and variables normally.</li>
+                <li><strong>Need single quotes inside the remote command?</strong> Either switch the outer wrapper to double quotes (watch local <code>$</code> expansion) or use Bash's classic <code>'...'\''...'</code> splice.</li>
+                <li><strong>PowerShell callers</strong>: single quotes in PowerShell are literal strings that don't expand variables. To let <code>$HOME</code> expand on the <em>remote</em> machine rather than locally, wrap with PowerShell single quotes.</li>
+              </ul>
+              <div class="code-block" data-lang="bash" data-title="quoting patterns">
+                <pre><code># Outer single quotes, inner double quotes (recommended)
+ashell-cli exec 12 -- 'python3 -c "print(1+2)"'
+
+# Outer double quotes, inner single quotes
+ashell-cli exec 12 -- "grep -n 'error' /var/log/app.log"</code></pre>
+              </div>
+
+              <h3 class="cli-h3">3. Help &amp; discovery</h3>
+              <p><code>ashell-cli</code> uses standard clap v4 help (it doesn't have vLLM's <code>--help=all</code> or keyword-search flags, but our <a class="cmd-ref-link" href="cli-reference.html" data-doc-link="cli-reference.html">Command Reference</a> offers instant keyword filtering with the <kbd>/</kbd> shortcut):</p>
+              <div class="code-block" data-lang="bash" data-title="help discovery">
+                <pre><code>ashell-cli --help                    # Top-level commands and the 4 global options
+ashell-cli help exec                 # Same as: ashell-cli exec --help
+ashell-cli help serve                # All ServeArgs flags for serve
+ashell-cli --version                 # Cargo package version (-V works too)</code></pre>
+              </div>
+
+              <h3 class="cli-h3">4. What <code>--json</code> outputs</h3>
+              <div class="table-wrap">
+                <table class="docs-table">
+                  <thead><tr><th>Subcommand</th><th>What <code>--json</code> prints</th></tr></thead>
+                  <tbody>
+                    <tr><td><code>exec</code></td><td>Server execution object <strong>plus</strong> <code>sid</code>, <code>reused</code> (whether an existing session was reused), and <code>kept_alive</code> (<code>!close</code>).</td></tr>
+                    <tr><td><code>disconnect</code></td><td>Constructed locally: <code>{"disconnected": "&lt;sid&gt;"}</code>.</td></tr>
+                    <tr><td><code>audit</code></td><td>Server audit payload; with <code>-f</code> it still prints only once and exits.</td></tr>
+                    <tr><td><code>delete-host</code> without <code>--yes</code></td><td>Refuses to delete (exit 2) yet still prints target JSON to stdout (with a stderr refusal note). Always check exit codes in scripts.</td></tr>
+                    <tr><td>Other query / transfer / job commands</td><td>Prints the backend response's <code>data</code> field directly (compact JSON).</td></tr>
+                    <tr><td><strong>Any failure / HTTP error</strong></td><td><strong>Not JSON</strong>: nothing on stdout, plain text <code>ashell-cli: &lt;details&gt;</code> on stderr, exit code 1 (2 for argument/missing-credential errors).</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <h3 class="cli-h3">5. Exit code cheat sheet (from source)</h3>
+              <div class="table-wrap">
+                <table class="docs-table">
+                  <thead><tr><th>Exit code</th><th>When it happens</th><th>What to do</th></tr></thead>
+                  <tbody>
+                    <tr><td><code>0</code></td><td>Success; successful <code>job-status</code> lookup; <code>terminal-exec</code> without exit code when not timed out; single-batch <code>audit --json -f</code></td><td>Read stderr notices (especially for terminals without a completion signal)</td></tr>
+                    <tr><td><code>1</code></td><td>Runtime or HTTP error (network failure, 401/403/409, local overwrite refusal, empty stdin password, no fields passed to <code>update-host</code>, <code>exec</code> missing exit status without timeout, <code>serve</code> startup failure)</td><td>Read the specific <code>ashell-cli: ...</code> message and HTTP status on stderr</td></tr>
+                    <tr><td><code>2</code></td><td>Clap parse/conflict error; no credential found (<code>no token</code>); <code>delete-host</code> without <code>--yes</code></td><td>Fix syntax/conflicting flags/credentials; for delete it means "confirmation needed"</td></tr>
+                    <tr><td><code>124</code></td><td><code>exec</code> / <code>terminal-exec</code> timed out (<code>timed_out</code> true) without a reported exit code</td><td>Remote process may still be running. Check state read-only before retrying</td></tr>
+                    <tr><td>Other integer (e.g. <code>0–255</code>)</td><td>When a real remote exit code arrives (<code>exit_status</code> / <code>exit_code</code> is <code>Some</code>), it <strong>takes precedence over</strong> the 124 / 1 fallbacks</td><td>Matches direct SSH command semantics</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- ======= 错误码与排障 ======= -->
+          <section class="cli-section" id="troubleshooting">
+            <div class="lang-zh">
+              <h2 class="cli-h2">错误码与故障排查</h2>
+              <p>非 2xx 响应会被格式化为 <code>&lt;METHOD&gt; &lt;path&gt; failed (&lt;status&gt;): &lt;后端 message&gt;</code>（<code>401</code> 有专门分支），再包上 <code>ashell-cli: </code> 前缀打到 stderr。对照下表可快速定位问题层级——先分清是<strong>AShell 令牌问题</strong>、<strong>权限/范围问题</strong>，还是<strong>目标 SSH 主机本身的问题</strong>。</p>
+              <div class="table-wrap">
+                <table class="docs-table">
+                  <thead><tr><th>现象 / 关键词</th><th>真正原因</th><th>正确处理</th></tr></thead>
+                  <tbody>
+                    <tr><td><code>no token: pass --token...</code>，退出码 2</td><td>命令行、环境变量、<code>~/.ashell/cli-token</code> 全都没找到令牌（也可能是你把全局令牌写进了只读 Agent 令牌的 <code>cli-token</code>，注意文件里放全局令牌不会触发 no token，而是请求时 401）</td><td>显式传 <code>--token</code> / <code>--global-token</code> 或对应环境变量；确认全局令牌没写进 <code>cli-token</code></td></tr>
+                    <tr><td>401 <code>unauthorized — token invalid, expired or revoked</code></td><td><strong>AShell 凭据本身</strong>无效、过期、被撤销（后端 message 为空或恰为 <code>unauthorized</code>）</td><td>停止自动重试，重新签发或更换令牌；桌面全局令牌重启后会失效，确认没拿旧弹窗的令牌</td></tr>
+                    <tr><td>401 但带有 SSH 认证 / keyboard-interactive 等具体文案</td><td><strong>目标主机的登录认证失败</strong>，不是 AShell 令牌失效（CLI 专门区分了这两种 401）</td><td>检查目标主机的用户名、密码、私钥或账号锁定；不要跑去换 AShell 令牌</td></tr>
+                    <tr><td>连不上 <code>127.0.0.1:8090</code> / connection refused</td><td>AShell 服务没启动，或桌面端实际端口是随机端口而非默认 8090</td><td>先启动桌面端 / <code>serve</code>；用「查看」弹窗给的实际 <code>--server</code> 地址</td></tr>
+                    <tr><td>403 <code>not in this token's scope</code></td><td>主机不在令牌的目录/白名单范围内（CLI 甚至在解析 <code>hosts</code> 列表阶段就过滤掉了）</td><td>先跑 <code>ashell-cli hosts</code>（或 dev 的 <code>whoami</code>）确认范围；让用户在令牌设置里加授权</td></tr>
+                    <tr><td>403 <code>does not grant the ... capability</code>（<code>host_write</code> / <code>host_delete</code> / <code>sftp</code> / <code>exec</code>）</td><td>令牌缺少对应能力位（SFTP 场景常常是有 sftp 没 exec）</td><td>让用户在「设置 → Agent 集成」开启对应能力位；SFTP 确保 <code>exec</code> + <code>sftp</code> 都开</td></tr>
+                    <tr><td>403 终端复用被拒 / 404 <code>terminal session ...</code></td><td>终端复用开关 <code>allow_terminal</code> 未开、目标超出范围，或用户已关闭该终端标签页。<strong>范围外终端故意返回 404 隐藏存在性</strong>，本地终端对 Agent 令牌也不可见</td><td>跑 <code>terminal-sessions</code> 看当前真正可见的 sid；本地终端复用只能用全局令牌</td></tr>
+                    <tr><td>403 <code>folder ... is not in this token's scope</code> 或根目录不可写</td><td><code>--gid</code> 不在授权目录内，或给 Agent 令牌传了根目录 <code>gid=0</code></td><td>先跑 <code>ashell-cli groups</code> 挑授权子目录的 id</td></tr>
+                    <tr><td>403 <code>blocked by safety check</code> / 护栏拦截文案</td><td>命令命中了服务端危险命令规则（高危删除、关机、写块设备等）</td><td><strong>不要换写法绕过</strong>。向用户解释命令与风险 → 得到明确同意后：全局令牌对这一条加 <code>--allow-dangerous</code>；Agent 令牌由用户在设置里调整放行开关</td></tr>
+                    <tr><td>409 <code>hostkey_verify</code></td><td>目标 SSH 主机密钥尚未被信任（Agent 侧设计上绝不自动接受）</td><td>让用户在 AShell 桌面或 Web 界面里连接一次该主机并确认指纹，再重试</td></tr>
+                    <tr><td>409 / 本地报错 <code>already exists</code></td><td>上传/下载目标文件已存在且未加覆盖开关</td><td>先确认用户允许覆盖，再加 <code>--force</code>；或者换一个新文件名/<code>--out</code></td></tr>
+                    <tr><td>409 恢复主机失败（目录 / 跳板机）</td><td>原目录已被删除，或跳板机仍是软删状态</td><td>先恢复目录（或让用户在界面移目录）/ 先恢复跳板机</td></tr>
+                    <tr><td>400 删除主机被拒绝（跳板机引用）</td><td>别的主机正把这台机器配置为跳板机</td><td>先用 <code>update-host &lt;依赖方&gt; --no-jump-host</code>（确认后）解除引用，再删除</td></tr>
+                    <tr><td><code>N hosts are named "..."; use the host id instead</code></td><td>多台主机重名</td><td>用 <code>--json hosts</code> 查出具体数值 ID 再调用</td></tr>
+                    <tr><td>MCP 连接报 <code>-32601</code></td><td>客户端发送了 <code>initialize</code> 等旧协议请求，而服务端（如 v0.12.1）不支持握手协议</td><td>v0.12.1 在客户端锁 <code>protocolVersion: "2026-07-28"</code>；或升级到支持双协议的 dev 构建</td></tr>
+                    <tr><td>MCP 调工具返回 <code>isError: true</code></td><td>这是 MCP 的<strong>正常协议响应</strong>而非传输故障，内容里装着服务端返回的具体错误原因</td><td>让模型读取错误文本按上表处理（改参数、换目标或请用户授权），不要无限重试</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <h3 class="cli-h3">危险命令护栏的标准应对流程</h3>
+              <p>无论是你自己写脚本还是给 AI Agent 立规矩，遇到护栏拦截时请遵循同一流程（这也是随包 <code>SKILL.md</code> 教给 Agent 的纪律）：</p>
+              <ol>
+                <li><strong>如实说明</strong>：告诉用户哪条命令被拦截、服务端给出的原因，以及这条命令可能造成什么不可逆影响（例如数据删除、服务中断、机器重启）。</li>
+                <li><strong>等待明确同意</strong>：不能自己替用户做决定，不能因为“用户之前同意过别的危险操作”就推定这次也同意。</li>
+                <li><strong>最小范围放行</strong>：同意后只对<strong>这一条原命令</strong>加一次 <code>--allow-dangerous</code>（前提是你用的是全局令牌；Agent 令牌需用户在设置里开令牌自身的放行开关）。绝不用 base64、变量拼接、拆词等方式规避检测。</li>
+              </ol>
+            </div>
+
+            <div class="lang-en" hidden>
+              <h2 class="cli-h2">Errors &amp; troubleshooting</h2>
+              <p>Non-2xx responses become <code>&lt;METHOD&gt; &lt;path&gt; failed (&lt;status&gt;): &lt;server message&gt;</code> (401 has its own branch), wrapped with an <code>ashell-cli: </code> prefix on stderr. First separate <strong>AShell credential problems</strong>, <strong>scope/capability problems</strong>, and <strong>target SSH host problems</strong>.</p>
+              <div class="table-wrap">
+                <table class="docs-table">
+                  <thead><tr><th>Symptom / keyword</th><th>Root cause</th><th>What to do</th></tr></thead>
+                  <tbody>
+                    <tr><td><code>no token: pass --token...</code>, exit 2</td><td>No credential found in flags, env vars, or <code>~/.ashell/cli-token</code>. (Putting a global token into <code>cli-token</code> won't trigger "no token" — it will fail later with 401 instead.)</td><td>Pass <code>--token</code> / <code>--global-token</code> or the matching env var; never store global tokens in <code>cli-token</code></td></tr>
+                    <tr><td>401 <code>unauthorized — token invalid, expired or revoked</code></td><td>The <strong>AShell credential</strong> itself is invalid, expired, or revoked (server message empty or literally <code>unauthorized</code>)</td><td>Stop retrying and issue/replace the token. Desktop global tokens change on restart — make sure you're not using an old dialog value</td></tr>
+                    <tr><td>401 with SSH auth / keyboard-interactive message</td><td><strong>Target host login failed</strong>, not your AShell token (CLI deliberately distinguishes these 401s)</td><td>Check the host's username, password, key, or account lockout — don't rotate your AShell token</td></tr>
+                    <tr><td>Connection refused to <code>127.0.0.1:8090</code></td><td>AShell service isn't running, or desktop mode's random port isn't 8090</td><td>Start desktop / <code>serve</code>; pass the actual <code>--server</code> URL from the View dialog</td></tr>
+                    <tr><td>403 <code>not in this token's scope</code></td><td>Host is outside the token's folder allowlist/scope (CLI resolves via the already-scoped <code>hosts</code> list)</td><td>Run <code>ashell-cli hosts</code> (or dev's <code>whoami</code>) to see scope; ask the owner to grant it</td></tr>
+                    <tr><td>403 missing capability (<code>host_write</code> / <code>host_delete</code> / <code>sftp</code> / <code>exec</code>)</td><td>Token lacks that capability bit (SFTP failures often mean <code>sftp</code> without <code>exec</code>)</td><td>Ask the user to enable the capability in Settings → Agent Integration; enable both <code>exec</code> and <code>sftp</code> for file transfer</td></tr>
+                    <tr><td>403 on terminal reuse or 404 <code>terminal session ...</code></td><td><code>allow_terminal</code> disabled, target out of scope, or user closed the tab. <strong>Hidden/out-of-scope terminals return 404 on purpose</strong>; local terminals are invisible to Agent tokens</td><td>Run <code>terminal-sessions</code> to list visible sids; only global tokens can reuse local terminals</td></tr>
+                    <tr><td>403 <code>folder ... is not in this token's scope</code> / root not writable</td><td><code>--gid</code> is outside granted folders or <code>gid=0</code> was passed for an Agent token</td><td>Pick a granted subfolder ID from <code>ashell-cli groups</code></td></tr>
+                    <tr><td>403 <code>blocked by safety check</code> / guardrail block</td><td>Command matched server dangerous-command rules</td><td><strong>Never obfuscate to bypass.</strong> Explain command and risk to the user → after explicit consent: pass <code>--allow-dangerous</code> once for this command with a global token, or have user enable the Agent token's own switch</td></tr>
+                    <tr><td>409 <code>hostkey_verify</code></td><td>SSH host key not yet trusted (agent flow never auto-accepts)</td><td>Have user connect once in the AShell desktop or Web UI and confirm the fingerprint</td></tr>
+                    <tr><td>409 / local <code>already exists</code></td><td>Destination file exists and overwrite wasn't allowed</td><td>Confirm overwrite with user, then pass <code>--force</code> — or choose another filename / <code>--out</code></td></tr>
+                    <tr><td>409 on restore (folder / jump host)</td><td>Folder was deleted, or jump host is still soft-deleted</td><td>Restore folder (or have user re-home in UI) / restore jump host first</td></tr>
+                    <tr><td>400 refusing host deletion (jump host in use)</td><td>Another host uses this host as its jump host</td><td>Clear the dependent's jump host with <code>update-host &lt;dependent&gt; --no-jump-host</code> (after confirmation), then delete</td></tr>
+                    <tr><td><code>N hosts are named "..."; use the host id instead</code></td><td>Duplicate host names</td><td>Find the numeric ID via <code>--json hosts</code> and use that</td></tr>
+                    <tr><td>MCP <code>-32601</code> on connect</td><td>Client sent legacy <code>initialize</code> handshake to a server that only speaks stateless (e.g. v0.12.1)</td><td>Pin <code>protocolVersion: "2026-07-28"</code> for v0.12.1, or use a dev build with dual-protocol support</td></tr>
+                    <tr><td>MCP tool result <code>isError: true</code></td><td>A <strong>valid MCP response</strong> carrying an error explanation from the server, not a transport crash</td><td>Let the model read the text and act (fix args, pick allowed host, ask user) instead of blind retries</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <h3 class="cli-h3">Standard protocol when the safety guardrail triggers</h3>
+              <p>Follow the same discipline taught to agents in the bundled <code>SKILL.md</code>:</p>
+              <ol>
+                <li><strong>Explain plainly</strong>: name the blocked command, the reason reported, and its real-world impact (data loss, downtime, reboot).</li>
+                <li><strong>Wait for explicit consent</strong>: don't decide on the user's behalf or generalize approval from an earlier, different command.</li>
+                <li><strong>Bypass narrowly</strong>: after consent, apply <code>--allow-dangerous</code> to that exact command once (global token per-call flag; for Agent tokens, the user adjusts the token's own switch in settings). Never use base64, variable splitting, or obfuscation to evade checks.</li>
+              </ol>
+            </div>
+          </section>
+
+          <!-- ======= More Help（参考 vLLM） ======= -->
+          <div class="more-help">
+            <h2 data-i18n="ref.moreHelpTitle">更多帮助</h2>
+            <div class="cli-prose">
+              <div class="lang-zh"><p>所有子命令的参数细节、默认值与别名都可以在终端里随时查询；网页端则提供可搜索的全量参考与按版本过滤：</p></div>
+              <div class="lang-en" hidden><p>Built-in terminal help and our searchable, version-aware reference page cover every flag, default, and alias:</p></div>
+              <div class="code-block" data-lang="bash" data-title="help">
+                <pre><code>ashell-cli &lt;subcommand&gt; --help
+ashell-cli help serve</code></pre>
+              </div>
+              <div class="cli-hero__actions">
+                <a class="btn btn--primary" href="cli-reference.html" data-doc-link="cli-reference.html"><span class="lang-zh">打开完整命令参考</span><span class="lang-en" hidden>Open command reference</span></a>
+                <a class="btn btn--ghost" href="https://github.com/vcqr/ashell/blob/dev/skills/ashell-cli/SKILL.md" target="_blank" rel="noopener" data-gh-path="skills/ashell-cli/SKILL.md" data-i18n="side.skill">Agent 技能 (SKILL.md)</a>
+                <a class="btn btn--ghost" href="https://github.com/vcqr/ashell/issues" target="_blank" rel="noopener"><span class="lang-zh">到 GitHub 提问 / 反馈</span><span class="lang-en" hidden>Ask or report on GitHub</span></a>
+              </div>
+              <p style="margin-top:18px;margin-bottom:0"><a href="#main-content" class="cmd-ref-link" data-i18n="toc.back">回到顶部 ↑</a></p>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <!-- ======= 右侧本页目录 ======= -->
+      <aside class="page-toc" aria-label="On this page">
+        <p class="page-toc__title" data-i18n="toc.title">本页目录</p>
+        <ul id="pageTocList"></ul>
+        <a class="page-toc__top" href="#main-content" data-i18n="toc.back">回到顶部 ↑</a>
+      </aside>
+    </div>
+  </div>
+
+  <footer class="footer">
+    <div class="container footer__inner">
+      <div class="footer__brand">
+        <img src="assets/icon.png" alt="" class="footer__logo" />
+        <div>
+          <p class="footer__name">AShell</p>
+          <p class="footer__desc" data-i18n="footer.desc">现代化跨平台终端 / SSH 客户端</p>
+        </div>
+      </div>
+      <nav class="footer__links">
+        <a href="features.html" data-i18n="nav.features">功能介绍</a>
+        <a href="cli-reference.html" data-doc-link="cli-reference.html"><span class="lang-zh">命令参考</span><span class="lang-en" hidden>Command reference</span></a>
+        <a href="index.html#download" data-i18n="nav.download">下载</a>
+        <a href="https://github.com/vcqr/ashell" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+      <p class="footer__copy">
+        <span>© <span id="year"></span> AShell · MIT License</span>
+        <span data-i18n="footer.made">以 Tauri 2 + Vue 3 构建</span>
+      </p>
+    </div>
+  </footer>
+
+  <button class="back-to-top-float" id="backToTopFloat" type="button" data-i18n-aria="backTop" aria-label="回到顶部">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+  </button>
+
+  <script src="assets/cli-data.js?v=20261224"></script>
+  <script src="assets/cli-common.js?v=20261224t1"></script>
+  <script src="assets/cli-guide.js?v=20261224b"></script>
+</body>
+</html>

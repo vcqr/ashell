@@ -9,7 +9,9 @@
     zh: {
       "nav.features": "功能介绍",
       "nav.webserver": "Web 服务器",
-      "nav.agent": "Agent 接口",
+      "nav.cli": "Agent CLI",
+      "meta.title": "AShell — 现代化跨平台终端 / SSH 客户端",
+      "meta.description": "AShell：现代化、跨平台的终端 / SSH 客户端，免费开源（MIT）。整合本地终端、远程 SSH、SFTP、主机监控、端口转发、AI 助手、加密备份与 Agent 接口（CLI / MCP），支持 macOS / Windows / Linux 及 Docker Web 服务器模式。",
       "nav.download": "下载",
       "nav.build": "源码构建",
 
@@ -73,7 +75,8 @@
       "agent.cmd.texec": "复用界面上的 shell",
       "agent.cmd.mcp": "以 MCP 服务端启动",
       "agent.note": "高危命令（rm -rf、关机重启、写块设备等）默认被拦截；目标主机密钥需先在 AShell 界面中信任。桌面安装包不随带 ashell-cli，可在「设置 → Agent 集成」一键安装或从 Releases 获取独立压缩包。",
-      "agent.more": "查看 Agent 文档 →",
+      "agent.guideBtn": "阅读 Agent CLI 指南 →",
+      "agent.refBtn": "完整命令参考 →",
 
       "dl.title": "下载 AShell",
       "dl.desc": "前往 GitHub Releases 获取对应平台的安装包，所有平台均提供 x86_64 与 ARM64 构建；Agent CLI 另提供独立压缩包。",
@@ -93,7 +96,9 @@
     en: {
       "nav.features": "Features",
       "nav.webserver": "Web Server",
-      "nav.agent": "Agent API",
+      "nav.cli": "Agent CLI",
+      "meta.title": "AShell — Modern Cross-Platform Terminal / SSH Client",
+      "meta.description": "AShell is a modern, cross-platform terminal / SSH client. Free and open source (MIT), combining local terminal, remote SSH, SFTP, host monitoring, port forwarding, AI assistant, encrypted backups, and an Agent interface (CLI / MCP), with a Docker Web Server mode.",
       "nav.download": "Download",
       "nav.build": "Build",
 
@@ -157,7 +162,8 @@
       "agent.cmd.texec": "drive the on-screen shell",
       "agent.cmd.mcp": "start the MCP server",
       "agent.note": "Dangerous commands (rm -rf, shutdown, raw block devices) are blocked by default; target host keys must be trusted in the AShell UI first. ashell-cli is not bundled in desktop installers — install it from Settings → Agent Integration or grab the standalone release archive.",
-      "agent.more": "Read Agent docs →",
+      "agent.guideBtn": "Read the Agent CLI Guide →",
+      "agent.refBtn": "Full command reference →",
 
       "dl.title": "Download AShell",
       "dl.desc": "Grab the installer for your platform from GitHub Releases. Every platform ships x86_64 and ARM64 builds; the Agent CLI is also available as a standalone archive.",
@@ -267,6 +273,9 @@
     var dict = I18N[lang];
 
     document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+    if (dict["meta.title"]) document.title = dict["meta.title"];
+    var descMeta = document.querySelector('meta[name="description"]');
+    if (descMeta && dict["meta.description"]) descMeta.setAttribute("content", dict["meta.description"]);
 
     var nodes = document.querySelectorAll("[data-i18n]");
     for (var i = 0; i < nodes.length; i++) {
