@@ -192,7 +192,7 @@ export default {
     progress: "任务栏进度条",
     progressDesc: "识别 OSC 9;4，winget / pip 等会用到",
     commandSuggest: "命令输入建议",
-    commandSuggestDesc: "历史关键字匹配 + 常用命令前缀补全",
+    commandSuggestDesc: "历史关键字匹配 + 常用命令前缀补全，自动忽略密码提示与含密命令",
     clearHistory: "清空命令历史",
     clearHistoryConfirm: "确定清空所有命令历史与已学习的命令？",
     lineTimestamp: "行时间戳",

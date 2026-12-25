@@ -8,6 +8,7 @@
     "build": "vue-tsc --noEmit -p tsconfig.app.json && vite build",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
+    "test:unit": "bun test src/utils/__tests__",
     "preview": "vite preview",
     "tauri": "tauri",
     "sidecar:build": "cd sidecar-ai && npm run build",

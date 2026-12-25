@@ -171,6 +171,7 @@ const {
   totalMatches: suggestTotalMatches,
   selectedIndex: suggestSelectedIndex,
   handleOnData: onSuggestData,
+  handleOutputParsed: onSuggestOutputParsed,
   handleKeydown: onSuggestKeydown,
   acceptAt: acceptSuggestAt,
   hoverAt: hoverSuggestAt,
@@ -182,6 +183,7 @@ const {
   sendData: (data) => sendJson({ kind: "cmd", data }),
   getLocale: () => (locale.value === "zh-CN" ? "zh-CN" : "en-US") as Locale,
   isEnabled: () => termStore.commandSuggestEnabled,
+  isSudoPromptActive: () => sudoArmed.value,
 })
 
 /** 发送 JSON 控制帧；连接不可用或发送失败时返回 false。 */
@@ -1849,6 +1851,12 @@ onMounted(() => {
 
   // 键盘复制粘贴（Ctrl+C 选区 / Ctrl+Shift+C / Ctrl+Shift+V），须在 onData 前注册
   term.attachCustomKeyEventHandler(onTermCustomKey)
+
+  // 输出解析完成后同步一次建议状态：密码提示上屏立即撤掉弹窗并丢弃候选输入，
+  // 且此时 xterm buffer 已是最新屏幕内容（用于非回显输入的判定）。
+  term.onWriteParsed(() => {
+    onSuggestOutputParsed()
+  })
 
   term.onData((data: string) => {
     // ZMODEM 会话期间丢弃键入（协议传输不接受用户输入，与 XShell/SecureCRT

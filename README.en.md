@@ -45,7 +45,7 @@
 - **Remote SSH**: PTY + binary-safe frame passthrough, full preservation of color control codes; jump hosts, plus Telnet and serial connections.
 - **Hardware-accelerated rendering**: WebGL + ligatures + clickable web links + Unicode 11 + search + serialization + optional timestamps.
 - **Progress bar detection**: automatically recognizes text-style progress from `cargo` / `brew` / `wget` / `curl` / `git` / `rsync` / `docker`, mirrored to the taskbar and terminal top bar.
-- **Command suggestions**: Trie prefix matching + history keyword search, with clearable history.
+- **Command suggestions**: Trie prefix matching + history keyword search, with clearable history; password prompts and commands with inline secrets are excluded.
 - **sudo auto-fill**: recognizes sudo password prompts and auto-fills.
 - **ZMODEM transfer**: detects `rz` / `sz` sessions with a progress-tracked upload / download panel.
 - **tmux integration**: list / kill remote tmux sessions, auto-attach when connecting to a tmux host.

@@ -34,6 +34,10 @@ import {
   applyFrontendPrefs,
 } from "@/utils/backupPrefs";
 import {
+  getSafeCommandHistory,
+  replaceCommandHistory,
+} from "@/composables/useCommandSuggest";
+import {
   getBackupConfig,
   saveBackupConfig,
   testBackupConnection,
@@ -287,29 +291,12 @@ async function handleClear() {
 // ── Backup operations ──
 
 function getCommandHistory(): string[] {
-  try {
-    const raw = localStorage.getItem("ashell-command-history");
-    if (!raw) return [];
-    const arr = JSON.parse(raw);
-    if (Array.isArray(arr)) {
-      return arr.filter((s): s is string => typeof s === "string");
-    }
-  } catch {
-    // ignore
-  }
-  return [];
+  return getSafeCommandHistory();
 }
 
-/** 把恢复结果写回本地：命令历史 + 前端偏好快照（刷新后由各 store 重新加载） */
+/** 把恢复结果写回本地：命令历史统一过滤敏感项并立即持久化 + 前端偏好快照 */
 function applyRestored(result: RestoredBackup) {
-  try {
-    localStorage.setItem(
-      "ashell-command-history",
-      JSON.stringify(result.command_history),
-    );
-  } catch {
-    // ignore
-  }
+  replaceCommandHistory(result.command_history);
   applyFrontendPrefs(result.frontend_prefs);
 }
 

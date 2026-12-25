@@ -9,6 +9,11 @@ import {
   type Locale,
 } from "@/data/commandDict"
 import { CommandTrie } from "@/data/commandTrie"
+import { CommandInputTracker } from "@/utils/commandInputTracker"
+import {
+  isCommandSafeForHistory,
+  sanitizeCommandHistory,
+} from "@/utils/commandPrivacy"
 
 const VISIBLE_COUNT = 5
 const MAX_HISTORY = 500
@@ -52,10 +57,15 @@ function ensureLoaded() {
     if (raw) {
       const arr = JSON.parse(raw) as unknown
       if (Array.isArray(arr)) {
-        commandHistory = arr.filter(
-          (s): s is string => typeof s === "string" && s.trim().length > 0,
-        )
+        // 加载时清洗旧版本误记的含密命令并立即回写，避免继续留在 localStorage 或随备份导出
+        commandHistory = sanitizeCommandHistory(arr)
         historySet = new Set(commandHistory)
+        if (
+          commandHistory.length !== arr.length ||
+          commandHistory.some((c, i) => c !== arr[i])
+        ) {
+          persistHistoryNow()
+        }
         for (const cmd of commandHistory) {
           learnCommand(cmd)
         }
@@ -66,24 +76,35 @@ function ensureLoaded() {
   }
 }
 
-let saveTimer: number | null = null
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+
+function persistHistoryNow() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(commandHistory))
+  } catch {
+    // ignore
+  }
+}
+
+function cancelPendingSave() {
+  if (saveTimer !== null) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+  }
+}
 
 function scheduleSave() {
   if (saveTimer !== null) return
-  saveTimer = window.setTimeout(() => {
+  saveTimer = setTimeout(() => {
     saveTimer = null
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(commandHistory))
-    } catch {
-      // ignore
-    }
+    persistHistoryNow()
   }, 1000)
 }
 
 function addToHistory(cmd: string) {
   ensureLoaded()
+  if (!isCommandSafeForHistory(cmd)) return
   const trimmed = cmd.trim()
-  if (!trimmed) return
   if (historySet.has(trimmed)) {
     commandHistory = commandHistory.filter((c) => c !== trimmed)
   }
@@ -151,6 +172,8 @@ function removeLearnedWord(word: string) {
  * Trie 重置为仅内置命令。
  */
 export function clearCommandSuggestData() {
+  ensureLoaded()
+  cancelPendingSave()
   commandHistory = []
   historySet = new Set()
   for (const word of [...trieCommands]) {
@@ -164,6 +187,31 @@ export function clearCommandSuggestData() {
   } catch {
     // ignore
   }
+}
+
+/** 供备份/导出读取当前干净的内存历史（不受 1s 落盘防抖延迟影响，也不含敏感项）。 */
+export function getSafeCommandHistory(): string[] {
+  ensureLoaded()
+  return commandHistory.slice()
+}
+
+/** 备份恢复后替换命令历史：统一过滤敏感项、重建学习首词并立即落盘。 */
+export function replaceCommandHistory(items: unknown): string[] {
+  ensureLoaded()
+  cancelPendingSave()
+  commandHistory = sanitizeCommandHistory(items)
+  historySet = new Set(commandHistory)
+  for (const word of [...trieCommands]) {
+    if (!isBuiltinCommand(word)) {
+      trieCommands.delete(word)
+      dictTrie.delete(word)
+    }
+  }
+  for (const cmd of commandHistory) {
+    learnCommand(cmd)
+  }
+  persistHistoryNow()
+  return commandHistory.slice()
 }
 
 /**
@@ -201,7 +249,7 @@ function matchCommands(prefix: string, locale: Locale): SuggestItem[] {
   for (let i = commandHistory.length - 1; i >= 0; i--) {
     if (historyCount >= MAX_HISTORY_MATCHES) break
     const cmd = commandHistory[i]
-    if (!cmd || seen.has(cmd) || cmd === prefix) continue
+    if (!cmd || seen.has(cmd) || cmd === prefix || !isCommandSafeForHistory(cmd)) continue
     if (cmd.toLowerCase().includes(lower)) {
       result.push({
         cmd,
@@ -231,6 +279,10 @@ function matchCommands(prefix: string, locale: Locale): SuggestItem[] {
   return result
 }
 
+// 模块随主入口加载时立即清洗一次存量 localStorage（剔除旧版误记的密码/含密命令并回写），
+// 不等首次弹出建议或首次打开备份页才清理。
+ensureLoaded()
+
 // ---------------------------------------------------------------------------
 // 组合式函数
 // ---------------------------------------------------------------------------
@@ -241,6 +293,8 @@ export function useCommandSuggest(options: {
   sendData: (data: string) => boolean
   getLocale: () => Locale
   isEnabled: () => boolean
+  /** 后端 sudo 密码提示待确认状态（辅助信号；主要防线是提示行识别 + 回显校验） */
+  isSudoPromptActive?: () => boolean
 }) {
   const { getTerm, containerRef, sendData, getLocale, isEnabled } = options
 
@@ -254,9 +308,76 @@ export function useCommandSuggest(options: {
   /** 全部匹配结果（响应式，驱动 visibleItems 重算） */
   const allMatches = ref<SuggestItem[]>([])
 
-  let inputBuffer = ""
-  /** inputBuffer 是否可靠（escape 序列 / 方向键后变为 false） */
-  let inputBufferReliable = true
+  type ActiveBuffer = Terminal["buffer"]["active"]
+
+  /** 合并软换行（isWrapped）行，找到包含 row 的完整逻辑行范围 */
+  function logicalBounds(buffer: ActiveBuffer, row: number): { startY: number; endY: number } {
+    let startY = row
+    let endY = row
+    while (startY > 0 && startY > row - 200) {
+      const cur = buffer.getLine(startY)
+      if (!cur || !cur.isWrapped) break
+      startY--
+    }
+    while (endY < buffer.length - 1 && endY < row + 200) {
+      const next = buffer.getLine(endY + 1)
+      if (!next || !next.isWrapped) break
+      endY++
+    }
+    return { startY, endY }
+  }
+
+  function readLogicalLineAt(row: number): string {
+    const t = getTerm()
+    if (!t) return ""
+    const buffer = t.buffer.active
+    const { startY, endY } = logicalBounds(buffer, row)
+    let out = ""
+    for (let y = startY; y <= endY; y++) {
+      const line = buffer.getLine(y)
+      if (!line) break
+      out += line.translateToString(true)
+    }
+    return out
+  }
+
+  const tracker = new CommandInputTracker({
+    env: {
+      isAlternateScreen: () => getTerm()?.buffer.active.type === "alternate",
+      isSudoPromptActive: () => options.isSudoPromptActive?.() === true,
+      getLineBeforeCursor: () => {
+        const t = getTerm()
+        if (!t) return ""
+        const buffer = t.buffer.active
+        // cursorY 相对视口，getLine 使用缓冲区绝对行号，须加 baseY
+        const cursorRow = buffer.baseY + buffer.cursorY
+        const { startY } = logicalBounds(buffer, cursorRow)
+        const parts: string[] = []
+        for (let y = startY; y <= cursorRow; y++) {
+          const line = buffer.getLine(y)
+          if (!line) break
+          if (y < cursorRow) parts.push(line.translateToString(true))
+          else parts.push(line.translateToString(false, 0, buffer.cursorX))
+        }
+        return parts.join("")
+      },
+      getLogicalLine: () => {
+        const t = getTerm()
+        if (!t) return ""
+        return readLogicalLineAt(t.buffer.active.baseY + t.buffer.active.cursorY)
+      },
+      captureLogicalLine: () => {
+        const t = getTerm()
+        if (!t || t.buffer.active.type !== "normal") return null
+        const marker = t.registerMarker(0)
+        return {
+          read: () => (marker.line >= 0 ? readLogicalLineAt(marker.line) : null),
+          dispose: () => marker.dispose(),
+        }
+      },
+    },
+    onLearn: addToHistory,
+  })
 
   const visibleItems = computed(() =>
     allMatches.value.slice(scrollOffset.value, scrollOffset.value + VISIBLE_COUNT),
@@ -345,19 +466,13 @@ export function useCommandSuggest(options: {
       dismiss()
       return
     }
-    const t = getTerm()
-    // 备用屏幕（vim / htop 等 TUI）不弹建议
-    if (t && t.buffer.active.type === "alternate") {
-      dismiss()
-      return
-    }
-    // shell 惯例：前导空格 = 不记入历史、不弹建议
-    if (!inputBuffer || inputBuffer.startsWith(" ")) {
+    const query = tracker.getSuggestQuery()
+    if (query === null) {
       dismiss()
       return
     }
 
-    allMatches.value = matchCommands(inputBuffer, getLocale())
+    allMatches.value = matchCommands(query, getLocale())
     if (allMatches.value.length === 0) {
       dismiss()
       return
@@ -375,33 +490,6 @@ export function useCommandSuggest(options: {
     allMatches.value = []
     selectedIndex.value = 0
     scrollOffset.value = 0
-  }
-
-  /**
-   * 从 xterm buffer 读取当前行，尝试剥离 shell 提示符后返回实际命令。
-   * 用于 inputBuffer 不可靠时（方向键/光标移动后）的 Enter 回退学习。
-   */
-  function readCommandFromTerminal(): string {
-    const t = getTerm()
-    if (!t) return ""
-    const buffer = t.buffer.active
-    const line = buffer.getLine(buffer.cursorY)
-    if (!line) return ""
-    const fullLine = line.translateToString(true)
-    if (!fullLine) return ""
-
-    // 快速路径：inputBuffer 匹配行尾 -> 直接用
-    if (inputBuffer && fullLine.endsWith(inputBuffer)) {
-      return inputBuffer
-    }
-
-    // 尝试剥离 shell 提示符：查找 $ # % ❯ ➜ 等提示符尾字符（行首或非空格字符之后）
-    const match = fullLine.match(/(?<=^|\S)[\$#%❯➜]\s+(.+)$/)
-    if (match && match[1]) {
-      return match[1].trim()
-    }
-
-    return ""
   }
 
   function moveSelection(delta: number) {
@@ -429,14 +517,15 @@ export function useCommandSuggest(options: {
     const selected = allMatches.value[selectedIndex.value]
     if (selected === undefined) return false
 
-    if (selected.cmd.startsWith(inputBuffer)) {
-      const suffix = selected.cmd.slice(inputBuffer.length)
+    const input = tracker.getInput()
+    if (selected.cmd.startsWith(input)) {
+      const suffix = selected.cmd.slice(input.length)
       if (suffix) sendData(suffix)
     } else {
-      const backspaces = "\x7f".repeat(inputBuffer.length)
+      const backspaces = "\x7f".repeat(input.length)
       sendData(backspaces + selected.cmd)
     }
-    inputBuffer = selected.cmd
+    tracker.setInput(selected.cmd)
     dismiss()
     return true
   }
@@ -484,117 +573,16 @@ export function useCommandSuggest(options: {
 
   // ---- 事件处理 ----
 
-  /**
-   * 在 term.onData 中调用，跟踪用户输入以维护 inputBuffer。
-   * 仅观察，不修改数据流。
-   *
-   * inputBuffer 可靠性：线性输入时可靠；遇到 escape 序列（方向键 / Home / End 等）
-   * 标记为不可靠，Enter 时回退到从 xterm buffer 读取实际命令行。
-   */
+  /** term.onData：只观察输入，是否可学习由提示行与回显校验决定。 */
   function handleOnData(data: string) {
-    // TUI 应用（top/htop/vim 等）使用备用屏幕，其按键（如 q 退出）不应记入 inputBuffer
-    const t = getTerm()
-    if (t && t.buffer.active.type === "alternate") {
-      inputBuffer = ""
-      inputBufferReliable = true
-      dismiss()
-      return
-    }
+    const signal = tracker.handleInput(data)
+    if (signal === "update") updateSuggestions()
+    else if (signal === "dismiss") dismiss()
+  }
 
-    // Escape 序列（方向键 / Home / End / bracketed paste 等）- inputBuffer 不可靠
-    if (data.startsWith("\x1b")) {
-      inputBufferReliable = false
-      inputBuffer = ""
-      dismiss()
-      return
-    }
-
-    // 多行内容（粘贴含换行符）- 每行作为独立命令学习，末行作为新 inputBuffer
-    if (data.length > 1 && /[\r\n]/.test(data)) {
-      const lines = data.split(/[\r\n]+/)
-
-      // 首行可能是当前 inputBuffer 的延续
-      const firstLine = lines[0] ?? ""
-      if (inputBufferReliable && inputBuffer) {
-        const fullCmd = (inputBuffer + firstLine).trim()
-        if (fullCmd && !fullCmd.startsWith(" ")) {
-          addToHistory(fullCmd)
-        }
-      } else if (firstLine.trim()) {
-        const cmd = firstLine.trim()
-        if (!cmd.startsWith(" ")) {
-          addToHistory(cmd)
-        }
-      }
-
-      // 中间行是完整命令
-      for (let i = 1; i < lines.length - 1; i++) {
-        const cmd = (lines[i] ?? "").trim()
-        if (cmd && !cmd.startsWith(" ")) {
-          addToHistory(cmd)
-        }
-      }
-
-      // 末行是新的当前输入
-      inputBuffer = (lines[lines.length - 1] ?? "").replace(/[\x00-\x1f\x7f]/g, "")
-      inputBufferReliable = true
-      if (inputBuffer) {
-        updateSuggestions()
-      } else {
-        dismiss()
-      }
-      return
-    }
-
-    // Enter
-    if (data === "\r" || data === "\n") {
-      let cmd = ""
-      if (inputBufferReliable && inputBuffer && !inputBuffer.startsWith(" ")) {
-        cmd = inputBuffer
-      } else {
-        // inputBuffer 不可靠，从 xterm buffer 读取实际命令
-        cmd = readCommandFromTerminal()
-      }
-      if (cmd && !cmd.trimStart().startsWith(" ")) {
-        addToHistory(cmd.trim())
-      }
-      inputBuffer = ""
-      inputBufferReliable = true
-      dismiss()
-      return
-    }
-    // Backspace
-    if (data === "\x7f" || data === "\b") {
-      inputBuffer = inputBuffer.slice(0, -1)
-      updateSuggestions()
-      return
-    }
-    // Ctrl+C / Ctrl+U - 清行
-    if (data === "\x03" || data === "\x15") {
-      inputBuffer = ""
-      inputBufferReliable = true
-      dismiss()
-      return
-    }
-    // Ctrl+W - 删除前一个单词
-    if (data === "\x17") {
-      inputBuffer = inputBuffer.replace(/\S+\s*$/, "")
-      updateSuggestions()
-      return
-    }
-    // Tab - 由 keydown 拦截器处理
-    if (data === "\t") return
-    // 其余控制字符 - 关闭弹窗
-    if (data.length === 1 && data.charCodeAt(0) < 32) {
-      dismiss()
-      return
-    }
-    // 可打印字符（含粘贴）
-    const printable = data.replace(/[\x00-\x1f\x7f]/g, "")
-    if (printable) {
-      inputBuffer += printable
-      updateSuggestions()
-    }
+  /** xterm onWriteParsed：密码提示一上屏立即撤掉建议并丢弃候选缓冲。 */
+  function handleOutputParsed() {
+    if (tracker.handleOutput() === "dismiss") dismiss()
   }
 
   /**
@@ -641,6 +629,7 @@ export function useCommandSuggest(options: {
 
   onBeforeUnmount(() => {
     cancelSuggestRaf()
+    tracker.dispose()
   })
 
   return {
@@ -652,6 +641,7 @@ export function useCommandSuggest(options: {
     totalMatches,
     selectedIndex,
     handleOnData,
+    handleOutputParsed,
     handleKeydown,
     acceptSelected,
     acceptAt,

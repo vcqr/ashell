@@ -193,7 +193,7 @@ export default {
     progress: "Taskbar progress",
     progressDesc: "Detects OSC 9;4, used by winget / pip etc.",
     commandSuggest: "Command suggestions",
-    commandSuggestDesc: "Keyword match for history, prefix for common commands",
+    commandSuggestDesc: "Keyword match for history, prefix for common commands; skips password prompts and secret-bearing commands",
     clearHistory: "Clear command history",
     clearHistoryConfirm: "Clear all command history and learned commands?",
     lineTimestamp: "Line timestamps",
