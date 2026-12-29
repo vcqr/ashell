@@ -329,7 +329,7 @@ export default {
     autoConnectRememberedTabsHint: "开启后，启动恢复 tab 时会自动重连 SSH / 本地终端；关闭则仅恢复 tab 骨架，需手动重连。",
     autoOpenLocal: "启动后自动打开本地终端",
     defaultShell: "默认 Shell",
-    defaultShellHint: "启动自动打开 / 通过 + → 新建本地终端时使用。Auto 表示由平台自动选择。",
+    defaultShellHint: "启动自动打开 / 通过 + → 新建本地终端时使用。Auto 表示由平台自动选择；Windows 下自动列出已安装的 WSL 发行版。",
     shellCommand: "启动命令",
     shellCommandHint: "留空跟随上方 Shell 类型的默认命令；填写后整条命令（含参数）以输入为准，带空格的路径用引号包裹。",
     shellCommandFillDefault: "填充默认",

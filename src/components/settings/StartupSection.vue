@@ -101,8 +101,15 @@ const renderProfileIconTag: SelectRenderTag = ({ option }) => {
 };
 
 const shellOptions = computed(() =>
-  shellOptionsForPlatform().map((o) => ({ label: o.label, value: o.value })),
+  shellOptionsForPlatform(startupStore.wslDistros).map((o) => ({
+    label: o.label,
+    value: o.value,
+  })),
 );
+
+function onDefaultShellDropdown(show: boolean) {
+  if (show) void startupStore.refreshWslDistros();
+}
 
 // 当前 shell 类型对应的默认启动命令（后端真实解析，含 Git Bash 路径探测等），
 // 用作输入框 placeholder 与「填充默认」的数据源；拉取失败静默留空
@@ -127,6 +134,7 @@ async function refreshShellPreview() {
 onMounted(() => {
   void iconStore.ensureLoaded();
   void refreshShellPreview();
+  void startupStore.refreshWslDistros();
 });
 watch(() => startupStore.defaultShell, refreshShellPreview);
 
@@ -204,6 +212,7 @@ function fillDefaultCommand() {
             filterable
             tag
             @update:value="(v: string) => startupStore.setDefaultShell(v)"
+            @update:show="onDefaultShellDropdown"
           />
         </div>
       </div>

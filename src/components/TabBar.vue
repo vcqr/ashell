@@ -33,7 +33,7 @@ import {
 
 import { useIconStore } from '@/stores/icons'
 import { useBroadcastStore } from '@/stores/broadcast'
-import { shellOptionsForPlatform } from '@/stores/startup'
+import { shellOptionsForPlatform, useStartupStore } from '@/stores/startup'
 import { useTerminalProfilesStore } from '@/stores/terminalProfiles'
 import { useLocalPtyCapable } from '@/composables/useLocalPtyCapable'
 import {
@@ -84,6 +84,7 @@ const dialog = useDialog()
 
 const iconStore = useIconStore()
 const broadcastStore = useBroadcastStore()
+const startupStore = useStartupStore()
 const profilesStore = useTerminalProfilesStore()
 const keybindingStore = useKeybindingStore()
 
@@ -124,6 +125,8 @@ function renderLibraryMenuIcon(name?: string | null) {
 onMounted(() => {
   // 菜单里 host/profile 图标依赖图标库 URL 映射
   void iconStore.ensureLoaded()
+  // Windows 下自动补充本机 WSL 发行版到 + 菜单
+  void startupStore.refreshWslDistros()
 })
 const { t } = useI18n()
 
@@ -347,7 +350,7 @@ const newTabOptions = computed<DropdownOption[]>(() => [
   // 按类型新开 tab，用平台默认参数，不套用设置的「启动命令」覆盖；
   // 图标来自图标库（ShellOption.icon），缺省回退终端图标
   { type: 'divider', key: 'new-tab-divider' },
-  ...shellOptionsForPlatform().map(
+  ...shellOptionsForPlatform(startupStore.wslDistros).map(
     (o): DropdownOption => ({
       label: o.label,
       key: `shell:${o.value}`,

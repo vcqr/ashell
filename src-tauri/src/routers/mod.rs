@@ -113,6 +113,8 @@ pub fn build_router(state: AppState) -> Router {
             "/api/local/shell_preview",
             get(handlers::local::shell_preview),
         )
+        // 本机 WSL 发行版扫描（Windows 设置→启动 与 + 菜单）
+        .route("/api/local/wsl_distros", get(handlers::local::wsl_distros))
         .route("/api/local/fs/list", get(handlers::local::fs_list))
         .route("/api/local/fs/roots", get(handlers::local::fs_roots))
         .route(

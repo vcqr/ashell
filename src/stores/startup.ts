@@ -1,6 +1,7 @@
 import { defineStore } from "pinia"
 import { ref, watch } from "vue"
 import { isWeb } from "@/utils/platform"
+import { listWslDistros } from "@/api/local"
 
 /** 启动行为偏好。 */
 export interface StartupConfig {
@@ -105,7 +106,22 @@ export interface ShellOption {
   icon?: string
 }
 
-export function shellOptionsForPlatform(): ShellOption[] {
+/** WSL 发行版名 → 内置图标库文件名（assets/icons-default 已有素材）。 */
+function wslIconForDistro(name: string): string {
+  const n = name.toLowerCase()
+  if (n.includes("ubuntu")) return "ubuntu.svg"
+  if (n.includes("debian")) return "debian.svg"
+  if (n.includes("alpine")) return "alpine.svg"
+  if (n.includes("centos")) return "centos.svg"
+  if (n.includes("alma")) return "alma.svg"
+  if (n.includes("rocky")) return "rocky.svg"
+  if (n.includes("redhat") || n.includes("rhel")) return "redhat.svg"
+  return "linux.svg"
+}
+
+export function shellOptionsForPlatform(
+  wslDistros: readonly string[] = [],
+): ShellOption[] {
   const platform =
     typeof navigator !== "undefined" ? (navigator.platform || "") : ""
   const isWin = /Win/i.test(platform)
@@ -119,6 +135,12 @@ export function shellOptionsForPlatform(): ShellOption[] {
       { label: "PowerShell 7 (pwsh)", value: "pwsh", icon: "powershell.svg" },
       { label: "Command Prompt (cmd)", value: "cmd", icon: "cmd.svg" },
       { label: "Git Bash", value: "git-bash", icon: "git.svg" },
+      // 自动扫描到的本机 WSL 发行版（value = wsl:<name>，后端解析为 wsl.exe -d <name> --cd ~）
+      ...wslDistros.map((name) => ({
+        label: `${name} (WSL)`,
+        value: `wsl:${name}`,
+        icon: wslIconForDistro(name),
+      })),
     ]
   }
   return [
@@ -145,6 +167,9 @@ export const useStartupStore = defineStore("startup", () => {
   const localInitCommand = ref<string>(initial.localInitCommand)
   const cwdFollowEnabled = ref<boolean>(initial.cwdFollowEnabled)
   const sftpCwdFollowEnabled = ref<boolean>(initial.sftpCwdFollowEnabled)
+  // 运行时扫描到的 WSL 发行版（不持久化，随系统安装/卸载动态变化）
+  const wslDistros = ref<string[]>([])
+  let wslDistrosInflight: Promise<void> | null = null
 
   function persist() {
     if (typeof localStorage === "undefined") return
@@ -209,6 +234,28 @@ export const useStartupStore = defineStore("startup", () => {
     sftpCwdFollowEnabled.value = v
   }
 
+  /** 拉取本机 WSL 发行版列表；非 Windows 直接跳过。并发调用合并为同一请求，
+   *  扫描失败静默保留空列表，不影响静态 Shell 候选。 */
+  function refreshWslDistros(): Promise<void> {
+    const platform =
+      typeof navigator !== "undefined" ? (navigator.platform || "") : ""
+    if (!/Win/i.test(platform)) return Promise.resolve()
+    if (wslDistrosInflight) return wslDistrosInflight
+    wslDistrosInflight = listWslDistros()
+      .then((r) => {
+        wslDistros.value = Array.isArray(r?.distros)
+          ? r.distros.filter((d) => typeof d === "string" && d.trim().length > 0)
+          : []
+      })
+      .catch(() => {
+        // ignore：保留现有候选
+      })
+      .finally(() => {
+        wslDistrosInflight = null
+      })
+    return wslDistrosInflight
+  }
+
   return {
     openLocalOnStart,
     defaultShell,
@@ -219,6 +266,7 @@ export const useStartupStore = defineStore("startup", () => {
     localInitCommand,
     cwdFollowEnabled,
     sftpCwdFollowEnabled,
+    wslDistros,
     setOpenLocalOnStart,
     setDefaultShell,
     setShellCommand,
@@ -228,5 +276,6 @@ export const useStartupStore = defineStore("startup", () => {
     setLocalInitCommand,
     setCwdFollowEnabled,
     setSftpCwdFollowEnabled,
+    refreshWslDistros,
   }
 })

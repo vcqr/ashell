@@ -39,6 +39,12 @@ export function previewShellCommand(
   })
 }
 
+/** 扫描本机已安装的 WSL 发行版（后端已过滤 docker-desktop 等内部发行版）。
+ *  仅 Windows 后端返回非空列表；未安装 WSL 或其他平台恒为空。 */
+export function listWslDistros(): Promise<{ distros: string[] }> {
+  return request<{ distros: string[] }>("/api/local/wsl_distros")
+}
+
 /** 列本地目录（SFTP 双栏的本地侧）。path 为空 = 用户家目录。
  *  响应结构复用 SftpListResp（后端本地栏与远程同构）。 */
 export function listLocalFs(path?: string): Promise<SftpListResp> {

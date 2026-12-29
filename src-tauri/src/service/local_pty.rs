@@ -322,7 +322,18 @@ fn resolve_parts(shell: Option<&str>) -> ResolvedParts {
                 }
                 parts("bash.exe", &[], ShellKind::Bash)
             }
-            other => parts(other, &[], kind_of(other)),
+            "wsl" => parts("wsl.exe", &["--cd", "~"], ShellKind::Other),
+            other => {
+                // wsl:<发行版>：显式指定发行版启动 WSL。--cd ~ 使其落在 Linux
+                // 家目录而非继承 Windows cwd（否则会落在 /mnt/c/...）。
+                if let Some(distro) = other.strip_prefix("wsl:") {
+                    let distro = distro.trim();
+                    if !distro.is_empty() && !distro.starts_with('-') {
+                        return parts("wsl.exe", &["-d", distro, "--cd", "~"], ShellKind::Other);
+                    }
+                }
+                parts(other, &[], kind_of(other))
+            }
         }
     } else {
         // macOS/Linux：必须以登录交互 shell 启动（`-l -i`），否则 ~/.zprofile / ~/.zshrc
@@ -425,6 +436,95 @@ pub fn format_shell_preview(shell: Option<&str>) -> String {
     let mut items = vec![quote(&p.program)];
     items.extend(p.args.iter().map(|a| quote(a)));
     items.join(" ")
+}
+
+/// 解析 `wsl.exe -l -q` 输出。WSL 经典行为是管道重定向时输出 UTF-16LE
+/// （带或不带 BOM，夹杂 `\r` 与尾部 `\0`），部分新版本也可能直接输出 UTF-8；
+/// 按 BOM / NUL 字节启发式识别编码。过滤空行与 Docker Desktop 内部发行版
+/// （docker-desktop / docker-desktop-data 是后端组件而非用户交互 shell），保序去重。
+/// 非 Windows 仅单测调用（生产路径 list_wsl_distros 直接返回空），故局部放行 dead_code。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn parse_wsl_distros_output(raw: &[u8]) -> Vec<String> {
+    let text: String = if raw.starts_with(&[0xFF, 0xFE]) {
+        let units: Vec<u16> = raw[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else if raw.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        String::from_utf8_lossy(&raw[3..]).into_owned()
+    } else if raw.iter().take(128).any(|&b| b == 0) {
+        let units: Vec<u16> = raw
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(raw).into_owned()
+    };
+
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let cleaned = line.replace('\0', "");
+        let name = cleaned.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let lower = name.to_ascii_lowercase();
+        if lower == "docker-desktop" || lower == "docker-desktop-data" {
+            continue;
+        }
+        if !out.iter().any(|existing| existing == name) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+/// 扫描本机已安装的 WSL 发行版名称（仅 Windows 执行 `wsl.exe -l -q`，其余平台恒为空）。
+/// 未安装 WSL（System32 的 wsl.exe 占位 stub 非零退出）、超时或执行失败时返回空列表。
+pub async fn list_wsl_distros() -> Vec<String> {
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+    #[cfg(windows)]
+    {
+        use std::process::Stdio;
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let exe = std::env::var_os("SystemRoot")
+            .map(std::path::PathBuf::from)
+            .map(|root| root.join("System32").join("wsl.exe"))
+            .filter(|p| p.is_file())
+            .map(|p| p.into_os_string())
+            .unwrap_or_else(|| "wsl.exe".into());
+
+        let mut cmd = tokio::process::Command::new(exe);
+        cmd.args(["-l", "-q"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .creation_flags(CREATE_NO_WINDOW);
+
+        let res = tokio::time::timeout(Duration::from_secs(5), cmd.output()).await;
+        match res {
+            Ok(Ok(out)) if out.status.success() => parse_wsl_distros_output(&out.stdout),
+            Ok(Ok(out)) => {
+                log::debug!("wsl.exe -l -q 非零退出: {:?}", out.status.code());
+                Vec::new()
+            }
+            Ok(Err(e)) => {
+                log::debug!("wsl.exe -l -q 启动失败: {e}");
+                Vec::new()
+            }
+            Err(_) => {
+                log::warn!("wsl.exe -l -q 扫描超时（5s）");
+                Vec::new()
+            }
+        }
+    }
 }
 
 /// 极简 PATH 查找：用于 Windows auto 路径下判断 powershell.exe 是否存在；
@@ -1393,6 +1493,67 @@ mod tests {
         } else {
             assert_eq!(format_shell_preview(Some("sh")), "/bin/sh");
         }
+    }
+
+    #[test]
+    fn wsl_distros_parse_utf16le_and_filter_internal() {
+        // 经典 wsl.exe -l -q：UTF-16LE + BOM + CRLF + 多余空行 + 尾部 NUL
+        let text = "Ubuntu\r\n\r\ndocker-desktop\r\nDebian\r\nUbuntu\r\ndocker-desktop-data\r\nMy Distro 中文\r\n";
+        let mut raw = vec![0xFF, 0xFE];
+        for u in text.encode_utf16() {
+            raw.extend_from_slice(&u.to_le_bytes());
+        }
+        raw.push(0);
+        assert_eq!(
+            parse_wsl_distros_output(&raw),
+            vec!["Ubuntu", "Debian", "My Distro 中文"]
+        );
+
+        // 无 BOM 的 UTF-16LE
+        let mut no_bom = Vec::new();
+        for u in "openSUSE-Leap\r\nUbuntu-22.04\r\n".encode_utf16() {
+            no_bom.extend_from_slice(&u.to_le_bytes());
+        }
+        assert_eq!(
+            parse_wsl_distros_output(&no_bom),
+            vec!["openSUSE-Leap", "Ubuntu-22.04"]
+        );
+    }
+
+    #[test]
+    fn wsl_distros_parse_utf8_and_empty() {
+        assert_eq!(
+            parse_wsl_distros_output("Ubuntu\nalpine\n\n".as_bytes()),
+            vec!["Ubuntu", "alpine"]
+        );
+        assert!(parse_wsl_distros_output(b"").is_empty());
+        assert!(parse_wsl_distros_output(b"\x00\x00").is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resolve_wsl_shell_candidates() {
+        assert_eq!(
+            format_shell_preview(Some("wsl:Ubuntu")),
+            "wsl.exe -d Ubuntu --cd ~"
+        );
+        assert_eq!(
+            format_shell_preview(Some("wsl:My Distro")),
+            "wsl.exe -d \"My Distro\" --cd ~"
+        );
+        assert_eq!(format_shell_preview(Some("wsl")), "wsl.exe --cd ~");
+        let (cmd, kind) = resolve_command(Some("wsl:Ubuntu"), None);
+        assert_eq!(kind, ShellKind::Other);
+        assert_eq!(
+            cmd.get_argv(),
+            &[
+                "wsl.exe".into(),
+                "-d".into(),
+                "Ubuntu".into(),
+                "--cd".into(),
+                "~".into()
+            ]
+        );
     }
 
     #[test]

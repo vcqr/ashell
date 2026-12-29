@@ -4,6 +4,7 @@
 //!   与 `handlers::terminal` 共用前端协议，但走本地 PTY，不需要主机配置。
 //! - `GET  /api/local/fs/list?path=`               列本地目录（空 path = 家目录）
 //! - `GET  /api/local/fs/roots`                    列本地根（Windows 盘符 / Unix "/"）
+//! - `GET  /api/local/wsl_distros`                 列本机已安装的 WSL 发行版（非 Windows 为空）
 //! - `POST /api/local/fs/download_to_local`        远端文件直接落盘本地目录
 //!   （SFTP 双栏"下载到对侧"，跳过前端 blob 与另存为对话框）
 //! - `POST /api/local/fs/upload_to_remote`         本地文件直传远端（"上传 ->"）
@@ -103,6 +104,19 @@ pub async fn shell_preview(
 ) -> AppResult<Json<ApiResponse<ShellPreviewResp>>> {
     let command = local_pty::format_shell_preview(q.shell.as_deref());
     Ok(ApiResponse::ok(ShellPreviewResp { command }))
+}
+
+#[derive(Debug, Serialize)]
+pub struct WslDistrosResp {
+    /// 已安装的 WSL 发行版名称（已剔除 docker-desktop 等内部发行版）
+    pub distros: Vec<String>,
+}
+
+/// 扫描本机 WSL 发行版（设置→启动 默认 Shell 选项与 + 菜单自动补充；
+/// 非 Windows 或未安装 WSL 时返回空列表）。
+pub async fn wsl_distros() -> AppResult<Json<ApiResponse<WslDistrosResp>>> {
+    let distros = local_pty::list_wsl_distros().await;
+    Ok(ApiResponse::ok(WslDistrosResp { distros }))
 }
 
 #[derive(Debug, Deserialize)]

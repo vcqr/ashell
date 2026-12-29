@@ -331,7 +331,7 @@ export default {
     autoConnectRememberedTabsHint: "When enabled, restored tabs reconnect SSH / local terminals automatically on startup. When disabled, only tab skeletons are restored and you reconnect manually.",
     autoOpenLocal: "Auto-open local terminal on startup",
     defaultShell: "Default shell",
-    defaultShellHint: "Used for auto-open on startup and via + → New local terminal. Auto means the platform chooses automatically.",
+    defaultShellHint: "Used for auto-open on startup and via + → New local terminal. Auto means the platform chooses automatically. On Windows, installed WSL distros are listed automatically.",
     shellCommand: "Startup command",
     shellCommandHint: "Leave empty to follow the default command of the shell type above. When filled, the entire command line (including arguments) is used as-is; quote paths containing spaces.",
     shellCommandFillDefault: "Fill default",
